@@ -305,7 +305,7 @@ def test_plant_command_omits_note_when_channel_reachable(monkeypatch) -> None:
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
 
     kwargs = interaction.followup.send.call_args.kwargs
-    assert kwargs["content"] is None
+    assert kwargs["content"] is discord.utils.MISSING
 
 
 # --- 2b: first-time germination gating -------------------------------------

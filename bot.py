@@ -2357,7 +2357,7 @@ async def plant(interaction: discord.Interaction) -> None:
         build_instrument_embed(display_moisture, state.structure, rings),
         author_id=interaction.user.id,
     )
-    content = None
+    content: str = discord.utils.MISSING  # a follow-up takes no content=None
     if state.channel_unreachable_since is not None:
         content = await client._channel_trouble_message(state.channel_id)
     try:
