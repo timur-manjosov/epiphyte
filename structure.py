@@ -130,6 +130,7 @@ import random
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
+from typing import Any, TypedDict
 
 import moisture
 
@@ -1792,7 +1793,57 @@ def grow(
     )
 
 
-def serialize(structure: Structure) -> dict:
+class SerializedNode(TypedDict):
+    """One node as stored. ``state`` is a :class:`NodeState` value."""
+
+    id: int
+    parent_id: int | None
+    x: float
+    y: float
+    angle: float
+    birth_step: int
+    order: int
+    state: str
+    axis_angle: float
+
+
+class SerializedStats(TypedDict):
+    """:class:`LifeStats` as stored."""
+
+    healthy_steps: int
+    bloom_steps: int
+    bloom_count: int
+    in_bloom: bool
+    bloom_intensity: float
+
+
+class SerializedEpiphyte(TypedDict):
+    """An :class:`Epiphyte` as stored: its host node and its own nested body."""
+
+    host_node_id: int
+    structure: SerializedStructure
+
+
+class SerializedStructure(TypedDict):
+    """The stored body: exactly the JSON :func:`serialize` writes.
+
+    This is the persisted format (``plant_state.structure``); its key set is
+    frozen by ``tests/fixtures/schema_snapshot.json``. :func:`deserialize` also
+    accepts older bodies that lack some of these keys, which is why it takes a
+    plain mapping rather than this type.
+    """
+
+    seed: int
+    step_count: int
+    generation: int
+    parent_seed: int | None
+    lineage_blooms: int
+    stats: SerializedStats
+    epiphyte: SerializedEpiphyte | None
+    nodes: list[SerializedNode]
+
+
+def serialize(structure: Structure) -> SerializedStructure:
     """Return a JSON-serialisable dict fully describing ``structure`` (pure).
 
     An epiphyte is nested as a structure of its own, since that is exactly what it
@@ -1876,7 +1927,7 @@ def validate(structure: Structure) -> None:
         validate(structure.epiphyte.structure)
 
 
-def deserialize(data: dict) -> Structure:
+def deserialize(data: Mapping[str, Any]) -> Structure:
     """Rebuild a :class:`Structure` from :func:`serialize`'s output (pure).
 
     Fields added by a later phase default to their fresh values, so a plant stored
