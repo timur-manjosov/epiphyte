@@ -9,6 +9,7 @@ only looks plant-less because its real plant could not be read.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sqlite3
 import sys
 import time
@@ -116,10 +117,61 @@ def test_startup_quarantines_unreadable_guilds_and_logs_ids_only(tmp_path, monke
         assert set(client._states) == {HEALTHY}
         assert client._quarantined == UNREADABLE
         assert sorted(args[1] for args in logged) == sorted(UNREADABLE)
-        for args in logged:
-            assert all(not isinstance(value, str) or "{" not in value for value in args[1:])
     finally:
         _close(client)
+
+
+#: A string that exists nowhere except inside the corrupt stored bodies below.
+SENTINEL = "SENTINEL-7f3a9c-never-log-me"
+
+
+def test_no_part_of_an_unreadable_body_ever_reaches_the_log(tmp_path) -> None:
+    """Stored bodies can hold anything; the log may say *which* guild and *what
+    kind* of failure, never any of the stored content, tracebacks included."""
+    path = _restore("corrupt_guilds.sql", tmp_path)
+    connection = sqlite3.connect(path)
+    bodies = {
+        2006: '{"seed": 1, "step_count": 0, "nodes": [{"id": 0, "note": "' + SENTINEL,  # truncated
+        2007: '{"seed": 1, "step_count": 0, "nodes": [{"id": 0, "parent_id": null, "x": 0.0, '
+        '"y": 0.0, "angle": 90.0, "birth_step": 0, "order": 0, "state": "' + SENTINEL + '"}]}',
+        2008: '{"' + SENTINEL + '": 1}',
+    }
+    for guild_id, text in bodies.items():
+        connection.execute(
+            "INSERT INTO plant_state (guild_id, seed, structure, step_count, generation, moisture, "
+            "last_update, channel_id, message_id, dead_ticks) VALUES (?, 1, ?, 0, 1, 0.5, 0, 1, NULL, 0)",
+            (guild_id, text),
+        )
+    connection.commit()
+    connection.close()
+
+    records: list[logging.LogRecord] = []
+
+    class Keep(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    keep = Keep(level=logging.DEBUG)
+    for logger in (bot._log, logging.getLogger()):
+        logger.addHandler(keep)
+    previous_level = bot._log.level
+    bot._log.setLevel(logging.DEBUG)
+    client = bot.EpiphyteClient()
+    try:
+        client._open_storage(path)
+        for guild_id in bodies:
+            failure = discord.app_commands.AppCommandError("x")
+            asyncio.run(bot.on_command_error(_interaction(guild_id), failure))
+    finally:
+        _close(client)
+        for logger in (bot._log, logging.getLogger()):
+            logger.removeHandler(keep)
+        bot._log.setLevel(previous_level)
+
+    formatter = logging.Formatter("%(message)s")
+    logged = [formatter.format(record) for record in records]
+    assert {guild_id for guild_id in bodies if any(str(guild_id) in line for line in logged)} == set(bodies)
+    assert not [line for line in logged if SENTINEL in line]
 
 
 def test_nothing_ever_writes_a_quarantined_row(tmp_path, monkeypatch) -> None:
