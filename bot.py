@@ -1662,17 +1662,34 @@ class EpiphyteClient(discord.Client):
         its growth step, or keep the growth without the count. The year record
         is still one accumulating upsert, so a restart or a year boundary can
         neither double-count a tick nor invent one.
+
+        If the write fails, the year's in-memory record is put back to what the
+        disk still has, so the two never disagree about how many ticks a year
+        holds. The grown state itself stays in memory, as with every other
+        failed save: its next successful write stores the whole row and so
+        catches the disk up, which a year count, being accumulated, could not.
         """
         self._ensure_writable(state.guild_id)
         year = structure.calendar_year(now)
+        guild_years = self._yearly.get(state.guild_id, {})
+        year_before = guild_years.get(year)
         self._states[state.guild_id] = state
         self._fold_year(state.guild_id, year, moisture_value, wood_lost)
         guild_storage = self._guild_storage(state.guild_id)
-        if guild_storage is not None:
+        if guild_storage is None:
+            return
+        try:
             async with self._guild_db_lock(state.guild_id):
                 await asyncio.to_thread(
                     guild_storage.save_tick, state, year, moisture_value, wood_lost
                 )
+        except Exception:
+            current_years = self._yearly.setdefault(state.guild_id, {})
+            if year_before is None:
+                current_years.pop(year, None)
+            else:
+                current_years[year] = year_before
+            raise
 
     # --- the record of finished years (the cross-section) ----------------------
 

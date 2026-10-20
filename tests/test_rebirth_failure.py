@@ -13,6 +13,7 @@ import asyncio
 import dataclasses
 import sqlite3
 import threading
+import time
 
 import pytest
 
@@ -145,3 +146,27 @@ def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_de
     assert disk_state == reborn
     assert set(disk_crowd) == {9_000_600}
     assert disk_years == {}
+
+
+def test_a_failed_tick_write_does_not_count_the_tick_in_memory(tmp_path) -> None:
+    client, path = _boot(tmp_path)
+    living = 1001
+    try:
+        guild_storage = client._guild_storage(living)
+        assert guild_storage is not None
+
+        def full(*_args: object) -> None:
+            raise sqlite3.OperationalError("database or disk is full")
+
+        guild_storage.save_tick = full  # type: ignore[method-assign]
+        before = dict(client._yearly.get(living, {}))
+        with pytest.raises(sqlite3.OperationalError):
+            asyncio.run(client.advance_life(living, time.time()))
+        assert client._yearly.get(living, {}) == before
+    finally:
+        _close(client)
+    store = storage.Storage(path)
+    try:
+        assert store.load_all_yearly_rings().get(living, {}) == before
+    finally:
+        store.close()
