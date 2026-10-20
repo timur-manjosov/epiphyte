@@ -890,6 +890,11 @@ class EpiphyteClient(discord.Client):
             await self.tree.sync(guild=guild)
         await self.tree.sync()
 
+        if self._shut_down:
+            # SIGTERM arrived while we were still starting: a scheduler started
+            # now would tick against a database close() has already closed.
+            _log.info("Shutdown began during startup; not starting the metabolic tick.")
+            return
         self._scheduler = AsyncIOScheduler()
         self._scheduler.add_job(
             self.metabolic_tick,
@@ -2774,6 +2779,12 @@ async def _serve(token: str) -> None:
             await asyncio.wait_for(serving, SHUTDOWN_GATEWAY_GRACE_SECONDS)
         except TimeoutError:
             _log.warning("Gateway task did not stop after close; cancelled it.")
+        except Exception as error:  # noqa: BLE001 — deliberate, see below
+            # A signal during startup (login, setup_hook's command sync) closes
+            # the HTTP session under a call still in flight, which then fails.
+            # That failure is the shutdown's own doing, not a fault: log it and
+            # exit cleanly instead of with a traceback and a non-zero status.
+            _log.warning("Startup was interrupted by the shutdown (%s).", type(error).__name__)
     finally:
         stopping.cancel()
         await client.close()  # no-op after the first call

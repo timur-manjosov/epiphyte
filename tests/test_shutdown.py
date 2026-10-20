@@ -241,3 +241,62 @@ def test_sigkill_mid_write_leaves_the_last_committed_tick(tmp_path) -> None:
         store.close()
     assert steps >= last  # nothing reported as committed was lost
     assert ticks == steps - base_steps  # and no tick is half-stored
+
+
+# --- shutdown that begins during startup ------------------------------------------
+
+
+def test_setup_hook_does_not_start_the_tick_once_shutdown_began(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)  # setup_hook opens storage.DEFAULT_DB_PATH relative to CWD
+    client = bot.EpiphyteClient()
+    client.tree.sync = AsyncMock()  # type: ignore[method-assign]
+    client._shut_down = True
+    try:
+        asyncio.run(client.setup_hook())
+        assert client._scheduler is None
+    finally:
+        if client._storage is not None:
+            client._storage.close()
+
+
+_STARTUP_CHILD = textwrap.dedent(
+    """
+    import asyncio, os, sys
+    from unittest.mock import MagicMock
+    sys.path.insert(0, {root!r})
+    import discord, bot
+
+    async def fake_start(token, *, reconnect=True):
+        bot.client._open_storage({db!r})
+        print("READY", flush=True)
+        # Still "in setup_hook" when SIGTERM lands: the next Discord call fails
+        # because close() has shut the HTTP session underneath it.
+        while not bot.client.is_closed():
+            await asyncio.sleep(0.05)
+        raise discord.HTTPException(MagicMock(status=500, reason="closed"), "session is closed")
+
+    bot.client.start = fake_start
+    os.environ[bot.TOKEN_ENV] = "not-a-real-token"
+    bot.main()
+    print("EXITED", flush=True)
+    """
+)
+
+
+def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
+    db = _restore("current_01ac108.sql", tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _STARTUP_CHILD.format(root=str(ROOT), db=db)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+    )
+    assert child.stdout is not None
+    for line in child.stdout:
+        if line.strip() == "READY":
+            break
+    child.send_signal(signal.SIGTERM)
+    output, _ = child.communicate(timeout=10)
+    assert child.returncode == 0, output
+    assert "Startup was interrupted by the shutdown" in output
+    assert "Traceback" not in output
+    assert "EXITED" in output
+    assert _wal_is_empty(db)
