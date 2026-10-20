@@ -205,3 +205,15 @@ def test_check_script_names_exactly_the_guilds_the_bot_would_quarantine(tmp_path
     assert f"{HEALTHY}: ok" in output
     assert check_states.main(["--anonymous", _restore("current_01ac108.sql", tmp_path)]) == 0
     assert "1001" not in capsys.readouterr().out
+
+
+def test_check_script_handles_paths_with_uri_special_characters(tmp_path, capsys) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import check_states
+
+    awkward = tmp_path / "q?mark #1"
+    awkward.mkdir()
+    copy = awkward / "copy.db"
+    copy.write_bytes(Path(_restore("current_01ac108.sql", tmp_path)).read_bytes())
+    assert check_states.main(["--anonymous", str(copy)]) == 0
+    assert "4 plant(s) checked, 0 would be quarantined." in capsys.readouterr().out

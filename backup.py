@@ -29,12 +29,18 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
+from contextlib import closing
 from pathlib import Path
 
 #: Live database, relative to the working directory exactly like ``storage.DEFAULT_DB_PATH``.
 DEFAULT_SOURCE = "epiphyte.db"
 #: Where the consistent copy goes. The restic job backs up this directory only.
 DEFAULT_DEST = os.path.join("backup", "epiphyte.db")
+#: Age after which a leftover temporary copy is treated as abandoned. Far longer
+#: than any backup of this database takes, so a run still in progress is never
+#: touched; a killed run's leftover goes on the next run an hour later.
+STALE_TEMP_SECONDS = 60 * 60
 #: Printed on a malformed command line.
 USAGE = """usage: python backup.py [SOURCE DEST]
        python backup.py --verify FILE"""
@@ -44,6 +50,30 @@ class BackupError(RuntimeError):
     """The copy could not be made or failed verification. Nothing was replaced."""
 
 
+def read_only_uri(path: str | os.PathLike[str]) -> str:
+    """A SQLite URI that opens ``path`` read-only, whatever characters it contains.
+
+    ``Path.as_uri`` percent-encodes ``?``, ``#``, ``%`` and spaces, which a bare
+    ``f"file:{path}"`` would hand to SQLite's URI parser as syntax.
+    """
+    return Path(path).resolve().as_uri() + "?mode=ro"
+
+
+def _remove_stale_temps(dest: Path) -> None:
+    """Delete temporary copies a killed run left next to ``dest``.
+
+    Only files older than :data:`STALE_TEMP_SECONDS` go, so the temporary file
+    of a backup running concurrently is never removed under it.
+    """
+    cutoff = time.time() - STALE_TEMP_SECONDS
+    for leftover in dest.parent.glob(f".{dest.name}.*.tmp"):
+        try:
+            if leftover.stat().st_mtime < cutoff:
+                leftover.unlink()
+        except FileNotFoundError:
+            pass  # another run cleaned it up first
+
+
 def verify(path: str | os.PathLike[str]) -> None:
     """Raise :class:`BackupError` unless ``path`` is an intact SQLite database.
 
@@ -51,7 +81,7 @@ def verify(path: str | os.PathLike[str]) -> None:
     next to it and never modifies it.
     """
     try:
-        connection = sqlite3.connect(f"file:{os.fspath(path)}?mode=ro", uri=True)
+        connection = sqlite3.connect(read_only_uri(path), uri=True)
     except sqlite3.Error as error:
         raise BackupError(f"cannot open {path}: {error}") from error
     try:
@@ -106,6 +136,7 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
     if not source_path.is_file():
         raise BackupError(f"source {source_path} does not exist")
     dest_path.parent.mkdir(parents=True, exist_ok=True)
+    _remove_stale_temps(dest_path)
     descriptor, temp_name = tempfile.mkstemp(
         prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
     )
@@ -113,16 +144,16 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
     temp_path = Path(temp_name)
     try:
         try:
-            reader = sqlite3.connect(f"file:{source_path}?mode=ro", uri=True)
-            writer = sqlite3.connect(temp_path)
-            try:
+            # Entered in order: if opening the target fails, the source is
+            # already registered and still gets closed.
+            with (
+                closing(sqlite3.connect(read_only_uri(source_path), uri=True)) as reader,
+                closing(sqlite3.connect(temp_path)) as writer,
+            ):
                 reader.backup(writer)
                 # The copied header still says WAL; a backup file must stand alone.
                 writer.execute("PRAGMA journal_mode=DELETE")
                 writer.commit()
-            finally:
-                writer.close()
-                reader.close()
         except sqlite3.Error as error:
             raise BackupError(f"backup of {source_path} failed: {error}") from error
         verify(temp_path)

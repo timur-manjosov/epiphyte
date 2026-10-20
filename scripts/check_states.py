@@ -26,11 +26,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage
+from backup import read_only_uri
 
 
 def check(path: str, anonymous: bool) -> int:
     """Print a verdict per stored plant; return how many would be quarantined."""
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
     try:
         rows = connection.execute("SELECT guild_id, structure FROM plant_state ORDER BY rowid").fetchall()
     finally:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -156,3 +157,55 @@ def test_command_line_reports_success_and_failure(tmp_path, capsys) -> None:
     output = capsys.readouterr()
     assert "ok:" in output.out
     assert "backup failed" in output.err
+
+
+# --- review findings B1 ------------------------------------------------------------
+
+
+def test_the_source_connection_is_closed_when_the_target_cannot_be_opened(tmp_path, monkeypatch) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    opened: list[object] = []
+    real_connect = sqlite3.connect
+
+    def connect(target, *args, **kwargs):
+        if opened:  # the second connection is the target
+            raise sqlite3.OperationalError("unable to open database file")
+        connection = real_connect(target, *args, **kwargs)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(backup.sqlite3, "connect", connect)
+    with pytest.raises(backup.BackupError):
+        backup.backup(path, tmp_path / "out" / "epiphyte.db")
+    with pytest.raises(sqlite3.ProgrammingError):  # closed connections refuse work
+        opened[0].execute("SELECT 1")  # type: ignore[attr-defined]
+
+
+def test_stale_temp_files_are_removed_but_a_running_backup_is_not(tmp_path) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    stale = out / ".epiphyte.db.dead1234.tmp"
+    fresh = out / ".epiphyte.db.live5678.tmp"
+    stale.write_bytes(b"left behind by a killed run")
+    fresh.write_bytes(b"another run, in progress right now")
+    two_hours_ago = time.time() - 2 * 3600
+    os.utime(stale, (two_hours_ago, two_hours_ago))
+
+    backup.backup(path, out / "epiphyte.db")
+
+    assert not stale.exists()
+    assert fresh.exists()
+
+
+@pytest.mark.parametrize("awkward", ["with space", "q?mark", "hash#tag", "per%25cent"])
+def test_paths_with_uri_special_characters_work(tmp_path, awkward: str) -> None:
+    directory = tmp_path / awkward
+    directory.mkdir()
+    source = directory / "epiphyte.db"
+    shutil.copy(_restore("current_01ac108.sql", tmp_path), source)
+    dest = backup.backup(source, directory / "backup" / "epiphyte.db")
+    backup.verify(dest)
+    assert _load_everything(str(dest))[0]
