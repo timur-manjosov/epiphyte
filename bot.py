@@ -859,9 +859,12 @@ class EpiphyteClient(discord.Client):
         #: Held for the whole of every metabolic tick, so :meth:`close` can wait
         #: for one that is in flight instead of closing the database under it.
         self._tick_lock = asyncio.Lock()
-        #: Set once :meth:`close` has run, so a second call (``async with``'s
-        #: exit after an explicit close) does nothing twice.
+        #: Set once :meth:`close` has begun, so a second call does nothing and a
+        #: running tick stops after its current guild.
         self._shut_down = False
+        #: Guilds a write was dropped for after the database closed; see
+        #: :meth:`_note_dropped_write`. Bounded by the number of guilds.
+        self._dropped_writes: set[int] = set()
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -981,9 +984,10 @@ class EpiphyteClient(discord.Client):
         """Detach the database, close every connection under its lock, checkpoint the WAL.
 
         From here on :meth:`_guild_storage` returns ``None``, so a straggling
-        handler writes nothing rather than reopening a connection. Holding each
-        guild's lock while closing its
-        connection waits out any write still running in a worker thread.
+        handler writes nothing rather than reopening a connection, and that is
+        logged once per guild (:meth:`_note_dropped_write`). Holding each guild's
+        lock while closing its connection waits out any write still running in a
+        worker thread.
         """
         self._storage_path = None
         for guild_id, guild_storage in list(self._guild_storages.items()):
@@ -1070,6 +1074,8 @@ class EpiphyteClient(discord.Client):
         process, not on every call.
         """
         if self._storage_path is None:
+            if self._shut_down:
+                self._note_dropped_write(guild_id)
             return None
         existing = self._guild_storages.get(guild_id)
         if existing is not None:
@@ -1077,6 +1083,22 @@ class EpiphyteClient(discord.Client):
         opened = storage.Storage(self._storage_path)
         self._guild_storages[guild_id] = opened
         return opened
+
+    def _note_dropped_write(self, guild_id: int) -> None:
+        """Log, once per guild, that a write arrived after the database was closed.
+
+        Only possible during shutdown: a handler still in flight, or a tick that
+        outlived :data:`SHUTDOWN_TICK_GRACE_SECONDS`. The write stays in memory,
+        which the process is about to discard, so the disk keeps the guild's
+        last committed state, exactly as after a crash at that moment. That
+        loss is now logged instead of silent.
+        """
+        if guild_id in self._dropped_writes:
+            return
+        self._dropped_writes.add(guild_id)
+        _log.warning(
+            "Write for guild %s dropped: the database was already closed for shutdown.", guild_id
+        )
 
     def _guild_db_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's own database lock, creating it on first use.

@@ -300,3 +300,56 @@ def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
     assert "Traceback" not in output
     assert "EXITED" in output
     assert _wal_is_empty(db)
+
+
+# --- writes that arrive after the database was detached -----------------------------
+
+
+def test_writes_after_shutdown_are_dropped_with_one_warning_per_guild(monkeypatch, tmp_path) -> None:
+    path = _restore("current_01ac108.sql", tmp_path)
+    client = _client(path)
+    warnings: list[tuple] = []
+    monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append(args))
+    asyncio.run(client.close())
+
+    for _ in range(3):
+        asyncio.run(client._store_watering(dataclasses.replace(client._states[1001], moisture=0.5)))
+    asyncio.run(client._record_daily_activity(1002, time.time()))
+
+    dropped = [args for args in warnings if "dropped" in args[0]]
+    assert sorted(args[1] for args in dropped) == [1001, 1002]
+
+
+def test_a_tick_cut_off_by_the_grace_period_logs_its_dropped_write(monkeypatch, tmp_path) -> None:
+    """A tick slower than SHUTDOWN_TICK_GRACE_SECONDS cannot write after the
+    database is closed: its write is dropped, the disk keeps its last committed
+    state, and the loss is logged rather than silent."""
+    path = _restore("current_01ac108.sql", tmp_path)
+    client = _client(path)
+    before = client._states[1001].moisture
+    monkeypatch.setattr(bot, "SHUTDOWN_TICK_GRACE_SECONDS", 0.05)
+    warnings: list[tuple] = []
+    monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append(args))
+    entered = asyncio.Event()
+
+    async def very_slow_advance(guild_id: int, now: float) -> None:
+        entered.set()
+        await asyncio.sleep(0.3)
+        await client._store(dataclasses.replace(client._states[guild_id], moisture=0.99))
+
+    client.advance_life = very_slow_advance  # type: ignore[method-assign]
+    client.refresh_channel_message = AsyncMock()  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        tick = asyncio.create_task(client.metabolic_tick())
+        await entered.wait()
+        await client.close()
+        await tick
+
+    asyncio.run(scenario())
+    assert any("dropped" in args[0] and args[1] == 1001 for args in warnings)
+    reloaded = storage.Storage(path)
+    try:
+        assert reloaded.load_all()[1001].moisture == pytest.approx(before)
+    finally:
+        reloaded.close()
