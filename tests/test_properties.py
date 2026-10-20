@@ -100,7 +100,7 @@ def test_i3_one_window_never_yields_twice_the_base_amount(offsets: list[float]) 
     assert total < bound
 
 
-# --- structure: I4–I8, I10 -----------------------------------------------------------
+# --- structure: I4-I8, I10 -----------------------------------------------------------
 
 
 @_KERNEL

@@ -10,6 +10,11 @@ extend-exclude = [".venv", "data", "prompts"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# The plant's text pools hold one sentence per line on purpose (see the persona
+# bible in CLAUDE.md); splitting a sentence across literals only hides it.
+"voice.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 # Flat layout: the top-level modules and the test helpers imported across tests.
 known-first-party = [

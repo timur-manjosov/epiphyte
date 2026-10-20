@@ -250,7 +250,7 @@ Segment = tuple[tuple[float, float], tuple[float, float], Color, float]
 def _lerp_color(low: Color, high: Color, t: float) -> Color:
     """Linearly interpolate between two RGB colours; ``t`` is clamped to [0, 1]."""
     t = max(0.0, min(1.0, t))
-    return tuple(round(a + (b - a) * t) for a, b in zip(low, high))  # type: ignore[return-value]
+    return tuple(round(a + (b - a) * t) for a, b in zip(low, high, strict=True))  # type: ignore[return-value]
 
 
 def _parch(color: Color, vitality: float) -> Color:
@@ -303,7 +303,7 @@ def render(
     else:
         _draw_sprout(draw, vitality, genome, earth_top)
 
-    image = image.resize((WIDTH, HEIGHT), Image.LANCZOS)
+    image = image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     buffer.seek(0)
@@ -736,7 +736,7 @@ def _ring_outline(
         angle = 2.0 * math.pi * index / _RING_SAMPLES
         wobble = sum(
             amplitude * math.sin(frequency * angle + phase)
-            for (amplitude, frequency), phase in zip(_RING_WOBBLE, phases)
+            for (amplitude, frequency), phase in zip(_RING_WOBBLE, phases, strict=True)
         )
         reach = radius * (1.0 + wobble)
         points.append((cx + reach * math.cos(angle), cy + reach * math.sin(angle)))
@@ -772,11 +772,11 @@ def render_rings(rings: tuple[Ring, ...], seed: int) -> io.BytesIO:
     phases = tuple(rng.uniform(0.0, 2.0 * math.pi) for _ in _RING_WOBBLE)
 
     draw.polygon(_ring_outline(center, disc, phases), fill=RING_BARK)
-    for ring, (_, outer) in zip(reversed(rings), reversed(ring_layout(rings))):
+    for ring, (_, outer) in zip(reversed(rings), reversed(ring_layout(rings)), strict=True):
         draw.polygon(_ring_outline(center, wood * outer, phases), fill=_ring_color(ring))
     draw.polygon(_ring_outline(center, wood * _RING_PITH_SHARE, phases), fill=RING_LATE)
 
-    image = image.resize((RING_SIZE, RING_SIZE), Image.LANCZOS)
+    image = image.resize((RING_SIZE, RING_SIZE), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     buffer.seek(0)

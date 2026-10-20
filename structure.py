@@ -1228,7 +1228,7 @@ def root_spread(voice_activity: float) -> float:
     if activity <= VOICE_ROOT_THRESHOLD:
         return 0.0
     beyond = (activity - VOICE_ROOT_THRESHOLD) / (1.0 - VOICE_ROOT_THRESHOLD)
-    return beyond ** VOICE_ROOT_EXPONENT
+    return float(beyond**VOICE_ROOT_EXPONENT)
 
 
 def calendar_year(timestamp: float) -> int:

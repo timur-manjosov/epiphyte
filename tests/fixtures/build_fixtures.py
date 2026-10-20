@@ -12,7 +12,7 @@ correct if that code is meant to write the same format, which is exactly what
 ``tests/test_persistence.py``'s schema snapshot asserts. Do not regenerate them
 to make a failing test pass.
 
-* ``legacy_phase7.sql`` — the ``plant_state`` table as Phases 6–7 created it
+* ``legacy_phase7.sql`` — the ``plant_state`` table as Phases 6-7 created it
   (no ``generation``, ``dead_ticks`` or ``channel_unreachable_since``) holding
   bodies serialised before limbs carried an ``axis_angle`` and before lineage,
   stats and epiphytes existed. Hand-written schema, copied from ``a6d80fc``.

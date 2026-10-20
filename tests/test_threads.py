@@ -191,7 +191,9 @@ def test_depth_at_or_below_neutral_never_differs_from_the_pre_phase_16_default()
     base = germinate(TENDED_SEED)
 
     unset = grow(base, genome, TENDED, 300, breadth=0.7, rhythm=0.3)
-    explicit_neutral = grow(base, genome, TENDED, 300, breadth=0.7, rhythm=0.3, thread_depth=NEUTRAL_THREAD_DEPTH)
+    explicit_neutral = grow(
+        base, genome, TENDED, 300, breadth=0.7, rhythm=0.3, thread_depth=NEUTRAL_THREAD_DEPTH
+    )
     below_neutral = grow(base, genome, TENDED, 300, breadth=0.7, rhythm=0.3, thread_depth=0.0)
 
     assert serialize(unset) == serialize(explicit_neutral) == serialize(below_neutral)

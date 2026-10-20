@@ -179,7 +179,8 @@ def test_every_chapter_speaks_without_a_body_line_only_where_intended():
         assert spoken
         has_body_line = chapter in voice._CHAPTERS
         assert has_body_line == (chapter is not Chapter.SEEDLING)
-        assert (spoken != voice._pick(voice._MOODS[Mood.STEADY], _state(chapter=chapter), "mood")) == has_body_line
+        steady = voice._pick(voice._MOODS[Mood.STEADY], _state(chapter=chapter), "mood")
+        assert (spoken != steady) == has_body_line
     assert voice.passage(_state(mood=Mood.DEAD, chapter=Chapter.ANCIENT)) in voice._MOODS[Mood.DEAD]
 
 
