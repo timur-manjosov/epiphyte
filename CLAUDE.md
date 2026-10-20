@@ -1175,3 +1175,9 @@ Das gesamte Projekt ist englischsprachig. In **Englisch** zu halten sind:
 Einzige Ausnahme: Die laufende Kommunikation mit dem Maintainer in der
 Claude-Code-Session bleibt auf Deutsch. Nur was ins Repository eingecheckt wird
 oder Endnutzer erreicht, ist Englisch.
+
+# GitHub-Workflow
+- Arbeite bei GitHub-Aufgaben eigenständig und durchgehend über gh/GitHub-MCP-Tools – wie ein menschlicher Senior Engineer, nicht wie ein Assistent, der nach jedem Schritt nachfragt.
+- Pro abgeschlossenem Fund/Thema ein eigenes Issue, nicht gesammelt in einem. Klarer Titel, strukturierter Body, passende Labels (bei Bedarf anlegen).
+- Sicherheitsfunde mit echtem Exploit-Potenzial NICHT als öffentliches Issue – Repo ist öffentlich, Bot läuft live auf fremden Servern. Stattdessen gesondert im Bericht auflisten.
+- Kein automatisches Fixen von Code ohne expliziten Folgeauftrag – Analyse und Umsetzung sind getrennte Phasen.
