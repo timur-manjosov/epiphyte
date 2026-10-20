@@ -199,6 +199,21 @@ QUARANTINE_MESSAGE = (
     "you need to do."
 )
 
+#: Reply when a command fails for a reason nobody planned for. Plain register,
+#: and only what the reader can act on: it was not their fault, the plant is not
+#: affected by a failed command, and where the details went.
+COMMAND_FAILED_MESSAGE = (
+    "Something went wrong on Epiphyte's side and this command couldn't finish. "
+    "The plant isn't affected by it and keeps growing on its own. Try again in "
+    "a minute; if it keeps failing, the details are in the bot's logs for its "
+    "maintainer."
+)
+
+#: Key in :attr:`discord.Interaction.extras` a command sets once its real reply
+#: has been delivered, so :func:`on_command_error` never follows a finished
+#: answer with an error message about something that happened afterwards.
+ANSWERED_EXTRA = "epiphyte_answered"
+
 #: Nord accent used for the /help embeds. Operational surfaces hold one fixed
 #: colour on purpose: unlike the living message, they are not a readout of
 #: anything, and somebody reading them wants an explanation, not a mood.
@@ -2290,13 +2305,19 @@ async def plant(interaction: discord.Interaction) -> None:
     turns it over to every reading behind it (see :class:`PlantSnapshotView`).
     This is the only surface in the project where those readings appear at all:
     the living message is the plant, and somebody who wants the numbers has to
-    ask. If the living channel message has
-    scrolled out of view it quietly moves it back to the bottom. If the living
-    message currently cannot be delivered — the bound channel is gone, or it's
-    there but the bot can't post in it — this is also the one place that says
-    so, with a wording matched to whichever of the two it currently is (see
-    :meth:`EpiphyteClient._channel_trouble_message`): the living channel message
-    itself can hardly speak up when it cannot even be posted.
+    ask. If the living channel message has scrolled out of view it quietly moves
+    it back to the bottom. If the living message currently cannot be delivered —
+    the bound channel is gone, or it's there but the bot can't post in it — this
+    is also the one place that says so, with a wording matched to whichever of
+    the two it currently is (see :meth:`EpiphyteClient._channel_trouble_message`):
+    the living channel message itself can hardly speak up when it cannot even be
+    posted.
+
+    The interaction is acknowledged (deferred, ephemerally) before anything
+    slow happens. Rendering is O(body size) and a body only ever grows, so an
+    old enough plant would otherwise eventually miss Discord's three-second
+    acknowledgement window and the user would see a bare "This interaction
+    failed"; the replies that need no render still answer directly.
     """
     guild_id = await require_guild(interaction)
     if guild_id is None:
@@ -2313,6 +2334,7 @@ async def plant(interaction: discord.Interaction) -> None:
         )
         return
 
+    await interaction.response.defer(ephemeral=True, thinking=True)
     now = time.time()
     display_moisture = moisture.decay(state.moisture, now - state.last_update)
     # Deliberately the same cross-section reading the living message uses: on the
@@ -2339,14 +2361,15 @@ async def plant(interaction: discord.Interaction) -> None:
     if state.channel_unreachable_since is not None:
         content = await client._channel_trouble_message(state.channel_id)
     try:
-        await interaction.response.send_message(
+        view.message = await interaction.followup.send(
             content=content,
             embed=view.embed,
             file=discord.File(buffer, filename=PLANT_IMAGE_FILENAME),
             view=view,
             ephemeral=True,
+            wait=True,
         )
-        view.message = await interaction.original_response()
+        interaction.extras[ANSWERED_EXTRA] = True
     except (discord.Forbidden, discord.HTTPException):
         _log.exception("Failed to send the /plant snapshot for guild %s.", guild_id)
         return
@@ -2359,13 +2382,8 @@ async def plant(interaction: discord.Interaction) -> None:
 async def on_plant_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
     """Answer a cooldown hit with a plain wait time instead of a silent failure.
 
-    Without a local handler here, the cooldown check's ``CommandOnCooldown``
-    would reach the command tree's default error handler, which only logs it —
-    leaving the interaction unanswered and Discord showing the invoker a bare
-    "This interaction failed" with no explanation. Registering this handler
-    also takes the tree's own default handler out of the loop entirely (it
-    defers to a command's own handler when one exists), so any other error
-    still needs its own explicit log here to avoid going silently missing.
+    Only the cooldown is handled here; every other error is
+    :func:`on_command_error`'s, which discord.py calls right after this one.
 
     The wait rounds up, not to the nearest second: someone caught right at the
     tail of the window (e.g. 0.3s left) still has to wait a moment, and a
@@ -2376,8 +2394,35 @@ async def on_plant_error(interaction: discord.Interaction, error: app_commands.A
             f"Slow down — try `/plant` again in {math.ceil(error.retry_after)}s.",
             ephemeral=True,
         )
+
+
+@client.tree.error
+async def on_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+    """Log any unexpected command failure and tell the invoker in plain words.
+
+    discord.py calls this after a command's own handler for every error. Without
+    it, a failure left the interaction unanswered and Discord showed the bare
+    "This interaction failed". The details — command, guild id and traceback —
+    go to the log, never to the user. A cooldown is the one expected error and is
+    answered by :func:`on_plant_error`; it is not logged.
+
+    The reply goes wherever the interaction still accepts one: as the response
+    if none was sent yet, as a follow-up if the command had only deferred, and
+    nowhere once the command's real answer was delivered (see
+    :data:`ANSWERED_EXTRA`), so a late failure never contradicts a reply that
+    already succeeded.
+    """
+    if isinstance(error, app_commands.CommandOnCooldown):
         return
-    _log.exception("Unhandled error in /plant.", exc_info=error)
+    name = interaction.command.name if interaction.command is not None else "?"
+    _log.error("Command /%s failed in guild %s.", name, interaction.guild_id, exc_info=error)
+    try:
+        if not interaction.response.is_done():
+            await interaction.response.send_message(COMMAND_FAILED_MESSAGE, ephemeral=True)
+        elif not interaction.extras.get(ANSWERED_EXTRA):
+            await interaction.followup.send(COMMAND_FAILED_MESSAGE, ephemeral=True)
+    except discord.HTTPException:
+        _log.warning("Could not tell the invoker that /%s failed in guild %s.", name, interaction.guild_id)
 
 
 class ConfirmGerminationView(discord.ui.View):

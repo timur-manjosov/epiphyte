@@ -88,7 +88,11 @@ def _make_interaction(
     interaction.response = MagicMock()
     interaction.response.send_message = AsyncMock()
     interaction.response.edit_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.response.is_done = MagicMock(return_value=False)
+    interaction.followup.send = AsyncMock(return_value=MagicMock())
     interaction.original_response = AsyncMock(return_value=MagicMock())
+    interaction.extras = {}
     return interaction
 
 
@@ -261,7 +265,7 @@ def test_plant_command_shows_unreachable_note_when_channel_is_gone(monkeypatch) 
     interaction = _make_interaction(guild_id=guild_id)
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
 
-    kwargs = interaction.response.send_message.call_args.kwargs
+    kwargs = interaction.followup.send.call_args.kwargs
     assert kwargs["content"] is not None
     assert "isn't there anymore" in kwargs["content"]
     assert "epiphyte-channel" in kwargs["content"]
@@ -281,7 +285,7 @@ def test_plant_command_shows_permission_note_when_channel_resolves(monkeypatch) 
     interaction = _make_interaction(guild_id=guild_id)
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
 
-    kwargs = interaction.response.send_message.call_args.kwargs
+    kwargs = interaction.followup.send.call_args.kwargs
     assert kwargs["content"] is not None
     assert "Send Messages" in kwargs["content"]
     assert "isn't there anymore" not in kwargs["content"]
@@ -300,7 +304,7 @@ def test_plant_command_omits_note_when_channel_reachable(monkeypatch) -> None:
     interaction = _make_interaction(guild_id=guild_id)
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
 
-    kwargs = interaction.response.send_message.call_args.kwargs
+    kwargs = interaction.followup.send.call_args.kwargs
     assert kwargs["content"] is None
 
 
@@ -1033,7 +1037,7 @@ def _plant_view(monkeypatch, moisture_value: float = 0.5) -> bot.PlantSnapshotVi
 
     interaction = _make_interaction(guild_id=guild_id)
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
-    return interaction.response.send_message.call_args.kwargs["view"]
+    return interaction.followup.send.call_args.kwargs["view"]
 
 
 def test_plant_opens_on_the_same_face_the_living_message_wears(monkeypatch) -> None:
@@ -1047,7 +1051,7 @@ def test_plant_opens_on_the_same_face_the_living_message_wears(monkeypatch) -> N
     interaction = _make_interaction(guild_id=guild_id)
     asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
 
-    kwargs = interaction.response.send_message.call_args.kwargs
+    kwargs = interaction.followup.send.call_args.kwargs
     embed = kwargs["embed"]
     assert kwargs["ephemeral"] is True
     assert isinstance(kwargs["view"], bot.PlantSnapshotView)
@@ -1647,22 +1651,88 @@ def test_plant_cooldown_wait_time_never_rounds_down_to_zero() -> None:
     assert "1s" in message
 
 
-def test_plant_error_handler_logs_unexpected_errors_instead_of_swallowing_them(
-    monkeypatch,
-) -> None:
-    """Registering a local handler takes the tree's own default logging out of
-    the loop entirely (see Command._has_any_error_handlers): this handler must
-    not go quiet for anything other than the one error kind it understands.
-    """
+def test_plant_error_handler_leaves_unexpected_errors_to_the_tree_handler(monkeypatch) -> None:
+    """/plant's own handler only answers the cooldown; everything else is the
+    tree-wide handler's, which discord.py calls right after it."""
     logged = []
     monkeypatch.setattr(bot._log, "exception", lambda *args, **kwargs: logged.append(args))
     interaction = _make_interaction()
-    boom = discord.app_commands.AppCommandError("boom")
 
-    asyncio.run(bot.on_plant_error(interaction, boom))
+    asyncio.run(bot.on_plant_error(interaction, discord.app_commands.AppCommandError("boom")))
 
     interaction.response.send_message.assert_not_awaited()
-    assert logged
+    assert not logged
+
+
+def test_unexpected_command_errors_are_logged_and_answered(monkeypatch) -> None:
+    """Never a bare "This interaction failed": log the details, tell the user plainly."""
+    logged = []
+    monkeypatch.setattr(bot._log, "error", lambda *args, **kwargs: logged.append((args, kwargs)))
+    interaction = _make_interaction(guild_id=7)
+    interaction.command.name = "epiphyte-channel"
+    error = discord.app_commands.AppCommandError("boom")
+
+    asyncio.run(bot.on_command_error(interaction, error))
+
+    interaction.response.send_message.assert_awaited_once_with(bot.COMMAND_FAILED_MESSAGE, ephemeral=True)
+    (args, kwargs), = logged
+    assert args[1:] == ("epiphyte-channel", 7)
+    assert kwargs["exc_info"] is error
+
+
+def test_an_error_after_a_defer_is_answered_as_a_follow_up() -> None:
+    interaction = _make_interaction()
+    interaction.response.is_done = MagicMock(return_value=True)
+
+    asyncio.run(bot.on_command_error(interaction, discord.app_commands.AppCommandError("boom")))
+
+    interaction.response.send_message.assert_not_awaited()
+    interaction.followup.send.assert_awaited_once_with(bot.COMMAND_FAILED_MESSAGE, ephemeral=True)
+
+
+def test_an_error_after_the_real_answer_is_logged_but_not_shown() -> None:
+    interaction = _make_interaction()
+    interaction.response.is_done = MagicMock(return_value=True)
+    interaction.extras[bot.ANSWERED_EXTRA] = True
+
+    asyncio.run(bot.on_command_error(interaction, discord.app_commands.AppCommandError("boom")))
+
+    interaction.followup.send.assert_not_awaited()
+    interaction.response.send_message.assert_not_awaited()
+
+
+def test_a_cooldown_reaching_the_tree_handler_is_neither_logged_nor_answered_twice(monkeypatch) -> None:
+    logged = []
+    monkeypatch.setattr(bot._log, "error", lambda *args, **kwargs: logged.append(args))
+    interaction = _make_interaction()
+    cooldown = discord.app_commands.CommandOnCooldown(MagicMock(), 3.0)
+
+    asyncio.run(bot.on_command_error(interaction, cooldown))
+
+    assert not logged
+    interaction.response.send_message.assert_not_awaited()
+
+
+def test_plant_acknowledges_before_rendering(monkeypatch) -> None:
+    """The defer happens before the render, so render time never counts against
+    Discord's three-second acknowledgement window."""
+    client = bot.EpiphyteClient()
+    client._states[1] = _make_state(guild_id=1, message_id=500)
+    monkeypatch.setattr(bot, "client", client)
+    order: list[str] = []
+    interaction = _make_interaction(guild_id=1)
+    interaction.response.defer = AsyncMock(side_effect=lambda **_: order.append("defer"))
+
+    def fake_render(*_args, **_kwargs):
+        order.append("render")
+        return io.BytesIO(b"fake-png")
+
+    monkeypatch.setattr(render, "render", fake_render)
+    asyncio.run(bot.plant.callback(interaction))  # pyright: ignore[reportCallIssue]
+
+    assert order == ["defer", "render"]
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert interaction.extras[bot.ANSWERED_EXTRA] is True
 
 
 # --- 14: per-guild database connections (cross-guild write contention) -------
