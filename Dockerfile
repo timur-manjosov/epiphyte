@@ -4,9 +4,11 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Dependency layer first, so it stays cached across rebuilds that only touch
-# source.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# source. Installs the exact set captured from the running production image
+# (requirements.lock), so a rebuild months later cannot silently pick up
+# different transitive dependencies.
+COPY requirements.lock .
+RUN pip install --no-cache-dir -r requirements.lock
 
 COPY . .
 
