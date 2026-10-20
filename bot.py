@@ -989,20 +989,18 @@ class EpiphyteClient(discord.Client):
     def _rebirth_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's death-to-rebirth lock, creating it on first use.
 
-        Serializes the successor-germination sequence in :meth:`advance_life`
-        (store the new generation, then wipe the old one's presence tables)
-        against :meth:`_water_author_presence`, :meth:`_water_reactor_presence`
-        and :meth:`_water_voice_presence` — the three writers of exactly the
-        tables that sequence clears. Without this, a presence event for the
-        same guild can land in the gap between the successor becoming the
-        guild's current state and its predecessor's tables actually being
-        wiped: the write and the clear both touch a table keyed only by
-        ``guild_id``, so whichever runs last silently erases the other's
-        effect, either losing a genuine contribution to the new generation or
-        leaving a stale row the clear meant to remove. Held for the sequence's
-        whole duration rather than per storage call, mirroring
-        :meth:`_message_lock`, so nothing in between can observe a
-        half-transitioned guild.
+        Serializes the successor-germination step in :meth:`advance_life`
+        (:meth:`_store_rebirth`: the new generation in, the old one's presence
+        and rings out, in memory and then in one transaction on disk) against
+        :meth:`_water_author_presence`, :meth:`_water_reactor_presence` and
+        :meth:`_water_voice_presence` — the three writers of exactly the tables
+        that step clears. Without it, a presence event for the same guild could
+        interleave with the step: the write and the clear both touch a table
+        keyed only by ``guild_id``, so whichever lands last silently erases the
+        other's effect, either losing a genuine contribution to the new
+        generation or leaving a stale row the clear meant to remove. Held for
+        the step's whole duration (including its ``VACUUM``), mirroring
+        :meth:`_message_lock`, so nothing can observe a half-transitioned guild.
         """
         lock = self._rebirth_locks.get(guild_id)
         if lock is None:
