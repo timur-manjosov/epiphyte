@@ -216,6 +216,17 @@ COMMAND_FAILED_MESSAGE = (
 #: answer with an error message about something that happened afterwards.
 ANSWERED_EXTRA = "epiphyte_answered"
 
+#: Channel permissions the living message needs, as ``(Permissions attribute,
+#: the name Discord's own settings show)``. Viewing the channel, posting, the
+#: embed itself and the attached picture — editing its own message needs nothing
+#: further. Read back to moderators by those names, so they can find the toggle.
+LIVING_MESSAGE_PERMISSIONS: tuple[tuple[str, str], ...] = (
+    ("view_channel", "View Channel"),
+    ("send_messages", "Send Messages"),
+    ("embed_links", "Embed Links"),
+    ("attach_files", "Attach Files"),
+)
+
 #: Nord accent used for the /help embeds. Operational surfaces hold one fixed
 #: colour on purpose: unlike the living message, they are not a readout of
 #: anything, and somebody reading them wants an explanation, not a mood.
@@ -297,6 +308,39 @@ class VoiceSession:
 
     audible: set[int]
     since: float
+
+
+def missing_permissions(permissions: discord.Permissions) -> list[str]:
+    """Names of the :data:`LIVING_MESSAGE_PERMISSIONS` that ``permissions`` lacks, in order."""
+    return [label for attribute, label in LIVING_MESSAGE_PERMISSIONS if not getattr(permissions, attribute)]
+
+
+def _bold_list(labels: list[str]) -> str:
+    """``**A**``, ``**A** and **B**``, ``**A**, **B** and **C**``."""
+    bold = [f"**{label}**" for label in labels]
+    return bold[0] if len(bold) == 1 else ", ".join(bold[:-1]) + " and " + bold[-1]
+
+
+def permission_warning(channel: discord.TextChannel) -> str | None:
+    """A plain warning naming exactly what the bot cannot do in ``channel``, or ``None``.
+
+    Read from the bot's own resolved permissions there, so it needs no API call.
+    Binding still goes ahead when something is missing — the plant is a
+    server-wide organism and the channel only its window (see ``CLAUDE.md``,
+    "Geltungsbereich") — and the living message appears by itself on the first
+    tick after the permission is granted.
+    """
+    me = channel.guild.me
+    if me is None:
+        return None
+    missing = missing_permissions(channel.permissions_for(me))
+    if not missing:
+        return None
+    return (
+        f"⚠️ The bot is currently missing {_bold_list(missing)} in {channel.mention}, "
+        "so the plant won't be visible there until that's fixed. Nothing else needs "
+        "to be done: it appears on its own once the bot can post there."
+    )
 
 
 def _moisture_now(state: storage.GuildState, now: float) -> float:
@@ -2103,9 +2147,12 @@ class EpiphyteClient(discord.Client):
         Only meaningful once :attr:`storage.GuildState.channel_unreachable_since`
         is set. Re-checks live whether the bound channel still resolves at all:
         that one cheap lookup is enough to tell the two causes apart without
-        persisting which one applies — if it resolves, the most likely explanation
-        is a missing Send Messages permission there; if it does not, the channel
-        itself is gone or the bot has lost access to it entirely.
+        persisting which one applies. If it does not resolve, the channel itself
+        is gone or the bot has lost access to it entirely. If it does, the bot's
+        resolved permissions there name exactly which of
+        :data:`LIVING_MESSAGE_PERMISSIONS` are missing; when none visibly are
+        (the failure came from somewhere the cache cannot see), the reply lists
+        all four the plant needs, so it is never a guess presented as a fact.
         """
         channel = await self._text_channel(channel_id)
         if channel is None:
@@ -2114,11 +2161,17 @@ class EpiphyteClient(discord.Client):
                 "bound channel isn't there anymore. Run `/epiphyte-channel` again to "
                 "give it a new home."
             )
+        me = channel.guild.me
+        missing = missing_permissions(channel.permissions_for(me)) if me is not None else []
+        if missing:
+            reason = f"because the bot is missing {_bold_list(missing)} there"
+        else:
+            labels = [label for _, label in LIVING_MESSAGE_PERMISSIONS]
+            reason = f"— it needs {_bold_list(labels)} there"
         return (
             "The plant itself is fine and still growing — it just can't post in its "
-            "bound channel right now, most likely a missing **Send Messages** "
-            "permission there. Fix that permission, or run `/epiphyte-channel` again "
-            "to move it somewhere it can post."
+            f"bound channel right now {reason}. Fix that, or run `/epiphyte-channel` "
+            "again to move it somewhere it can post."
         )
 
     async def refresh_channel_message(self, guild_id: int) -> None:
@@ -2487,11 +2540,13 @@ class ConfirmGerminationView(discord.ui.View):
             return
         state = client.state(self._guild_id)
         greeting = voice.germination_greeting(state.structure.seed) if state else ""
+        warning = permission_warning(self._channel)
         await interaction.response.edit_message(
             content=(
                 f"{greeting}\n\n"
                 f"It lives in {self._channel.mention} from now on. Activity anywhere in "
                 "this server waters it, and it will grow there on its own over time."
+                + (f"\n\n{warning}" if warning else "")
             ),
             view=None,
         )
@@ -2527,6 +2582,7 @@ async def epiphyte_channel(
         return
 
     if client.state(guild_id) is None:
+        warning = permission_warning(channel)
         view = ConfirmGerminationView(guild_id, channel, interaction.user.id)
         await interaction.response.send_message(
             "🌱 This server doesn't have a plant yet. Starting one here creates "
@@ -2537,7 +2593,8 @@ async def epiphyte_channel(
             "state lives independently of the bot's membership, so the plant just "
             "picks up where it left off. There is deliberately no delete or reset "
             "command.\n\n"
-            f"Plant it in {channel.mention}?",
+            + (f"{warning}\n\n" if warning else "")
+            + f"Plant it in {channel.mention}?",
             view=view,
             ephemeral=True,
         )
@@ -2547,9 +2604,11 @@ async def epiphyte_channel(
     previous = client.state(guild_id)
     await client.set_channel(guild_id, channel.id)
     try:
+        warning = permission_warning(channel)
         await interaction.response.send_message(
             f"🌱 The plant now lives in {channel.mention}. Activity anywhere in this "
-            "server waters it, and it will grow there on its own over time.",
+            "server waters it, and it will grow there on its own over time."
+            + (f"\n\n{warning}" if warning else ""),
             ephemeral=True,
         )
     except (discord.Forbidden, discord.HTTPException):

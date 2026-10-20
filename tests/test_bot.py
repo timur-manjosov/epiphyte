@@ -1924,3 +1924,73 @@ def test_the_living_message_is_drawn_from_moisture_decayed_to_now(monkeypatch) -
     asyncio.run(client.reanchor_channel_message(1))
 
     assert seen == [pytest.approx(0.2, abs=1e-3)]
+
+
+# --- 17: binding a channel the bot cannot post in -----------------------------
+
+
+def _channel_with(permissions: discord.Permissions, channel_id: int = 100) -> MagicMock:
+    """A fake text channel in which the bot holds exactly ``permissions``."""
+    channel = _make_channel(channel_id)
+    channel.permissions_for = MagicMock(return_value=permissions)
+    return channel
+
+
+def test_missing_permissions_names_exactly_what_is_absent() -> None:
+    permissions = discord.Permissions(view_channel=True, send_messages=True)
+    assert bot.missing_permissions(permissions) == ["Embed Links", "Attach Files"]
+    assert bot.missing_permissions(discord.Permissions.all()) == []
+
+
+def test_binding_without_permissions_binds_anyway_and_names_them(monkeypatch) -> None:
+    client = bot.EpiphyteClient()
+    client._states[1] = _make_state(guild_id=1, channel_id=100, message_id=None)
+    client.refresh_channel_message = AsyncMock()  # type: ignore[method-assign]
+    monkeypatch.setattr(bot, "client", client)
+    channel = _channel_with(discord.Permissions(view_channel=True, embed_links=True), channel_id=200)
+    interaction = _make_interaction(guild_id=1)
+
+    asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
+
+    assert client._states[1].channel_id == 200
+    reply = interaction.response.send_message.call_args.args[0]
+    assert "**Send Messages** and **Attach Files**" in reply
+    assert "Embed Links" not in reply
+
+
+def test_binding_with_every_permission_says_nothing_extra(monkeypatch) -> None:
+    client = bot.EpiphyteClient()
+    client._states[1] = _make_state(guild_id=1, channel_id=100)
+    client.refresh_channel_message = AsyncMock()  # type: ignore[method-assign]
+    monkeypatch.setattr(bot, "client", client)
+    interaction = _make_interaction(guild_id=1)
+
+    asyncio.run(  # pyright: ignore[reportCallIssue]
+        bot.epiphyte_channel.callback(interaction, _channel_with(discord.Permissions.all(), 200))
+    )
+
+    assert "missing" not in interaction.response.send_message.call_args.args[0]
+
+
+def test_first_use_prompt_warns_before_anything_is_planted(monkeypatch) -> None:
+    client = bot.EpiphyteClient()
+    monkeypatch.setattr(bot, "client", client)
+    interaction = _make_interaction(guild_id=1)
+    channel = _channel_with(discord.Permissions(view_channel=True, send_messages=True, embed_links=True))
+
+    asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
+
+    prompt = interaction.response.send_message.call_args.args[0]
+    assert "**Attach Files**" in prompt
+    assert prompt.rstrip().endswith(f"Plant it in {channel.mention}?")
+
+
+def test_plant_trouble_hint_names_the_exact_missing_permission() -> None:
+    client = bot.EpiphyteClient()
+    granted = discord.Permissions(view_channel=True, send_messages=True, attach_files=True)
+    client._text_channel = AsyncMock(return_value=_channel_with(granted))  # type: ignore[method-assign]
+
+    message = asyncio.run(client._channel_trouble_message(channel_id=100))
+
+    assert "missing **Embed Links**" in message
+    assert "Send Messages" not in message
