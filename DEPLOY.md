@@ -42,7 +42,8 @@ docker compose up -d
 
 The plant's SQLite state (`epiphyte.db` plus its `-wal`/`-shm` sidecars) lives
 in `./data/`, bind-mounted into the container, so it survives rebuilds and
-restarts and is covered by the existing restic backup job as-is.
+restarts. Back it up as described in "Backups" below, never by copying those
+live files directly.
 
 ## 4. Check it came up
 
@@ -53,9 +54,55 @@ docker compose logs -f
 Look for discord.py logging in as ready. `Ctrl-C` to stop following (the
 container keeps running).
 
-## Restarting / updating
+## Backups
+
+The database runs in WAL mode, so the newest commits live in
+`epiphyte.db-wal` until SQLite folds them into `epiphyte.db`. A file-level
+copy of those live files (which is what restic does) can capture them at two
+different instants and restore into an inconsistent or incomplete database.
+Always back up a copy made by `backup.py` instead. It uses SQLite's online
+backup API, verifies the copy with `PRAGMA integrity_check`, and atomically
+replaces `./data/backup/epiphyte.db`. It runs inside the container, so the
+host never opens the live database:
 
 ```bash
+docker compose exec -T epiphyte python /app/backup.py
+```
+
+Point restic at the copy only. Run the command above as the job's pre-hook,
+back up `./data/backup/`, and exclude the live files:
+
+```bash
+restic backup ~/projects/epiphyte/data/backup \
+    --exclude '*/data/epiphyte.db' --exclude '*/data/epiphyte.db-wal' \
+    --exclude '*/data/epiphyte.db-shm'
+```
+
+If the pre-hook fails (non-zero exit status), the job should fail too rather
+than back up a stale copy.
+
+## Restoring
+
+```bash
+docker compose stop epiphyte
+python3 /path/to/epiphyte/backup.py --verify restored-copy.db   # optional check, any Python 3.11+
+cp restored-copy.db data/epiphyte.db
+rm -f data/epiphyte.db-wal data/epiphyte.db-shm   # stale sidecars of the old file
+chown 1000:1000 data/epiphyte.db
+docker compose start epiphyte
+```
+
+Deleting the old `-wal`/`-shm` is required: they belong to the file that was
+just replaced, not to the restored one.
+
+## Restarting / updating
+
+Take a backup first, so a bad deploy can be rolled back to the exact state it
+started from:
+
+```bash
+docker compose exec -T epiphyte python /app/backup.py \
+    epiphyte.db backup/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).db
 git pull
 docker compose build
 docker compose up -d

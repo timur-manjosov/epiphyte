@@ -96,10 +96,10 @@ def by_size() -> list[dict[str, Any]]:
             "nodes": len(plant.nodes),
             "ticks": plant.step_count,
             "blob_mb": round(len(blob) / 1e6, 2),
-            "grow_ms": _timed(lambda: structure.grow(plant, genome, 0.7, 1), repeat),
-            "serialize_ms": _timed(lambda: json.dumps(structure.serialize(plant)), repeat),
-            "deserialize_ms": _timed(lambda: structure.deserialize(json.loads(blob)), repeat),
-            "render_ms": _timed(lambda: render.render(plant, 0.7, genome, 0.0, False), repeat),
+            "grow_ms": _timed(lambda p=plant, g=genome: structure.grow(p, g, 0.7, 1), repeat),
+            "serialize_ms": _timed(lambda p=plant: json.dumps(structure.serialize(p)), repeat),
+            "deserialize_ms": _timed(lambda b=blob: structure.deserialize(json.loads(b)), repeat),
+            "render_ms": _timed(lambda p=plant, g=genome: render.render(p, 0.7, g, 0.0, False), repeat),
         })
         print(f"  size {rows[-1]}", flush=True)
     return rows
@@ -196,7 +196,7 @@ def plant_command(workdir: str, repeat: int = 15) -> dict[str, Any]:
     for _ in range(repeat):
         marks: dict[str, float] = {}
 
-        def mark(name: str) -> Any:
+        def mark(name: str, marks: dict[str, float] = marks) -> Any:
             async def record(*_args: Any, **_kwargs: Any) -> None:
                 marks.setdefault(name, time.perf_counter())
             return record

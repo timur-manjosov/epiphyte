@@ -1,0 +1,158 @@
+"""Consistent online backup of Epiphyte's SQLite database (ops tool, stdlib only).
+
+The live database runs in WAL mode: committed transactions sit in
+``epiphyte.db-wal`` until a checkpoint folds them into ``epiphyte.db``. Copying
+those files one by one while the bot runs, as a file-level backup tool does,
+can capture the two at different instants, and the copy is then inconsistent
+or missing its newest commits. This module instead uses SQLite's online backup
+API (:meth:`sqlite3.Connection.backup`). The API reads one consistent snapshot
+of the committed state, WAL frames included, while the bot keeps writing.
+
+The copy is written to a temporary file in the destination directory, switched
+to the rollback journal (so it is one self-contained file with no ``-wal``
+sidecar), checked with ``PRAGMA integrity_check``, flushed to disk and only
+then renamed over the previous backup. A crash at any point therefore leaves
+either the old backup or the new one in place, never a half-written file.
+
+Usage (inside the container, from ``/app/data``)::
+
+    python /app/backup.py                     # epiphyte.db -> backup/epiphyte.db
+    python /app/backup.py SOURCE DEST
+    python /app/backup.py --verify FILE       # integrity-check an existing copy
+
+Exit status is non-zero on any failure. Output names files and sizes only.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+#: Live database, relative to the working directory exactly like ``storage.DEFAULT_DB_PATH``.
+DEFAULT_SOURCE = "epiphyte.db"
+#: Where the consistent copy goes. The restic job backs up this directory only.
+DEFAULT_DEST = os.path.join("backup", "epiphyte.db")
+#: Printed on a malformed command line.
+USAGE = """usage: python backup.py [SOURCE DEST]
+       python backup.py --verify FILE"""
+
+
+class BackupError(RuntimeError):
+    """The copy could not be made or failed verification. Nothing was replaced."""
+
+
+def verify(path: str | os.PathLike[str]) -> None:
+    """Raise :class:`BackupError` unless ``path`` is an intact SQLite database.
+
+    Opens the file read-only, so verifying a copy never creates sidecar files
+    next to it and never modifies it.
+    """
+    try:
+        connection = sqlite3.connect(f"file:{os.fspath(path)}?mode=ro", uri=True)
+    except sqlite3.Error as error:
+        raise BackupError(f"cannot open {path}: {error}") from error
+    try:
+        result = connection.execute("PRAGMA integrity_check").fetchall()
+    except sqlite3.Error as error:
+        raise BackupError(f"cannot check {path}: {error}") from error
+    finally:
+        connection.close()
+    if result != [("ok",)]:
+        raise BackupError(f"integrity check failed for {path}: {result[:5]}")
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Flush a directory entry so a completed rename survives a power loss."""
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path:
+    """Copy the live database at ``source`` to ``dest`` consistently and atomically.
+
+    Parameters
+    ----------
+    source
+        The live database file. It is opened read-only and never modified.
+    dest
+        The file the verified copy replaces. Its directory is created if needed.
+
+    Returns
+    -------
+    Path
+        The destination path.
+
+    Raises
+    ------
+    BackupError
+        If the source cannot be read or the copy fails ``integrity_check``. The
+        previous ``dest`` is then left exactly as it was.
+
+    Notes
+    -----
+    One backup step copies every page under a single read snapshot, so the
+    copy reflects the last committed transaction at that instant; a write
+    transaction still open in another connection is not included. Time and
+    extra disk space are both O(database size).
+    """
+    source_path = Path(source)
+    dest_path = Path(dest)
+    if not source_path.is_file():
+        raise BackupError(f"source {source_path} does not exist")
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
+    )
+    os.close(descriptor)
+    temp_path = Path(temp_name)
+    try:
+        try:
+            reader = sqlite3.connect(f"file:{source_path}?mode=ro", uri=True)
+            writer = sqlite3.connect(temp_path)
+            try:
+                reader.backup(writer)
+                # The copied header still says WAL; a backup file must stand alone.
+                writer.execute("PRAGMA journal_mode=DELETE")
+                writer.commit()
+            finally:
+                writer.close()
+                reader.close()
+        except sqlite3.Error as error:
+            raise BackupError(f"backup of {source_path} failed: {error}") from error
+        verify(temp_path)
+        with open(temp_path, "rb+") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temp_path, dest_path)
+        _fsync_directory(dest_path.parent)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return dest_path
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point; returns the process exit status."""
+    try:
+        if argv[:1] == ["--verify"] and len(argv) == 2:
+            verify(argv[1])
+            print(f"ok: {argv[1]}")
+            return 0
+        if len(argv) not in (0, 2):
+            print(USAGE, file=sys.stderr)
+            return 2
+        source, dest = (argv[0], argv[1]) if argv else (DEFAULT_SOURCE, DEFAULT_DEST)
+        written = backup(source, dest)
+        print(f"ok: {source} -> {written} ({written.stat().st_size} bytes)")
+        return 0
+    except BackupError as error:
+        print(f"backup failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

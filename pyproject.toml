@@ -10,9 +10,16 @@ extend-exclude = [".venv", "data", "prompts"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
 
+[tool.ruff.lint.isort]
+# Flat layout: the top-level modules and the test helpers imported across tests.
+known-first-party = [
+    "backup", "bot", "moisture", "presentation", "render", "storage", "structure", "voice",
+    "build_fixtures", "test_persistence",
+]
+
 [tool.mypy]
 python_version = "3.11"
-files = ["moisture.py", "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py"]
+files = ["backup.py", "moisture.py", "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py"]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
