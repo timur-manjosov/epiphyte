@@ -140,6 +140,41 @@ class GuildState:
     channel_unreachable_since: float | None = None
 
 
+class UnreadableBodyError(ValueError):
+    """A stored body could not be turned back into a valid :class:`structure.Structure`.
+
+    The message names only the kind of failure, never any stored content.
+    """
+
+
+def decode_structure(text: str) -> structure.Structure:
+    """Decode one stored ``structure`` column into a validated body.
+
+    Parameters
+    ----------
+    text
+        The column's JSON text, exactly as stored.
+
+    Returns
+    -------
+    structure.Structure
+        The body, checked with :func:`structure.validate`.
+
+    Raises
+    ------
+    UnreadableBodyError
+        If the text is not JSON, lacks a required key, carries a value of the
+        wrong type or an unknown node state, or describes a body whose tree
+        invariants do not hold.
+    """
+    try:
+        body = structure.deserialize(json.loads(text))
+        structure.validate(body)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise UnreadableBodyError(type(error).__name__) from error
+    return body
+
+
 class Storage:
     """Thin wrapper around a SQLite connection holding the guild states."""
 
@@ -272,16 +307,39 @@ class Storage:
         )
         self._connection.commit()
 
-    def load_all(self) -> dict[int, GuildState]:
-        """Load every guild's state into a dict keyed by guild id."""
+    def load_all_states(self) -> tuple[dict[int, GuildState], dict[int, str]]:
+        """Load every readable guild state, and set the unreadable ones aside.
+
+        Returns
+        -------
+        tuple[dict[int, GuildState], dict[int, str]]
+            The states keyed by guild id, and, for every guild whose stored body
+            failed :func:`decode_structure`, the kind of failure keyed by guild
+            id. Those rows are only read, never touched: the caller must treat
+            such a guild as quarantined — neither loaded nor overwritable —
+            because a guild that merely looked plant-less would get a fresh plant
+            written over the only copy of its real one.
+
+        Notes
+        -----
+        One unreadable row no longer prevents every other guild from loading.
+        O(total stored body size).
+        """
         rows = self._connection.execute(
             "SELECT guild_id, structure, moisture, last_update, channel_id, "
             "message_id, dead_ticks, channel_unreachable_since FROM plant_state"
         ).fetchall()
-        return {
-            row["guild_id"]: GuildState(
+        states: dict[int, GuildState] = {}
+        unreadable: dict[int, str] = {}
+        for row in rows:
+            try:
+                body = decode_structure(row["structure"])
+            except UnreadableBodyError as error:
+                unreadable[row["guild_id"]] = str(error)
+                continue
+            states[row["guild_id"]] = GuildState(
                 guild_id=row["guild_id"],
-                structure=structure.deserialize(json.loads(row["structure"])),
+                structure=body,
                 moisture=row["moisture"],
                 last_update=row["last_update"],
                 channel_id=row["channel_id"],
@@ -289,8 +347,19 @@ class Storage:
                 dead_ticks=row["dead_ticks"],
                 channel_unreachable_since=row["channel_unreachable_since"],
             )
-            for row in rows
-        }
+        return states, unreadable
+
+    def load_all(self) -> dict[int, GuildState]:
+        """Load every guild's state into a dict keyed by guild id, all or nothing.
+
+        The strict form of :meth:`load_all_states` for callers with no notion of
+        quarantine: it raises :class:`UnreadableBodyError` rather than return a
+        dict in which an unreadable guild would silently look plant-less.
+        """
+        states, unreadable = self.load_all_states()
+        if unreadable:
+            raise UnreadableBodyError(f"{len(unreadable)} stored plant(s) could not be read")
+        return states
 
     def save(self, state: GuildState) -> None:
         """Insert or update one guild's state and commit immediately."""

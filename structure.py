@@ -1726,6 +1726,46 @@ def serialize(structure: Structure) -> dict:
     }
 
 
+def validate(structure: Structure) -> None:
+    """Raise ``ValueError`` unless ``structure`` satisfies the body's tree invariants.
+
+    Checks what every other function here takes for granted rather than
+    re-verifying: ``nodes[i].id == i``, the germ alone has no parent, and every
+    other node's parent precedes it, so the parent links form a tree rooted at
+    the germ. An epiphyte must sit on an existing host node and obey the same
+    rules itself. :func:`grow` maintains all of this by construction; this
+    exists for bodies that come from outside it, i.e. from storage.
+
+    Parameters
+    ----------
+    structure
+        The body to check, typically fresh from :func:`deserialize`.
+
+    Raises
+    ------
+    ValueError
+        Naming the first violated invariant (never any node data).
+
+    Notes
+    -----
+    O(n) time and O(1) extra space in the number of nodes, epiphyte included.
+    """
+    if not structure.nodes:
+        raise ValueError("body has no nodes")
+    for index, node in enumerate(structure.nodes):
+        if node.id != index:
+            raise ValueError(f"node at index {index} has id {node.id}")
+        if index == 0:
+            if node.parent_id is not None:
+                raise ValueError("germ has a parent")
+        elif node.parent_id is None or not 0 <= node.parent_id < index:
+            raise ValueError(f"node {index} has parent {node.parent_id}")
+    if structure.epiphyte is not None:
+        if not 0 <= structure.epiphyte.host_node_id < len(structure.nodes):
+            raise ValueError("epiphyte host node does not exist")
+        validate(structure.epiphyte.structure)
+
+
 def deserialize(data: dict) -> Structure:
     """Rebuild a :class:`Structure` from :func:`serialize`'s output (pure).
 

@@ -186,6 +186,18 @@ RING_DISPLAY_TICKS = 24
 #: Attachment filename referenced by the embed's image.
 PLANT_IMAGE_FILENAME = "plant.png"
 
+#: Reply to any command that would act on a guild whose stored plant could not be
+#: loaded (see :meth:`EpiphyteClient.is_quarantined`). Plain register: this is an
+#: operational fault, and the one thing the reader needs to know is that nothing
+#: was lost and nothing will be planted over it.
+QUARANTINE_MESSAGE = (
+    "This server's plant couldn't be loaded when the bot last started, so it has "
+    "been set aside exactly as it was instead of risking it. Nothing has been "
+    "changed or deleted, and no new plant will be started in its place. The "
+    "problem is recorded in the bot's logs for its maintainer; there is nothing "
+    "you need to do."
+)
+
 #: Nord accent used for the /help embeds. Operational surfaces hold one fixed
 #: colour on purpose: unlike the living message, they are not a readout of
 #: anything, and somebody reading them wants an explanation, not a mood.
@@ -662,6 +674,12 @@ class EpiphyteClient(discord.Client):
         #: :meth:`_guild_storage`.
         self._guild_storages: dict[int, storage.Storage] = {}
         self._states: dict[int, storage.GuildState] = {}
+        #: Per guild whose stored body failed to load: the kind of failure. Such
+        #: a guild is in neither ``_states`` nor anything the tick touches, and
+        #: every write path refuses it (see :meth:`_ensure_writable`), so its row
+        #: stays byte-for-byte what it was until a human looks at it. Filled once
+        #: at startup, never afterwards.
+        self._quarantined: dict[int, str] = {}
         self._windows: dict[tuple[int, int], WateringWindow] = {}
         #: Per guild, per author: (presence weight, last_seen). Mirrors
         #: ``self._states`` so a rapid run of messages from the same author can
@@ -748,15 +766,7 @@ class EpiphyteClient(discord.Client):
         :meth:`_clear_guild_command_duplicates`. The metabolic tick's first beat
         is one interval away, by when the bot is ready.
         """
-        self._storage_path = storage.DEFAULT_DB_PATH
-        self._storage = storage.Storage(self._storage_path)
-        self._states = self._storage.load_all()
-        self._author_presence = self._storage.load_all_author_presence()
-        self._daily_activity = self._storage.load_all_daily_activity()
-        self._reactor_presence = self._storage.load_all_reactor_presence()
-        self._thread_activity = self._storage.load_all_thread_activity()
-        self._voice_presence = self._storage.load_all_voice_presence()
-        self._yearly = self._storage.load_all_yearly_rings()
+        self._open_storage(storage.DEFAULT_DB_PATH)
 
         guild_id = os.getenv(GUILD_ENV)
         if guild_id:
@@ -776,6 +786,29 @@ class EpiphyteClient(discord.Client):
         )
         self._scheduler.start()
         _log.info("Metabolic tick scheduled every %s seconds.", TICK_INTERVAL_SECONDS)
+
+    def _open_storage(self, path: str) -> None:
+        """Open the database at ``path`` and load every persisted table into memory.
+
+        A guild whose stored body cannot be read is quarantined rather than
+        allowed to abort the whole startup (see :attr:`_quarantined`); it is
+        logged once here, by guild id and failure kind only.
+        """
+        self._storage_path = path
+        self._storage = storage.Storage(path)
+        self._states, self._quarantined = self._storage.load_all_states()
+        for guild_id, failure in self._quarantined.items():
+            _log.error(
+                "Stored plant for guild %s could not be loaded (%s); quarantined, row left untouched.",
+                guild_id,
+                failure,
+            )
+        self._author_presence = self._storage.load_all_author_presence()
+        self._daily_activity = self._storage.load_all_daily_activity()
+        self._reactor_presence = self._storage.load_all_reactor_presence()
+        self._thread_activity = self._storage.load_all_thread_activity()
+        self._voice_presence = self._storage.load_all_voice_presence()
+        self._yearly = self._storage.load_all_yearly_rings()
 
     async def close(self) -> None:
         """Shut down cleanly: stop the presence loop, the scheduler, and every
@@ -887,6 +920,26 @@ class EpiphyteClient(discord.Client):
             self._db_locks[guild_id] = lock
         return lock
 
+    def is_quarantined(self, guild_id: int) -> bool:
+        """Whether this guild's stored plant failed to load at startup."""
+        return guild_id in self._quarantined
+
+    def _ensure_writable(self, guild_id: int) -> None:
+        """Refuse any write of plant state for a quarantined guild.
+
+        No ordinary path reaches a quarantined guild — it has no entry in
+        :attr:`_states`, and both commands turn it away first — so this is the
+        last line of defence, not the mechanism: a write here would replace the
+        only copy of a plant nobody has been able to read yet.
+
+        Raises
+        ------
+        RuntimeError
+            If ``guild_id`` is quarantined.
+        """
+        if guild_id in self._quarantined:
+            raise RuntimeError(f"refusing to write plant state for quarantined guild {guild_id}")
+
     async def _store(self, state: storage.GuildState) -> None:
         """Update the in-memory cache and persist the state immediately.
 
@@ -896,6 +949,7 @@ class EpiphyteClient(discord.Client):
         through the guild's own :meth:`_guild_db_lock` against its own
         :meth:`_guild_storage` connection.
         """
+        self._ensure_writable(state.guild_id)
         self._states[state.guild_id] = state
         guild_storage = self._guild_storage(state.guild_id)
         if guild_storage is not None:
@@ -909,6 +963,7 @@ class EpiphyteClient(discord.Client):
         old plant's body is large enough that writing it out each time would cost
         real work in the one place the bot must stay cheap.
         """
+        self._ensure_writable(state.guild_id)
         self._states[state.guild_id] = state
         guild_storage = self._guild_storage(state.guild_id)
         if guild_storage is not None:
@@ -937,9 +992,10 @@ class EpiphyteClient(discord.Client):
         makes the guild non-``None`` before a second one can check, so the
         loser sees the plant already there and returns ``False`` instead of
         overwriting it with a fresh seed and generation 1. Returns ``True`` if
-        this call germinated the plant, ``False`` if the guild already had one.
+        this call germinated the plant, ``False`` if the guild already had one
+        or its stored plant is quarantined (see :meth:`is_quarantined`).
         """
-        if self._states.get(guild_id) is not None:
+        if self._states.get(guild_id) is not None or self.is_quarantined(guild_id):
             return False
         seed = random.getrandbits(63)
         await self._store(
@@ -2199,6 +2255,9 @@ async def plant(interaction: discord.Interaction) -> None:
     guild_id = await require_guild(interaction)
     if guild_id is None:
         return
+    if client.is_quarantined(guild_id):
+        await interaction.response.send_message(QUARANTINE_MESSAGE, ephemeral=True)
+        return
     state = client.state(guild_id)
     if state is None or state.channel_id is None:
         await interaction.response.send_message(
@@ -2372,6 +2431,9 @@ async def epiphyte_channel(
     if guild_id is None:
         return
     if not await require_manage_channels(interaction):
+        return
+    if client.is_quarantined(guild_id):
+        await interaction.response.send_message(QUARANTINE_MESSAGE, ephemeral=True)
         return
 
     if client.state(guild_id) is None:

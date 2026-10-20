@@ -305,18 +305,23 @@ def test_rendered_pixels_are_pinned() -> None:
     assert {name: _pixel_digest(png) for name, png in rendered.items()} == _RENDER_DIGESTS
 
 
-# --- unreadable bodies (behaviour at 01ac108, before per-guild quarantine) ------------
+# --- unreadable bodies -------------------------------------------------------------------
 
 
-def test_one_unreadable_body_aborts_loading_for_every_guild(tmp_path) -> None:
-    """At 01ac108 a single corrupt row makes ``load_all`` raise for everyone.
+def test_one_unreadable_body_no_longer_aborts_loading_for_every_guild(tmp_path) -> None:
+    """At 01ac108 a single corrupt row made ``load_all`` raise for everyone.
 
-    Pinned so that the change to per-guild quarantine is a visible, deliberate
-    edit of this test rather than an accident.
+    Since the per-guild quarantine (see ``tests/test_quarantine.py``) the
+    tolerant loader returns every readable guild and names the others, while
+    the strict ``load_all`` still refuses to pretend an unreadable guild has no
+    plant.
     """
     store = storage.Storage(_restore("corrupt_guilds.sql", tmp_path))
     try:
-        with pytest.raises(json.JSONDecodeError):
+        states, unreadable = store.load_all_states()
+        with pytest.raises(storage.UnreadableBodyError):
             store.load_all()
     finally:
         store.close()
+    assert set(states) == {2001}
+    assert set(unreadable) == {2002, 2003, 2004, 2005}
