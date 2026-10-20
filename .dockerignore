@@ -13,3 +13,4 @@ data/
 .env
 .pytest_cache
 *.pyc
+.hypothesis

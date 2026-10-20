@@ -16,3 +16,6 @@ env/
 # WAL-Sidecar-Dateien (ab Phase mit Storage-Wartung): *.db-wal, *.db-shm, ...
 *.db-*
 *.sqlite3-*
+
+# Hypothesis example database (dev only)
+.hypothesis/
