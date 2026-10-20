@@ -363,6 +363,39 @@ class Storage:
 
     def save(self, state: GuildState) -> None:
         """Insert or update one guild's state and commit immediately."""
+        self._write_state(state)
+        self._connection.commit()
+
+    def save_tick(self, state: GuildState, year: int, moisture: float, wood_lost: int) -> None:
+        """Store one metabolic tick — the grown state and its year record — atomically.
+
+        The year record (see :meth:`record_year_tick`) and the body grown in the
+        same tick are one event, so they commit together: a crash between the
+        two can no longer count a tick into its year whose growth step was never
+        stored, or the other way round.
+        """
+        with self._connection:
+            self._add_year_tick(state.guild_id, year, moisture, wood_lost)
+            self._write_state(state)
+
+    def rebirth(self, state: GuildState) -> None:
+        """Store a germinated successor and wipe its predecessor's own records, atomically.
+
+        Writes ``state`` and clears the guild's author, reactor and voice
+        presence and its year records — the tables that describe one plant's
+        own life rather than its community (see the module docstring) — in a
+        single transaction. Before, these were five separate commits, and a
+        crash between them could leave a successor carrying its predecessor's
+        rings: a cross-section containing years in which that trunk did not
+        exist. Either all of it happens or none of it does.
+        """
+        with self._connection:
+            self._write_state(state)
+            for table in ("author_presence", "reactor_presence", "voice_presence", "yearly_ring"):
+                self._connection.execute(f"DELETE FROM {table} WHERE guild_id = ?", (state.guild_id,))
+
+    def _write_state(self, state: GuildState) -> None:
+        """Upsert one guild's row inside the current transaction, without committing."""
         self._connection.execute(
             """
             INSERT INTO plant_state (
@@ -401,7 +434,6 @@ class Storage:
                 "channel_unreachable_since": state.channel_unreachable_since,
             },
         )
-        self._connection.commit()
 
     def save_moisture(self, state: GuildState) -> None:
         """Update only the moisture and its timestamp, leaving the body untouched.
@@ -479,16 +511,6 @@ class Storage:
         )
         self._connection.commit()
 
-    def clear_author_presence(self, guild_id: int) -> None:
-        """Delete every presence row for a guild — a fresh generation starts unheard.
-
-        Called when a dead plant's successor germinates: like
-        :class:`structure.LifeStats`, breadth is this life's own accumulated
-        crowd, not the lineage's.
-        """
-        self._connection.execute("DELETE FROM author_presence WHERE guild_id = ?", (guild_id,))
-        self._connection.commit()
-
     def load_all_reactor_presence(self) -> dict[int, dict[int, tuple[float, float]]]:
         """Load every guild's recorded reactor-presence weights, keyed by guild then reactor.
 
@@ -542,15 +564,6 @@ class Storage:
             "DELETE FROM reactor_presence WHERE guild_id = ? AND reactor_id = ?",
             [(guild_id, reactor_id) for reactor_id in reactor_ids],
         )
-        self._connection.commit()
-
-    def clear_reactor_presence(self, guild_id: int) -> None:
-        """Delete every reactor-presence row for a guild — a fresh generation starts unheard.
-
-        Called alongside :meth:`clear_author_presence` when a dead plant's
-        successor germinates — see the module docstring.
-        """
-        self._connection.execute("DELETE FROM reactor_presence WHERE guild_id = ?", (guild_id,))
         self._connection.commit()
 
     def load_all_voice_presence(self) -> dict[int, dict[int, tuple[float, float]]]:
@@ -610,21 +623,11 @@ class Storage:
         )
         self._connection.commit()
 
-    def clear_voice_presence(self, guild_id: int) -> None:
-        """Delete every voice-presence row for a guild — a fresh generation is unrooted.
-
-        Called alongside :meth:`clear_author_presence` and
-        :meth:`clear_reactor_presence` when a dead plant's successor germinates —
-        see the module docstring.
-        """
-        self._connection.execute("DELETE FROM voice_presence WHERE guild_id = ?", (guild_id,))
-        self._connection.commit()
-
     def load_all_daily_activity(self) -> dict[int, dict[int, int]]:
         """Load every guild's recorded daily message counts, keyed by guild then day bucket.
 
         Feeds :func:`structure.temporal_rhythm`. Deliberately not cleared on a
-        successor's germination (unlike :meth:`clear_author_presence`) — see the
+        successor's germination (unlike the tables :meth:`rebirth` wipes) — see the
         module docstring.
         """
         rows = self._connection.execute(
@@ -781,6 +784,11 @@ class Storage:
         simply has no row, and :func:`structure.rings` reads that as "not
         observed" rather than as a bad year.
         """
+        self._add_year_tick(guild_id, year, moisture, wood_lost)
+        self._connection.commit()
+
+    def _add_year_tick(self, guild_id: int, year: int, moisture: float, wood_lost: int) -> None:
+        """Run :meth:`record_year_tick`'s upsert inside the current transaction, without committing."""
         self._connection.execute(
             """
             INSERT INTO yearly_ring (guild_id, year, ticks, moisture_sum, wood_lost)
@@ -797,18 +805,6 @@ class Storage:
                 "wood_lost": wood_lost,
             },
         )
-        self._connection.commit()
-
-    def clear_yearly_rings(self, guild_id: int) -> None:
-        """Delete every year record for a guild — a successor's trunk has no rings.
-
-        Called with :meth:`clear_author_presence` and its two siblings when a
-        dead plant's successor germinates. See the module docstring for why
-        rings side with the presence tables rather than with ``daily_activity``
-        and ``thread_activity``.
-        """
-        self._connection.execute("DELETE FROM yearly_ring WHERE guild_id = ?", (guild_id,))
-        self._connection.commit()
 
     def guild_command_cleanup_done(self) -> bool:
         """Whether the once-only, already-connected-guilds command cleanup has run.

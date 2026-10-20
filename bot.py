@@ -62,7 +62,7 @@ construction rather than by calibration — it shares no term with any of them.
 
 Phase 19 adds no signal at all, and is the first phase that does not: it adds a
 second *picture*. ``advance_life`` folds each tick into its calendar year's
-record (``_record_year``) — the observed ticks, the vitality they ran at, and the
+record (``_fold_year``) — the observed ticks, the vitality they ran at, and the
 wood that tick's dieback killed — because none of the tables above reach back
 further than weeks and a tree ring needs a whole finished year. Once a year, for
 one day, ``_cross_section`` hands those finished years to ``render.render_rings``
@@ -731,7 +731,7 @@ class EpiphyteClient(discord.Client):
         self._typing: dict[int, float] = {}
         #: Per guild, per calendar year: that year's accumulated record. The only
         #: thing here that reaches back further than weeks, and the only reason
-        #: the cross-section can exist at all; see ``_record_year``. Never feeds
+        #: the cross-section can exist at all; see ``_fold_year``. Never feeds
         #: growth — ``advance_life`` writes to it and never reads it.
         self._yearly: dict[int, dict[int, structure.YearRecord]] = {}
         self._message_locks: dict[int, asyncio.Lock] = {}
@@ -1421,52 +1421,68 @@ class EpiphyteClient(discord.Client):
             async with self._guild_db_lock(guild_id):
                 await asyncio.to_thread(guild_storage.delete_voice_presence, guild_id, stale)
 
-    async def _clear_voice_presence(self, guild_id: int) -> None:
-        """Wipe a guild's voice presence, and any call in progress, on rebirth.
+    # --- the dead plant's own records, and the year being lived -----------------
 
-        Mirrors :meth:`_clear_author_presence` and :meth:`_clear_reactor_presence`:
-        all three record *people currently around a particular plant*, which is
-        this life's own to earn — unlike the daily-activity and thread tables,
-        which record events a community produces and therefore outlive it. Roots
-        make the distinction the most literal of the three: a successor cannot
-        inherit its predecessor's root system, and as a single sprout it has no
-        trunk to flare in any case.
+    def _forget_generation(self, guild_id: int) -> None:
+        """Drop everything in memory that belonged to a dead plant's own life.
+
+        Author, reactor and voice presence record *people currently around a
+        particular plant*, and the year records are wood *this* trunk laid down;
+        all four are this life's own to earn, so a successor starts without
+        them, the same way it starts with fresh :class:`structure.LifeStats`.
+        The daily-activity and thread tables are deliberately kept: they record
+        what the community does, which a death has nothing to do with (see
+        ``storage.py``'s module docstring). Roots make the distinction the most
+        literal — a successor cannot inherit its predecessor's root system, and
+        as a single sprout it has no trunk to flare — which is also why any call
+        in progress and its unbanked seconds and windows go with it.
+
+        Synchronous on purpose: the persisted half is :meth:`storage.Storage.
+        rebirth`'s single transaction, see :meth:`_store_rebirth`.
         """
+        self._author_presence.pop(guild_id, None)
+        self._reactor_presence.pop(guild_id, None)
         self._voice_presence.pop(guild_id, None)
         self._voice_sessions.pop(guild_id, None)
         for key in [key for key in self._voice_seconds if key[0] == guild_id]:
             del self._voice_seconds[key]
         for key in [key for key in self._voice_windows if key[0] == guild_id]:
             del self._voice_windows[key]
-        guild_storage = self._guild_storage(guild_id)
+        self._yearly.pop(guild_id, None)
+
+    async def _store_rebirth(self, state: storage.GuildState) -> None:
+        """Make a germinated successor the guild's plant, in memory and on disk.
+
+        Memory first and without an ``await`` in between (the successor becomes
+        current and its predecessor's own records vanish together), then one
+        transaction on disk (:meth:`storage.Storage.rebirth`), so neither copy
+        can ever show a successor still carrying its predecessor's crowd or
+        rings. The caller holds :meth:`_rebirth_lock` around this, so no
+        presence write for the same guild can interleave.
+        """
+        self._ensure_writable(state.guild_id)
+        self._states[state.guild_id] = state
+        self._forget_generation(state.guild_id)
+        guild_storage = self._guild_storage(state.guild_id)
         if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.clear_voice_presence, guild_id)
+            async with self._guild_db_lock(state.guild_id):
+                await asyncio.to_thread(guild_storage.rebirth, state)
 
-    # --- the record of finished years (the cross-section) ----------------------
+    def _fold_year(self, guild_id: int, year: int, moisture_value: float, wood_lost: int) -> None:
+        """Fold one tick into its calendar year's in-memory record.
 
-    async def _record_year(
-        self, guild_id: int, now: float, moisture_value: float, wood_lost: int
-    ) -> None:
-        """Fold this tick into its calendar year's running record.
-
-        The one write in this class that is kept for years rather than weeks, and
-        the reason is that nothing else is: the presence tables decay, the daily
-        and thread tables are pruned to their own windows, and the plant's
+        The one record in this class that is kept for years rather than weeks,
+        and the reason is that nothing else is: the presence tables decay, the
+        daily and thread tables are pruned to their own windows, and the plant's
         moisture is a single current value. A tree ring needs a whole finished
         year, so a year is accumulated a tick at a time while it happens — there
         is no way to reconstruct one afterwards from records nobody kept, and
-        this deliberately never tries.
-
-        ``moisture_value`` is the vitality the growth step actually ran at and
-        ``wood_lost`` how many nodes that same step's dieback killed, so the
-        record is a byproduct of the tick rather than a second measurement of it.
-        The accumulation itself is one atomic upsert (see
-        :meth:`storage.Storage.record_year_tick`): a restart or a crash on either
-        side of a year boundary can lose at most the tick in flight, and can
-        neither double-count a tick nor invent one.
+        this deliberately never tries. ``moisture_value`` is the vitality the
+        growth step ran at and ``wood_lost`` how many nodes that step's dieback
+        killed, so the record is a byproduct of the tick rather than a second
+        measurement of it. Persisted together with the tick's body by
+        :meth:`_store_tick`.
         """
-        year = structure.calendar_year(now)
         guild_years = self._yearly.setdefault(guild_id, {})
         record = guild_years.get(year)
         guild_years[year] = structure.YearRecord(
@@ -1475,28 +1491,31 @@ class EpiphyteClient(discord.Client):
             moisture_sum=(record.moisture_sum if record else 0.0) + moisture_value,
             wood_lost=(record.wood_lost if record else 0) + wood_lost,
         )
-        guild_storage = self._guild_storage(guild_id)
+
+    async def _store_tick(
+        self, state: storage.GuildState, now: float, moisture_value: float, wood_lost: int
+    ) -> None:
+        """Store one grown tick: the new state and its year record, as one event.
+
+        Both in-memory updates happen before the first ``await``; on disk they
+        are one transaction (:meth:`storage.Storage.save_tick`), so a crash can
+        lose the tick in flight but can never count it into its year without
+        its growth step, or keep the growth without the count. The year record
+        is still one accumulating upsert, so a restart or a year boundary can
+        neither double-count a tick nor invent one.
+        """
+        self._ensure_writable(state.guild_id)
+        year = structure.calendar_year(now)
+        self._states[state.guild_id] = state
+        self._fold_year(state.guild_id, year, moisture_value, wood_lost)
+        guild_storage = self._guild_storage(state.guild_id)
         if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
+            async with self._guild_db_lock(state.guild_id):
                 await asyncio.to_thread(
-                    guild_storage.record_year_tick, guild_id, year, moisture_value, wood_lost
+                    guild_storage.save_tick, state, year, moisture_value, wood_lost
                 )
 
-    async def _clear_yearly_rings(self, guild_id: int) -> None:
-        """Wipe a guild's year records when its successor germinates.
-
-        Rings side with the three presence tables rather than with the
-        daily-activity and thread counters, and the reason is more literal here
-        than anywhere else: a cross-section is wood *this* trunk laid down, and no
-        trunk can contain a year in which it did not exist. A successor begins
-        with no rings and earns its first at the end of its first real year, the
-        same way it begins with no crowd and no root system.
-        """
-        self._yearly.pop(guild_id, None)
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.clear_yearly_rings, guild_id)
+    # --- the record of finished years (the cross-section) ----------------------
 
     def _cross_section(self, guild_id: int, now: float) -> tuple[structure.Ring, ...]:
         """Return the rings to show right now, or empty for the rest of the year.
@@ -1536,31 +1555,6 @@ class EpiphyteClient(discord.Client):
         """
         last = self._typing.get(guild_id)
         return structure.wind_is_stirring(None if last is None else now - last)
-
-    async def _clear_author_presence(self, guild_id: int) -> None:
-        """Wipe a guild's recorded voices when its successor germinates.
-
-        Breadth is this life's own accumulated crowd, not the lineage's — like
-        :class:`structure.LifeStats`, a new generation starts unheard and must
-        earn its own again.
-        """
-        self._author_presence.pop(guild_id, None)
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.clear_author_presence, guild_id)
-
-    async def _clear_reactor_presence(self, guild_id: int) -> None:
-        """Wipe a guild's recorded reactors when its successor germinates.
-
-        Mirrors :meth:`_clear_author_presence`: reaction warmth is this life's
-        own accumulated crowd, not the lineage's.
-        """
-        self._reactor_presence.pop(guild_id, None)
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.clear_reactor_presence, guild_id)
 
     def _prune_watering_windows(self, now: float) -> None:
         """Drop watering windows whose window has fully elapsed.
@@ -1658,14 +1652,10 @@ class EpiphyteClient(discord.Client):
             if dead_ticks >= DEAD_PHASE_TICKS:
                 successor = structure.germinate_successor(state.structure)
                 async with self._rebirth_lock(guild_id):
-                    await self._store(
+                    await self._store_rebirth(
                         replace(state, structure=successor, moisture=current,
                                 last_update=now, dead_ticks=0)
                     )
-                    await self._clear_author_presence(guild_id)
-                    await self._clear_reactor_presence(guild_id)
-                    await self._clear_voice_presence(guild_id)
-                    await self._clear_yearly_rings(guild_id)
                     await self._reclaim_after_reseed()
             else:
                 await self._store(replace(state, moisture=current, last_update=now, dead_ticks=dead_ticks))
@@ -1684,21 +1674,16 @@ class EpiphyteClient(discord.Client):
         grown = structure.grow(
             state.structure, genome, current, 1, breadth, rhythm, reaction_warmth, thread_depth
         )
-        # Fold this step into its calendar year's record — the wood a ring will
-        # eventually be drawn from. `wood_lost` is the dieback this very step
-        # performed, read off the two bodies rather than re-derived from a second
-        # drought threshold of its own, so a scar ring and the grey branch it
-        # corresponds to are one event: see structure.rings(). Nothing read back
-        # from this ever reaches growth.
-        await self._record_year(
-            guild_id,
-            now,
-            current,
-            structure.dead_node_count(grown) - structure.dead_node_count(state.structure),
-        )
+        # The wood a ring will eventually be drawn from: `wood_lost` is the
+        # dieback this very step performed, read off the two bodies rather than
+        # re-derived from a second drought threshold of its own, so a scar ring
+        # and the grey branch it corresponds to are one event (see
+        # structure.rings()). Nothing read back from the year record ever
+        # reaches growth.
+        wood_lost = structure.dead_node_count(grown) - structure.dead_node_count(state.structure)
         # Re-read rather than reuse the `state` snapshot from the top of this
-        # method: the lookups, the prune and the year record above each await real
-        # I/O, and a message's watering (water_plant, atomic in its own right — see
+        # method: the lookups and prunes above each await real I/O, and a
+        # message's watering (water_plant, atomic in its own right — see
         # _store's docstring) can land in that window. Storing `current` — the
         # decay computed from the pre-watering snapshot — on top of that would
         # silently discard the watering. Decaying the *latest* moisture to
@@ -1708,8 +1693,11 @@ class EpiphyteClient(discord.Client):
         # with, not one a race happened to advance mid-computation.
         latest = self._states[guild_id]
         fresh_moisture = moisture.decay(latest.moisture, now - latest.last_update)
-        await self._store(
-            replace(latest, structure=grown, moisture=fresh_moisture, last_update=now, dead_ticks=0)
+        await self._store_tick(
+            replace(latest, structure=grown, moisture=fresh_moisture, last_update=now, dead_ticks=0),
+            now,
+            current,
+            wood_lost,
         )
 
     async def on_message(self, message: discord.Message) -> None:

@@ -768,7 +768,7 @@ def test_a_rebirth_leaves_the_successor_unrooted() -> None:
     client._voice_seconds[(1, 11)] = 400.0
     client._voice_windows[(1, 11)] = bot.WateringWindow(0.0, 3)
 
-    asyncio.run(client._clear_voice_presence(1))
+    client._forget_generation(1)
 
     assert client._voice_activity(1, 0.0) == 0.0
     assert 1 not in client._voice_sessions
@@ -1446,15 +1446,17 @@ def test_a_lone_flooder_cannot_evict_threads_other_people_actually_use() -> None
 
 # --- 12: a presence write racing rebirth is serialized, not silently wiped ---
 #
-# advance_life's dead-plant branch stores the germinated successor -- making
-# it the guild's current state synchronously, before its own await -- then
-# separately, sequentially awaits four table clears and a VACUUM. Each of
-# those clears is its own await point, so a concurrent on_message /
-# on_raw_reaction_add / voice-state event for the *same* guild can write a
+# advance_life's dead-plant branch used to store the germinated successor --
+# making it the guild's current state synchronously, before its own await --
+# then separately, sequentially await four table clears and a VACUUM. Each of
+# those clears was its own await point, so a concurrent on_message /
+# on_raw_reaction_add / voice-state event for the *same* guild could write a
 # fresh presence row for the new generation into that gap, which the
-# not-yet-run clear then deletes moments later -- the table is keyed only by
+# not-yet-run clear then deleted moments later -- the table is keyed only by
 # guild_id, never by generation, so whichever of the write and the clear runs
-# last erases the other's effect. Reproduces the interleaving directly,
+# last erases the other's effect. The sequence is now one step
+# (_store_rebirth: memory, then one storage transaction) but still awaits, so
+# the same race is still reproduced against that step. Reproduces the interleaving directly,
 # mirroring test_rebind_racing_an_in_flight_refresh_does_not_mismatch_channel_and_message
 # above (section 5) rather than asserting on a timing coincidence.
 
@@ -1489,18 +1491,18 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost() -> None
 
     entered_clear = asyncio.Event()
     release_clear = asyncio.Event()
-    original_clear = client._clear_author_presence
+    original_rebirth = client._store_rebirth
 
-    async def _blocking_clear(guild_id: int) -> None:
+    async def _blocking_rebirth(state: storage.GuildState) -> None:
         entered_clear.set()
-        await release_clear.wait()  # simulate the in-flight clear taking a moment
-        await original_clear(guild_id)
+        await release_clear.wait()  # simulate the in-flight rebirth taking a moment
+        await original_rebirth(state)
 
-    client._clear_author_presence = _blocking_clear
+    client._store_rebirth = _blocking_rebirth
 
     async def scenario() -> None:
         rebirth_task = asyncio.create_task(client.advance_life(guild_id, now))
-        await entered_clear.wait()  # rebirth is inside its lock, past the store
+        await entered_clear.wait()  # rebirth is inside its lock, not yet stored
 
         # Fired concurrently, not awaited inline: the water call now waits on
         # the same lock the rebirth sequence holds for its whole body.
@@ -1544,7 +1546,7 @@ def _cooldown_interaction(user_id: int, at: float) -> MagicMock:
     compare against a float.
     """
     interaction = _make_interaction(user_id=user_id)
-    interaction.created_at = datetime.datetime.fromtimestamp(at, tz=datetime.timezone.utc)
+    interaction.created_at = datetime.datetime.fromtimestamp(at, tz=datetime.UTC)
     return interaction
 
 
