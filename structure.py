@@ -127,9 +127,11 @@ from __future__ import annotations
 import datetime
 import math
 import random
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
+
+import moisture
 
 # --- Growth constants (rules, not user configuration) ------------------------
 #
@@ -945,6 +947,73 @@ def author_breadth(presence_weights: Iterable[float]) -> float:
     return _clamp01(voices / BREADTH_SATURATION_VOICES)
 
 
+def credit_presence(
+    entry: tuple[float, float] | None, amount: float, now: float
+) -> tuple[float, float]:
+    """Return a person's presence ``(weight, last_seen)`` after one earned credit.
+
+    The stored weight is decayed from ``last_seen`` to ``now`` with
+    :data:`AUTHOR_PRESENCE_HALF_LIFE_SECONDS`, then ``amount`` — already
+    discounted by the caller's per-person diminishing-returns window — is added,
+    capped at ``1.0``. A person with no entry starts from nothing. Shared by
+    author, reactor and voice presence, which differ only in what earns a credit.
+
+    Parameters
+    ----------
+    entry
+        The stored ``(weight, last_seen)``, or ``None`` for someone new.
+    amount
+        The credit, in moisture units.
+    now
+        The current Unix time.
+
+    Returns
+    -------
+    tuple[float, float]
+        The new ``(weight, now)``.
+    """
+    weight, last_seen = entry if entry is not None else (0.0, now)
+    decayed = moisture.decay(weight, now - last_seen, AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
+    return moisture.water(decayed, amount), now
+
+
+def decay_presence(
+    entries: Mapping[int, tuple[float, float]], now: float, prune_floor: float
+) -> tuple[list[float], list[int]]:
+    """Decay every recorded presence to ``now`` and split off the negligible ones.
+
+    Parameters
+    ----------
+    entries
+        ``person id -> (weight, last_seen)`` as stored.
+    now
+        The current Unix time.
+    prune_floor
+        Decayed weights strictly below this are reported as stale. ``0.0``
+        reports none, for a read that must not prune.
+
+    Returns
+    -------
+    tuple[list[float], list[int]]
+        The decayed weights of everyone at or above the floor, in ``entries``
+        order, ready for :func:`author_breadth`; and the ids of everyone below it,
+        whose rows the caller may delete.
+
+    Notes
+    -----
+    O(n) in the number of entries.
+    """
+    live: list[float] = []
+    stale: list[int] = []
+    for person_id, (weight, last_seen) in entries.items():
+        decayed = moisture.decay(weight, now - last_seen, AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
+        if decayed < prune_floor:
+            stale.append(person_id)
+        else:
+            live.append(decayed)
+    return live, stale
+
+
 def day_bucket(timestamp: float) -> int:
     """Return the whole-UTC-day bucket a Unix ``timestamp`` falls into.
 
@@ -1016,6 +1085,47 @@ def thread_qualifies(
     if engaged < THREAD_MIN_PARTICIPANTS:
         return False
     return (last_message_at - first_message_at) >= THREAD_MIN_SPAN_SECONDS
+
+
+def thread_census(
+    threads: Mapping[int, Mapping[int, tuple[int, float, float]]], now: float
+) -> tuple[int, list[int]]:
+    """Count a guild's live qualifying threads, and name the ones gone stale.
+
+    Parameters
+    ----------
+    threads
+        ``thread id -> author id -> (message_count, first_seen, last_seen)``, as
+        recorded per author.
+    now
+        The current Unix time.
+
+    Returns
+    -------
+    tuple[int, list[int]]
+        How many threads that are still live clear :func:`thread_qualifies`
+        (the input to :func:`thread_depth`), and the ids of threads in which
+        nobody has written within :data:`THREAD_RECENCY_SECONDS`, which the
+        caller may drop. A thread counts as stale only once *every* author's
+        last message is old, so one lagging participant never disqualifies a
+        thread that is still alive elsewhere.
+
+    Notes
+    -----
+    O(total rows) over all threads.
+    """
+    cutoff = now - THREAD_RECENCY_SECONDS
+    qualifying = 0
+    stale: list[int] = []
+    for thread_id, rows in threads.items():
+        counts = [count for count, _, _ in rows.values()]
+        first = min(first_seen for _, first_seen, _ in rows.values())
+        last = max(last_seen for _, _, last_seen in rows.values())
+        if last < cutoff:
+            stale.append(thread_id)
+        elif thread_qualifies(counts, first, last):
+            qualifying += 1
+    return qualifying, stale
 
 
 def thread_depth(qualifying_threads: int) -> float:
@@ -1130,7 +1240,7 @@ def calendar_year(timestamp: float) -> int:
     :func:`day_bucket`, so a guild's year boundary never depends on where its
     members happen to live. Pure: the caller always supplies the timestamp.
     """
-    return datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc).year
+    return datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC).year
 
 
 def dead_node_count(structure: Structure) -> int:

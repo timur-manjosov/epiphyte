@@ -107,6 +107,7 @@ import random
 import signal
 import sqlite3
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import discord
@@ -1130,6 +1131,57 @@ class EpiphyteClient(discord.Client):
         await self._water_author_presence(guild_id, user_id, amount, now)
         await self._record_daily_activity(guild_id, now)
 
+    # --- presence ledgers: authors, reactors and voices share one shape --------
+
+    async def _credit_presence(
+        self,
+        ledger: dict[int, dict[int, tuple[float, float]]],
+        upsert: Callable[[storage.Storage, int, int, float, float], None],
+        guild_id: int,
+        person_id: int,
+        amount: float,
+        now: float,
+    ) -> None:
+        """Add one anti-farmed credit to a person's presence in ``ledger``, then persist it.
+
+        The arithmetic is :func:`structure.credit_presence`'s. The in-memory
+        ledger is updated before the first ``await``, so a second event from the
+        same person an instant later always sees this one; only the disk write
+        (``upsert``, one of :class:`storage.Storage`'s per-table upserts) trails
+        behind. Callers hold :meth:`_rebirth_lock`.
+        """
+        guild_ledger = ledger.setdefault(guild_id, {})
+        weight, last_seen = structure.credit_presence(guild_ledger.get(person_id), amount, now)
+        guild_ledger[person_id] = (weight, last_seen)
+        guild_storage = self._guild_storage(guild_id)
+        if guild_storage is not None:
+            async with self._guild_db_lock(guild_id):
+                await asyncio.to_thread(upsert, guild_storage, guild_id, person_id, weight, last_seen)
+
+    async def _sweep_presence(
+        self,
+        ledger: dict[int, dict[int, tuple[float, float]]],
+        delete: Callable[[storage.Storage, int, list[int]], None],
+        guild_id: int,
+        now: float,
+    ) -> list[float]:
+        """Decay a guild's ledger to ``now``, drop the negligible rows, return the live weights.
+
+        Rows below :data:`AUTHOR_PRESENCE_PRUNE_FLOOR` are removed from memory and
+        (via ``delete``) from disk, which keeps every presence table bounded to
+        people genuinely still around rather than everyone who ever showed up.
+        Run once per metabolic tick.
+        """
+        guild_ledger = ledger.get(guild_id, {})
+        weights, stale = structure.decay_presence(guild_ledger, now, AUTHOR_PRESENCE_PRUNE_FLOOR)
+        for person_id in stale:
+            del guild_ledger[person_id]
+        guild_storage = self._guild_storage(guild_id)
+        if stale and guild_storage is not None:
+            async with self._guild_db_lock(guild_id):
+                await asyncio.to_thread(delete, guild_storage, guild_id, stale)
+        return weights
+
     async def _water_author_presence(
         self, guild_id: int, author_id: int, amount: float, now: float
     ) -> None:
@@ -1150,17 +1202,10 @@ class EpiphyteClient(discord.Client):
         that lock's docstring for the failure this closes.
         """
         async with self._rebirth_lock(guild_id):
-            guild_presence = self._author_presence.setdefault(guild_id, {})
-            weight, last_seen = guild_presence.get(author_id, (0.0, now))
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            updated = moisture.water(decayed, amount)
-            guild_presence[author_id] = (updated, now)
-            guild_storage = self._guild_storage(guild_id)
-            if guild_storage is not None:
-                async with self._guild_db_lock(guild_id):
-                    await asyncio.to_thread(
-                        guild_storage.upsert_author_presence, guild_id, author_id, updated, now
-                    )
+            await self._credit_presence(
+                self._author_presence, storage.Storage.upsert_author_presence,
+                guild_id, author_id, amount, now,
+            )
 
     async def _record_daily_activity(self, guild_id: int, now: float) -> None:
         """Count one message toward its calendar day, feeding temporal rhythm.
@@ -1209,17 +1254,10 @@ class EpiphyteClient(discord.Client):
             amount, new_start, new_count = moisture.next_watering(start, count, now)
             self._reaction_windows[(guild_id, reactor_id)] = WateringWindow(new_start, new_count)
 
-            guild_reactors = self._reactor_presence.setdefault(guild_id, {})
-            weight, last_seen = guild_reactors.get(reactor_id, (0.0, now))
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            updated = moisture.water(decayed, amount)
-            guild_reactors[reactor_id] = (updated, now)
-            guild_storage = self._guild_storage(guild_id)
-            if guild_storage is not None:
-                async with self._guild_db_lock(guild_id):
-                    await asyncio.to_thread(
-                        guild_storage.upsert_reactor_presence, guild_id, reactor_id, updated, now
-                    )
+            await self._credit_presence(
+                self._reactor_presence, storage.Storage.upsert_reactor_presence,
+                guild_id, reactor_id, amount, now,
+            )
 
     async def _guild_reaction_warmth(self, guild_id: int, now: float) -> float:
         """Decay this guild's recorded reactors to ``now``, drop the negligible
@@ -1232,20 +1270,9 @@ class EpiphyteClient(discord.Client):
         calibrate it a second time. Mirrors :meth:`_guild_author_breadth`'s
         pruning, over ``self._reactor_presence`` instead.
         """
-        guild_reactors = self._reactor_presence.get(guild_id, {})
-        stale: list[int] = []
-        weights: list[float] = []
-        for reactor_id, (weight, last_seen) in list(guild_reactors.items()):
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            if decayed < AUTHOR_PRESENCE_PRUNE_FLOOR:
-                stale.append(reactor_id)
-                del guild_reactors[reactor_id]
-            else:
-                weights.append(decayed)
-        guild_storage = self._guild_storage(guild_id)
-        if stale and guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.delete_reactor_presence, guild_id, stale)
+        weights = await self._sweep_presence(
+            self._reactor_presence, storage.Storage.delete_reactor_presence, guild_id, now
+        )
         return structure.author_breadth(weights)
 
     async def _guild_author_breadth(self, guild_id: int, now: float) -> float:
@@ -1256,20 +1283,9 @@ class EpiphyteClient(discord.Client):
         its in-memory mirror) is swept, so it stays bounded to genuinely
         still-relevant recent voices.
         """
-        guild_presence = self._author_presence.get(guild_id, {})
-        stale: list[int] = []
-        weights: list[float] = []
-        for author_id, (weight, last_seen) in list(guild_presence.items()):
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            if decayed < AUTHOR_PRESENCE_PRUNE_FLOOR:
-                stale.append(author_id)
-                del guild_presence[author_id]
-            else:
-                weights.append(decayed)
-        guild_storage = self._guild_storage(guild_id)
-        if stale and guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.delete_author_presence, guild_id, stale)
+        weights = await self._sweep_presence(
+            self._author_presence, storage.Storage.delete_author_presence, guild_id, now
+        )
         return structure.author_breadth(weights)
 
     async def _guild_rhythm(self, guild_id: int, now: float) -> float:
@@ -1343,28 +1359,14 @@ class EpiphyteClient(discord.Client):
         ever qualified remains to check.
         """
         guild_threads = self._thread_activity.get(guild_id, {})
-        cutoff = now - structure.THREAD_RECENCY_SECONDS
-        stale_threads = [
-            thread_id
-            for thread_id, rows in guild_threads.items()
-            if max(last_seen for _, _, last_seen in rows.values()) < cutoff
-        ]
+        qualifying, stale_threads = structure.thread_census(guild_threads, now)
         for thread_id in stale_threads:
             del guild_threads[thread_id]
         guild_storage = self._guild_storage(guild_id)
         if stale_threads and guild_storage is not None:
+            cutoff = now - structure.THREAD_RECENCY_SECONDS
             async with self._guild_db_lock(guild_id):
                 await asyncio.to_thread(guild_storage.prune_thread_activity, guild_id, cutoff)
-
-        qualifying = sum(
-            1
-            for rows in guild_threads.values()
-            if structure.thread_qualifies(
-                [count for count, _, _ in rows.values()],
-                min(first_seen for _, first_seen, _ in rows.values()),
-                max(last_seen for _, _, last_seen in rows.values()),
-            )
-        )
         return structure.thread_depth(qualifying)
 
     # --- voice channels: the room nobody scrolling ever sees --------------------
@@ -1391,17 +1393,10 @@ class EpiphyteClient(discord.Client):
             amount, new_start, new_count = moisture.next_watering(start, count, now)
             self._voice_windows[(guild_id, user_id)] = WateringWindow(new_start, new_count)
 
-            guild_voices = self._voice_presence.setdefault(guild_id, {})
-            weight, last_seen = guild_voices.get(user_id, (0.0, now))
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            updated = moisture.water(decayed, amount)
-            guild_voices[user_id] = (updated, now)
-            guild_storage = self._guild_storage(guild_id)
-            if guild_storage is not None:
-                async with self._guild_db_lock(guild_id):
-                    await asyncio.to_thread(
-                        guild_storage.upsert_voice_presence, guild_id, user_id, updated, now
-                    )
+            await self._credit_presence(
+                self._voice_presence, storage.Storage.upsert_voice_presence,
+                guild_id, user_id, amount, now,
+            )
 
     async def _credit_voice_seconds(
         self, guild_id: int, user_id: int, seconds: float, now: float
@@ -1464,11 +1459,7 @@ class EpiphyteClient(discord.Client):
         render with, not only once per tick, so it must be safe to call at any
         time. Pruning is :meth:`_prune_voice_presence`'s job, once per tick.
         """
-        guild_voices = self._voice_presence.get(guild_id, {})
-        weights = [
-            moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            for weight, last_seen in guild_voices.values()
-        ]
+        weights, _ = structure.decay_presence(self._voice_presence.get(guild_id, {}), now, 0.0)
         return structure.author_breadth(weights)
 
     async def _prune_voice_presence(self, guild_id: int, now: float) -> None:
@@ -1479,17 +1470,9 @@ class EpiphyteClient(discord.Client):
         :meth:`_voice_activity`). Run once per metabolic tick, so the table stays
         bounded to people genuinely still around in voice.
         """
-        guild_voices = self._voice_presence.get(guild_id, {})
-        stale: list[int] = []
-        for user_id, (weight, last_seen) in list(guild_voices.items()):
-            decayed = moisture.decay(weight, now - last_seen, structure.AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
-            if decayed < AUTHOR_PRESENCE_PRUNE_FLOOR:
-                stale.append(user_id)
-                del guild_voices[user_id]
-        guild_storage = self._guild_storage(guild_id)
-        if stale and guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.delete_voice_presence, guild_id, stale)
+        await self._sweep_presence(
+            self._voice_presence, storage.Storage.delete_voice_presence, guild_id, now
+        )
 
     # --- the dead plant's own records, and the year being lived -----------------
 
