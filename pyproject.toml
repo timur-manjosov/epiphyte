@@ -1,0 +1,28 @@
+# Tool configuration only — Epiphyte is not packaged. Runtime dependencies stay
+# in requirements.txt / requirements.lock, dev tools in requirements-dev.txt.
+
+[tool.ruff]
+# Production runs python:3.11-slim; lint against that, not the dev interpreter.
+target-version = "py311"
+line-length = 110
+extend-exclude = [".venv", "data", "prompts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["moisture.py", "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true
+strict_equality = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = ["apscheduler.*"]
+ignore_missing_imports = true
