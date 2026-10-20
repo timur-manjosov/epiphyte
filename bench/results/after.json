@@ -1,0 +1,97 @@
+{
+  "label": "after",
+  "python": "3.14.8",
+  "cpu": "AMD Ryzen 7 PRO 8840U w/ Radeon 780M Graphics",
+  "by_size": [
+    {
+      "nodes": 236,
+      "ticks": 96,
+      "blob_mb": 0.04,
+      "grow_ms": 0.09,
+      "serialize_ms": 0.42,
+      "deserialize_ms": 0.62,
+      "render_ms": 21.81
+    },
+    {
+      "nodes": 1449,
+      "ticks": 360,
+      "blob_mb": 0.27,
+      "grow_ms": 0.09,
+      "serialize_ms": 2.55,
+      "deserialize_ms": 3.9,
+      "render_ms": 24.53
+    },
+    {
+      "nodes": 4112,
+      "ticks": 960,
+      "blob_mb": 0.76,
+      "grow_ms": 0.1,
+      "serialize_ms": 7.22,
+      "deserialize_ms": 11.12,
+      "render_ms": 38.46
+    },
+    {
+      "nodes": 11926,
+      "ticks": 2688,
+      "blob_mb": 2.3,
+      "grow_ms": 0.18,
+      "serialize_ms": 22.45,
+      "deserialize_ms": 34.43,
+      "render_ms": 73.49
+    },
+    {
+      "nodes": 37762,
+      "ticks": 8760,
+      "blob_mb": 7.8,
+      "grow_ms": 0.45,
+      "serialize_ms": 84.62,
+      "deserialize_ms": 125.88,
+      "render_ms": 241.1
+    },
+    {
+      "nodes": 71472,
+      "ticks": 17520,
+      "blob_mb": 15.11,
+      "grow_ms": 0.85,
+      "serialize_ms": 169.76,
+      "deserialize_ms": 310.32,
+      "render_ms": 524.63
+    }
+  ],
+  "tick": {
+    "guilds": 16,
+    "wall_ms": 431.1,
+    "db_statements": 32,
+    "db_commits": 16,
+    "discord_calls": 16
+  },
+  "message": {
+    "db_statements": 3,
+    "db_commits": 3
+  },
+  "plant_command": {
+    "nodes": 11888,
+    "ack": {
+      "p50_ms": 0.12,
+      "p95_ms": 0.17,
+      "max_ms": 0.21
+    },
+    "done": {
+      "p50_ms": 79.6,
+      "p95_ms": 114.92,
+      "max_ms": 119.35
+    }
+  },
+  "loop_lag": {
+    "nodes": 37762,
+    "p50_ms": 5.17,
+    "p95_ms": 10.36,
+    "max_ms": 58.22
+  },
+  "startup": {
+    "load_ms": 61.1,
+    "rss_after_load_mb": 29.1,
+    "rss_growth_mb": 12.2
+  },
+  "bench_peak_rss_mb": 174.6
+}
