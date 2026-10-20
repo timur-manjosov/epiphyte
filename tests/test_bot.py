@@ -1459,8 +1459,8 @@ def test_a_lone_flooder_cannot_evict_threads_other_people_actually_use() -> None
 # not-yet-run clear then deleted moments later -- the table is keyed only by
 # guild_id, never by generation, so whichever of the write and the clear runs
 # last erases the other's effect. The sequence is now one step
-# (_store_rebirth: memory, then one storage transaction) but still awaits, so
-# the same race is still reproduced against that step. Reproduces the interleaving directly,
+# (_store_rebirth: one storage transaction, then memory) but still awaits, so
+# the same race is still reproduced against that step's write. Reproduces the interleaving directly,
 # mirroring test_rebind_racing_an_in_flight_refresh_does_not_mismatch_channel_and_message
 # above (section 5) rather than asserting on a timing coincidence.
 
@@ -1473,16 +1473,19 @@ def _dead_structure(seed: int = 1) -> structure.Structure:
     )
 
 
-def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost() -> None:
+def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path) -> None:
     """A presence write that fires while a successor is germinating must never
     be silently discarded by the not-yet-run clear behind it: it either lands
     before the clear (and is correctly wiped, belonging to the dying
     generation) or after (and survives, belonging to the new one). What must
     never happen is the old race -- written, then silently erased."""
+    import threading
+
     client = bot.EpiphyteClient()
+    client._storage_path = str(tmp_path / "epiphyte.db")
     guild_id = 1
     now = 1_000_000.0
-    client._states[guild_id] = storage.GuildState(
+    dying = storage.GuildState(
         guild_id=guild_id,
         structure=_dead_structure(),
         moisture=moisture.MIN_MOISTURE,
@@ -1491,36 +1494,42 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost() -> None
         message_id=None,
         dead_ticks=bot.DEAD_PHASE_TICKS - 1,
     )
+    asyncio.run(client._store(dying))
     client._author_presence[guild_id] = {999: (5.0, now)}  # the dying generation's own voice
 
-    entered_clear = asyncio.Event()
-    release_clear = asyncio.Event()
-    original_rebirth = client._store_rebirth
+    guild_storage = client._guild_storage(guild_id)
+    real_rebirth = guild_storage.rebirth
+    entered, release = threading.Event(), threading.Event()
 
-    async def _blocking_rebirth(state: storage.GuildState) -> None:
-        entered_clear.set()
-        await release_clear.wait()  # simulate the in-flight rebirth taking a moment
-        await original_rebirth(state)
+    def blocking_rebirth(state: storage.GuildState) -> None:
+        entered.set()
+        release.wait(5)  # simulate the in-flight rebirth write taking a moment
+        real_rebirth(state)
 
-    client._store_rebirth = _blocking_rebirth
+    guild_storage.rebirth = blocking_rebirth
 
     async def scenario() -> None:
         rebirth_task = asyncio.create_task(client.advance_life(guild_id, now))
-        await entered_clear.wait()  # rebirth is inside its lock, not yet stored
+        while not entered.is_set():  # rebirth is inside its locks, mid-write
+            await asyncio.sleep(0.005)
 
-        # Fired concurrently, not awaited inline: the water call now waits on
-        # the same lock the rebirth sequence holds for its whole body.
+        # Fired concurrently, not awaited inline: the water call waits on the
+        # same lock the rebirth step holds for its whole body.
         water_task = asyncio.create_task(client._water_author_presence(guild_id, 42, 1.0, now))
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.02)
         # Must still be blocked -- the old bug let this write land right here,
         # in the gap between the successor's store and the clear still ahead.
         assert 42 not in client._author_presence.get(guild_id, {})
 
-        release_clear.set()
+        release.set()
         await rebirth_task
         await water_task
 
-    asyncio.run(scenario())
+    try:
+        asyncio.run(scenario())
+    finally:
+        for opened in client._guild_storages.values():
+            opened.close()
 
     assert 999 not in client._author_presence[guild_id], (
         "the dying generation's own row must still be wiped"

@@ -991,7 +991,7 @@ class EpiphyteClient(discord.Client):
 
         Serializes the successor-germination step in :meth:`advance_life`
         (:meth:`_store_rebirth`: the new generation in, the old one's presence
-        and rings out, in memory and then in one transaction on disk) against
+        and rings out, in one transaction on disk and then in memory) against
         :meth:`_water_author_presence`, :meth:`_water_reactor_presence` and
         :meth:`_water_voice_presence` — the three writers of exactly the tables
         that step clears. Without it, a presence event for the same guild could
@@ -999,8 +999,8 @@ class EpiphyteClient(discord.Client):
         keyed only by ``guild_id``, so whichever lands last silently erases the
         other's effect, either losing a genuine contribution to the new
         generation or leaving a stale row the clear meant to remove. Held for
-        the step's whole duration (including its ``VACUUM``), mirroring
-        :meth:`_message_lock`, so nothing can observe a half-transitioned guild.
+        the step's whole duration, mirroring :meth:`_message_lock`, so nothing
+        can observe a half-transitioned guild.
         """
         lock = self._rebirth_locks.get(guild_id)
         if lock is None:
@@ -1578,23 +1578,54 @@ class EpiphyteClient(discord.Client):
             del self._voice_windows[key]
         self._yearly.pop(guild_id, None)
 
-    async def _store_rebirth(self, state: storage.GuildState) -> None:
-        """Make a germinated successor the guild's plant, in memory and on disk.
+    async def _store_rebirth(self, guild_id: int, successor: structure.Structure, now: float) -> None:
+        """Make a germinated successor the guild's plant: on disk first, then in memory.
 
-        Memory first and without an ``await`` in between (the successor becomes
-        current and its predecessor's own records vanish together), then one
-        transaction on disk (:meth:`storage.Storage.rebirth`), so neither copy
-        can ever show a successor still carrying its predecessor's crowd or
-        rings. The caller holds :meth:`_rebirth_lock` around this, so no
-        presence write for the same guild can interleave.
+        The successor is written, and its predecessor's own crowd and rings
+        wiped, in one transaction (:meth:`storage.Storage.rebirth`); memory takes
+        the same step only after that transaction has committed. If it fails,
+        memory and disk both still hold the dead plant with its dead phase
+        unchanged, so the exception propagates to the tick, gets logged, and the
+        next tick retries the rebirth. The inverse order — memory first — left
+        memory a generation ahead of a disk that still held the old crowd and
+        rings, and the next ordinary save then persisted a successor carrying
+        its predecessor's years.
+
+        Two locks keep everything else consistent around the write.
+        :meth:`_rebirth_lock` holds back the three presence writers, so a voice
+        arriving now joins the successor's crowd after the wipe instead of being
+        wiped with the old one or credited to the dead plant.
+        :meth:`_message_lock` holds back the only other writers of the full row
+        (re-anchoring, refreshing and rebinding the living message), so none of
+        them can write the dead plant back over the successor. A watering, which
+        only ever writes the moisture column, is not held back: if one lands
+        during the write, its newer moisture is folded into the successor here,
+        exactly as the disk will have it once its own write follows.
+
+        Raises
+        ------
+        sqlite3.Error
+            Whatever the transaction raised; nothing has changed anywhere then.
         """
-        self._ensure_writable(state.guild_id)
-        self._states[state.guild_id] = state
-        self._forget_generation(state.guild_id)
-        guild_storage = self._guild_storage(state.guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(state.guild_id):
-                await asyncio.to_thread(guild_storage.rebirth, state)
+        async with self._message_lock(guild_id), self._rebirth_lock(guild_id):
+            self._ensure_writable(guild_id)
+            latest = self._states[guild_id]
+            reborn = replace(
+                latest,
+                structure=successor,
+                moisture=moisture.decay(latest.moisture, now - latest.last_update),
+                last_update=max(now, latest.last_update),
+                dead_ticks=0,
+            )
+            guild_storage = self._guild_storage(guild_id)
+            if guild_storage is not None:
+                async with self._guild_db_lock(guild_id):
+                    await asyncio.to_thread(guild_storage.rebirth, reborn)
+            watered = self._states[guild_id]
+            if watered.last_update > reborn.last_update:
+                reborn = replace(reborn, moisture=watered.moisture, last_update=watered.last_update)
+            self._states[guild_id] = reborn
+            self._forget_generation(guild_id)
 
     def _fold_year(self, guild_id: int, year: int, moisture_value: float, wood_lost: int) -> None:
         """Fold one tick into its calendar year's in-memory record.
@@ -1765,12 +1796,9 @@ class EpiphyteClient(discord.Client):
         logic in :mod:`structure`; this only reads the clock, runs the small
         state machine and stores the result.
 
-        The store-then-wipe sequence below runs under :meth:`_rebirth_lock`, the
-        same lock :meth:`_water_author_presence`, :meth:`_water_reactor_presence`
-        and :meth:`_water_voice_presence` hold for their own whole bodies — see
-        that lock's docstring for the race this closes between a presence event
-        landing mid-sequence and the wipe meant to clear the generation it just
-        wrote into.
+        A rebirth is :meth:`_store_rebirth`'s: on disk first, in memory only once
+        the disk has it, so a failed write leaves both on the dead plant and the
+        next tick simply tries again.
         """
         state = self._states[guild_id]
         current = moisture.decay(state.moisture, now - state.last_update)
@@ -1778,13 +1806,8 @@ class EpiphyteClient(discord.Client):
         if structure.is_dead(state.structure):
             dead_ticks = state.dead_ticks + 1
             if dead_ticks >= DEAD_PHASE_TICKS:
-                successor = structure.germinate_successor(state.structure)
-                async with self._rebirth_lock(guild_id):
-                    await self._store_rebirth(
-                        replace(state, structure=successor, moisture=current,
-                                last_update=now, dead_ticks=0)
-                    )
-                    await self._reclaim_after_reseed()
+                await self._store_rebirth(guild_id, structure.germinate_successor(state.structure), now)
+                await self._reclaim_after_reseed()
             else:
                 await self._store(replace(state, moisture=current, last_update=now, dead_ticks=dead_ticks))
             return
