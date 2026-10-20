@@ -65,8 +65,9 @@ _LIFETIME = textwrap.dedent(
             return None
 
         bot.client._text_channel = unreachable
-        await bot.client.metabolic_tick()
-        await bot.client.water_plant(1001, 9_000_321, time.time())
+        if {active!r}:
+            await bot.client.metabolic_tick()
+            await bot.client.water_plant(1001, 9_000_321, time.time())
         print("READY", flush=True)
         while not bot.client.is_closed():
             await asyncio.sleep(0.05)
@@ -87,10 +88,14 @@ def _dump(code: Path, db: str) -> dict:
     return json.loads(out)
 
 
-def _one_lifetime(db: str, cwd: Path) -> None:
-    """Run the bot on ``db`` until ready, then SIGTERM it and require a clean exit."""
+def _one_lifetime(db: str, cwd: Path, active: bool = True) -> None:
+    """Run the bot on ``db`` until ready, then SIGTERM it and require a clean exit.
+
+    ``active`` runs a metabolic tick and a watering before ready; without it the
+    process only starts, loads and shuts down again.
+    """
     child = subprocess.Popen(
-        [sys.executable, "-c", _LIFETIME.format(root=str(ROOT), db=db)],
+        [sys.executable, "-c", _LIFETIME.format(root=str(ROOT), db=db, active=active)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=cwd,
     )
     assert child.stdout is not None
@@ -113,8 +118,9 @@ def test_old_data_survives_two_lifetimes_unchanged(fixture: str, tmp_path) -> No
     assert "1001" in after_first["states"]
     assert any(author[0] == "9000321" for author in after_first["authors"]["1001"])
 
-    # A second start must load exactly what the first one left, before it does
-    # anything of its own.
+    # A start and a clean stop with nothing happening in between -- a restart
+    # on its own -- must leave exactly what the first lifetime left.
+    _one_lifetime(db, tmp_path, active=False)
     assert _dump(ROOT, db) == after_first
     _one_lifetime(db, tmp_path)
     after_second = _dump(ROOT, db)
