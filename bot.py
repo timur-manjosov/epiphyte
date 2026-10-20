@@ -343,6 +343,24 @@ def permission_warning(channel: discord.TextChannel) -> str | None:
     )
 
 
+def _plant_file(
+    png: bytes,
+    plant: structure.Structure,
+    moisture_value: float,
+    rings: tuple[structure.Ring, ...],
+) -> discord.File:
+    """The rendered picture as an attachment, with its alt text (see :func:`presentation.alt_text`).
+
+    Every surface attaches the picture through this, so the image a screen
+    reader cannot see always comes with the same plain description of it.
+    """
+    return discord.File(
+        io.BytesIO(png),
+        filename=PLANT_IMAGE_FILENAME,
+        description=presentation.alt_text(plant, moisture_value, rings),
+    )
+
+
 def _moisture_now(state: storage.GuildState, now: float) -> float:
     """The guild's moisture decayed from its last sample to ``now``, for display.
 
@@ -735,7 +753,13 @@ class EpiphyteClient(discord.Client):
     """
 
     def __init__(self) -> None:
-        super().__init__(intents=discord.Intents.default())
+        # No reply of this bot is meant to ping anyone. Nothing user-written is
+        # ever echoed today, so this is defence in depth rather than a fix:
+        # channel mentions still render as links, they just never notify.
+        super().__init__(
+            intents=discord.Intents.default(),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
         self.tree = app_commands.CommandTree(self)
         #: The one connection reserved for operations that are not guild-scoped:
         #: startup's ``load_all_*``, the one-time command-cleanup flag, and
@@ -2210,7 +2234,7 @@ class EpiphyteClient(discord.Client):
                 try:
                     await channel.get_partial_message(state.message_id).edit(
                         embed=embed,
-                        attachments=[discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME)],
+                        attachments=[_plant_file(png, state.structure, _moisture_now(state, now), rings)],
                     )
                     await self._mark_channel_reachable(state)
                     return
@@ -2225,7 +2249,7 @@ class EpiphyteClient(discord.Client):
 
             try:
                 message = await channel.send(
-                    embed=embed, file=discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME)
+                    embed=embed, file=_plant_file(png, state.structure, _moisture_now(state, now), rings)
                 )
             except discord.Forbidden:
                 await self._mark_channel_unreachable(state)
@@ -2268,7 +2292,7 @@ class EpiphyteClient(discord.Client):
             try:
                 message = await channel.send(
                     embed=self._embed_for(state, now, rings),
-                    file=discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME),
+                    file=_plant_file(png, state.structure, _moisture_now(state, now), rings),
                 )
             except discord.Forbidden:
                 await self._mark_channel_unreachable(state)
@@ -2403,7 +2427,6 @@ async def plant(interaction: discord.Interaction) -> None:
         rings,
         client._wind(guild_id, now),
     )
-    buffer = io.BytesIO(png)
     # Both faces from this one reading of the state, so the readings behind the
     # button describe exactly the moment the attached picture was rendered for.
     view = PlantSnapshotView(
@@ -2418,7 +2441,7 @@ async def plant(interaction: discord.Interaction) -> None:
         view.message = await interaction.followup.send(
             content=content,
             embed=view.embed,
-            file=discord.File(buffer, filename=PLANT_IMAGE_FILENAME),
+            file=_plant_file(png, state.structure, display_moisture, rings),
             view=view,
             ephemeral=True,
             wait=True,

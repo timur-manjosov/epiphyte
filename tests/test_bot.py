@@ -1994,3 +1994,9 @@ def test_plant_trouble_hint_names_the_exact_missing_permission() -> None:
 
     assert "missing **Embed Links**" in message
     assert "Send Messages" not in message
+
+
+def test_the_client_never_pings_anyone() -> None:
+    mentions = bot.EpiphyteClient().allowed_mentions
+    assert mentions is not None
+    assert not (mentions.everyone or mentions.users or mentions.roles or mentions.replied_user)

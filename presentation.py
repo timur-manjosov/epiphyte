@@ -761,3 +761,92 @@ def compose_instruments(
         image=ImagePlacement.THUMBNAIL,
         footer=footer(state, plant, seconds_per_step),
     )
+
+
+# --- The picture, in words (alt text) -------------------------------------------
+
+#: Discord's limit for an attachment's description (its alt text), in characters.
+ALT_TEXT_LIMIT = 1024
+
+#: How the body looks at each size class, as the start of a plain sentence.
+_ALT_BODY: dict[voice.Chapter, str] = {
+    voice.Chapter.SEEDLING: "A tiny sprout just breaking the soil",
+    voice.Chapter.SPROUT: "A small sprout with its first few leaves",
+    voice.Chapter.YOUNG: "A young plant with a handful of slender stems",
+    voice.Chapter.ESTABLISHED: "A branching shrub",
+    voice.Chapter.MATURE: "A full-grown tree with a spreading crown",
+    voice.Chapter.OLD: "An old tree with a broad, dense crown",
+    voice.Chapter.ANCIENT: "An ancient tree with a vast crown",
+}
+
+#: How the foliage looks in each condition, completing that sentence.
+_ALT_CONDITION: dict[voice.Mood, str] = {
+    voice.Mood.SEEDLING: "fresh and green",
+    voice.Mood.REBORN: "fresh and green, growing where an earlier plant died",
+    voice.Mood.LUSH: "in deep, full green leaf",
+    voice.Mood.STEADY: "in healthy green leaf",
+    voice.Mood.DRY: "its leaves thinning and dull",
+    voice.Mood.WITHERED: "its leaves sparse and faded",
+    voice.Mood.PARCHED: "parched brown, its tips drooping",
+    voice.Mood.DEAD: "bare and grey, with no living leaf left",
+}
+
+
+#: A sprout's condition when it has germinated into a dry server.
+_ALT_DRY_SPROUT = "pale and dry, waiting for water"
+
+
+def alt_text(
+    plant: structure.Structure,
+    moisture_value: float,
+    rings: tuple[structure.Ring, ...] = (),
+) -> str:
+    """Describe the attached picture in plain words, for screen readers.
+
+    The image is the one thing on the living message that carries no text of
+    its own; the plant's words say how it feels, not what it looks like. This
+    is the plain-register description of what the picture shows, built only
+    from what is visible at a glance: the size class and condition (the same
+    coarse :class:`voice.VoiceState` the words use, so it changes exactly when
+    they do and stays tick-stable), dead wood, blossoms, seed heads, the
+    epiphyte, or — on the one day a year it is shown — the cross-section.
+
+    Deliberately left out, for the same reasons :mod:`voice` never mentions
+    them: the root system (Phase 17's dimension is meant to stay unannounced,
+    and it is a fraction of a percent of the picture) and the wind (weather,
+    not part of the plant). No measurements either; those are on the readings
+    panel.
+
+    Returns
+    -------
+    str
+        At most :data:`ALT_TEXT_LIMIT` characters.
+    """
+    if rings:
+        scarred = sum(1 for ring in rings if ring.scarred)
+        count = "one growth ring" if len(rings) == 1 else f"{len(rings)} growth rings"
+        text = f"A cross-section of the plant's trunk showing {count}, one for each finished year"
+        if scarred:
+            text += ", " + ("one of them" if scarred == 1 else f"{scarred} of them") + " grey from drought"
+        return (text + ".")[:ALT_TEXT_LIMIT]
+
+    state = voice.read_state(plant, moisture_value)
+    condition = _ALT_CONDITION[state.mood]
+    if state.mood in (voice.Mood.SEEDLING, voice.Mood.REBORN) and moisture.stage(moisture_value) in (
+        moisture.Stage.WITHERED,
+        moisture.Stage.DRY,
+    ):
+        # The voice lets a sprout speak as a sprout whatever the moisture (see
+        # voice.read_state), but the picture does show it dry, and alt text
+        # describes the picture.
+        condition = _ALT_DRY_SPROUT
+    sentences = [f"{_ALT_BODY[state.chapter]}, {condition}."]
+    if state.mood is not voice.Mood.DEAD and structure.dead_node_count(plant) > 0:
+        sentences.append("Some of its branches are bare, grey dead wood.")
+    if state.blooming:
+        sentences.append("It is covered in blossoms." if state.vivid_bloom else "A few blossoms are open.")
+    if state.seeded:
+        sentences.append("Pale seed heads hang at its tips.")
+    if state.hosting:
+        sentences.append("A second, smaller plant grows on one of its branches.")
+    return " ".join(sentences)[:ALT_TEXT_LIMIT]
