@@ -17,6 +17,18 @@ instead of silently. Three groups:
   and rebirth, and of the pixels they render to, so that a refactor of
   :mod:`structure` or :mod:`render` cannot move a single node or pixel
   unnoticed.
+
+What the digests are, and are not: they pin the *current* behaviour as it was
+recorded at ``01ac108``. They are not a statement that this behaviour is
+correct, and they cannot catch a bug that was already there. The body digests
+depend only on this code and on :class:`random.Random` seeded with strings,
+which is stable across Python versions. The pixel digests are computed over
+decoded pixels, so PNG compression settings do not matter, but they still
+depend on Pillow's drawing and resampling: they **will fail on a Pillow
+upgrade** (and on any change to the zlib or resampling code it bundles) even
+when nothing in Epiphyte changed. After such an upgrade, look at the rendered
+images, and only if they are right, re-record ``_RENDER_DIGESTS`` in the same
+commit as the upgrade.
 """
 
 from __future__ import annotations
