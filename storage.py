@@ -837,6 +837,15 @@ class Storage:
         """
         self._connection.execute("VACUUM")
 
+    def checkpoint(self) -> None:
+        """Fold the whole WAL back into the main file and truncate it to zero bytes.
+
+        Run once at a clean shutdown, so a stopped bot leaves one self-contained
+        file behind. Committed data is durable without it; SQLite replays the
+        WAL on the next open either way.
+        """
+        self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def close(self) -> None:
         """Close the underlying database connection."""
         self._connection.close()

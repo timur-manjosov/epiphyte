@@ -104,6 +104,7 @@ import logging
 import math
 import os
 import random
+import signal
 import sqlite3
 import time
 from dataclasses import dataclass, replace
@@ -220,6 +221,17 @@ PLANT_VIEW_TIMEOUT_SECONDS = 180
 #: database lock, so a per-guild cooldown would still let one person hammer that
 #: shared lock by round-robining the same command across several guilds.
 PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
+
+#: Longest a shutdown waits for an in-flight metabolic tick to finish before it
+#: closes the database underneath it anyway. Docker sends SIGKILL ten seconds
+#: after SIGTERM by default; a tick over today's sixteen guilds takes well under
+#: a second of CPU plus one message edit per guild, so six seconds leaves the
+#: remaining shutdown steps (gateway close, connection close, WAL checkpoint)
+#: comfortable room inside that window.
+SHUTDOWN_TICK_GRACE_SECONDS = 6.0
+#: Longest a shutdown waits, after :meth:`EpiphyteClient.close`, for the gateway
+#: task to return. It normally returns at once; this only bounds a stuck one.
+SHUTDOWN_GATEWAY_GRACE_SECONDS = 2.0
 
 #: How often the bot's presence rotates to its next in-fiction status line.
 PRESENCE_ROTATE_MINUTES = 10
@@ -747,6 +759,12 @@ class EpiphyteClient(discord.Client):
         self._db_lock = asyncio.Lock()
         self._presence_index = 0
         self._scheduler: AsyncIOScheduler | None = None
+        #: Held for the whole of every metabolic tick, so :meth:`close` can wait
+        #: for one that is in flight instead of closing the database under it.
+        self._tick_lock = asyncio.Lock()
+        #: Set once :meth:`close` has run, so a second call (``async with``'s
+        #: exit after an explicit close) does nothing twice.
+        self._shut_down = False
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -811,17 +829,54 @@ class EpiphyteClient(discord.Client):
         self._yearly = self._storage.load_all_yearly_rings()
 
     async def close(self) -> None:
-        """Shut down cleanly: stop the presence loop, the scheduler, and every
-        database connection — the shared one and each guild's own."""
+        """Shut down cleanly, leaving the database closed and checkpointed.
+
+        The order is the point:
+
+        1. Stop the presence loop and the scheduler, so no new tick can start.
+        2. Wait (at most :data:`SHUTDOWN_TICK_GRACE_SECONDS`) for a tick already
+           in flight, so it can finish its writes and its message edits.
+        3. Close the Discord connection, so no further events arrive.
+        4. Detach the database (:meth:`_guild_storage` returns ``None`` from
+           here on, so a straggling handler writes nothing rather than reopening
+           a connection), then close every guild's connection while holding that
+           guild's lock, which waits out any write still running in a worker
+           thread.
+        5. Fold the WAL back into the main file (``wal_checkpoint(TRUNCATE)``)
+           and close the shared connection.
+
+        Every committed transaction is durable at any point regardless (WAL,
+        ``synchronous=FULL``); this sequence makes a routine restart leave a
+        single tidy file and no failed half-writes in the log. Idempotent.
+        """
+        if self._shut_down:
+            await super().close()
+            return
+        self._shut_down = True
         if self._rotate_presence.is_running():
             self._rotate_presence.cancel()
         if self._scheduler is not None and self._scheduler.running:
             self._scheduler.shutdown(wait=False)
-        if self._storage is not None:
-            self._storage.close()
-        for guild_storage in self._guild_storages.values():
-            guild_storage.close()
+        try:
+            await asyncio.wait_for(self._tick_lock.acquire(), SHUTDOWN_TICK_GRACE_SECONDS)
+        except TimeoutError:
+            _log.warning("Shutting down with a metabolic tick still running.")
         await super().close()
+
+        self._storage_path = None
+        for guild_id, guild_storage in list(self._guild_storages.items()):
+            async with self._guild_db_lock(guild_id):
+                guild_storage.close()
+        self._guild_storages.clear()
+        if self._storage is not None:
+            async with self._db_lock:
+                try:
+                    self._storage.checkpoint()
+                except sqlite3.OperationalError:
+                    _log.exception("WAL checkpoint at shutdown failed; the WAL is replayed on next start.")
+                self._storage.close()
+            self._storage = None
+        _log.info("Shut down cleanly.")
 
     # --- state ---------------------------------------------------------------
 
@@ -1866,17 +1921,20 @@ class EpiphyteClient(discord.Client):
         death and rebirth all flow through here, so the living message shows the
         whole life cycle without any command.
         """
-        now = time.time()
-        self._prune_watering_windows(now)
-        await self._settle_open_voice_sessions(now)
-        for guild_id, state in list(self._states.items()):
-            if state.channel_id is None:
-                continue
-            try:
-                await self.advance_life(guild_id, now)
-                await self.refresh_channel_message(guild_id)
-            except Exception:  # noqa: BLE001 — one guild must not break the rest
-                _log.exception("Metabolic tick failed for guild %s.", guild_id)
+        async with self._tick_lock:
+            now = time.time()
+            self._prune_watering_windows(now)
+            await self._settle_open_voice_sessions(now)
+            for guild_id, state in list(self._states.items()):
+                if self._shut_down:
+                    return  # shutting down: leave the remaining guilds for the next start
+                if state.channel_id is None:
+                    continue
+                try:
+                    await self.advance_life(guild_id, now)
+                    await self.refresh_channel_message(guild_id)
+                except Exception:  # noqa: BLE001 — one guild must not break the rest
+                    _log.exception("Metabolic tick failed for guild %s.", guild_id)
 
     # --- the rotating presence -------------------------------------------------
 
@@ -2482,8 +2540,55 @@ async def help_command(interaction: discord.Interaction) -> None:
         _log.exception("Failed to send the /help embed for guild %s.", guild_id)
 
 
+def _configure_logging() -> None:
+    """Set up logging the way ``discord.Client.run`` would, plus this bot's own logger.
+
+    ``run`` configures only the ``discord`` logger, which left ``epiphyte``'s
+    INFO lines unprinted and its warnings in Python's bare last-resort format.
+    The bot's logger now shares the library's handler and format.
+    """
+    discord.utils.setup_logging(root=False)  # exactly what run() does by default
+    if not _log.handlers:
+        for handler in logging.getLogger("discord").handlers:
+            if not isinstance(handler, logging.NullHandler):
+                _log.addHandler(handler)
+    _log.setLevel(logging.INFO)
+    _log.propagate = False
+
+
+async def _serve(token: str) -> None:
+    """Run the client until Discord disconnects for good or SIGTERM/SIGINT arrives.
+
+    ``discord.Client.run`` installs no signal handler, and in the container the
+    bot is PID 1, for which the kernel ignores any signal without one: every
+    ``docker compose up -d`` used to wait out the ten-second grace period and
+    end in SIGKILL, so :meth:`EpiphyteClient.close` never ran. Both signals now
+    trigger exactly that close.
+    """
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(signum, stop.set)
+    async with client:
+        serving = asyncio.create_task(client.start(token))
+        stopping = asyncio.create_task(stop.wait())
+        done, _ = await asyncio.wait({serving, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        if stopping in done:
+            _log.info("Shutdown signal received.")
+            await client.close()
+            # A closed client's connect loop returns by itself; never let a
+            # stuck one hold the process past Docker's grace period.
+            try:
+                await asyncio.wait_for(serving, SHUTDOWN_GATEWAY_GRACE_SECONDS)
+            except TimeoutError:
+                _log.warning("Gateway task did not stop after close; cancelled it.")
+        else:
+            stopping.cancel()
+            await serving  # re-raises a login or connection failure
+
+
 def main() -> None:
-    """Read the token from the environment and start the bot.
+    """Read the token from the environment and run the bot until it is told to stop.
 
     The token is read here, not at import time, so the module can be imported
     without a token (smoke test).
@@ -2494,7 +2599,8 @@ def main() -> None:
             f"Environment variable {TOKEN_ENV} is not set. "
             "The bot cannot start without a token."
         )
-    client.run(token)
+    _configure_logging()
+    asyncio.run(_serve(token))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,192 @@
+"""Tests for shutdown: graceful on SIGTERM, and safe when killed outright.
+
+Two real processes are involved in the last two tests, because the property
+is about process death: one is sent SIGTERM the way ``docker compose`` stops
+the container, the other is SIGKILLed while it commits as fast as it can.
+Neither talks to Discord: the client's ``start`` is replaced by a stand-in
+that opens the database and then waits, exactly where the gateway would be.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+import bot
+import storage
+from test_persistence import _restore
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _client(path: str) -> bot.EpiphyteClient:
+    client = bot.EpiphyteClient()
+    client._open_storage(path)
+    return client
+
+
+def test_close_waits_for_an_in_flight_tick_and_checkpoints(tmp_path) -> None:
+    path = _restore("current_01ac108.sql", tmp_path)
+    client = _client(path)
+    state = client._states[1001]
+    landed = asyncio.Event()
+
+    async def slow_tick() -> None:
+        async with client._tick_lock:
+            await asyncio.sleep(0.2)
+            await client._store(state.__class__(**{**state.__dict__, "moisture": 0.99}))
+            landed.set()
+
+    async def scenario() -> None:
+        tick = asyncio.create_task(slow_tick())
+        await asyncio.sleep(0.01)
+        await client.close()
+        assert landed.is_set(), "close returned before the in-flight tick finished"
+        await tick
+
+    asyncio.run(scenario())
+    assert client._storage is None and not client._guild_storages
+    assert client._guild_storage(1001) is None  # detached: no reopening after close
+    wal = Path(path + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+    reloaded = storage.Storage(path)
+    try:
+        assert reloaded.load_all()[1001].moisture == pytest.approx(0.99)
+    finally:
+        reloaded.close()
+
+
+def test_close_is_idempotent(tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+
+    async def twice() -> None:
+        await client.close()
+        await client.close()
+
+    asyncio.run(twice())
+
+
+def test_a_tick_stops_between_guilds_once_shutdown_begins(tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    visited: list[int] = []
+
+    async def advance(guild_id: int, _now: float) -> None:
+        visited.append(guild_id)
+        client._shut_down = True
+
+    client.advance_life = advance  # type: ignore[method-assign]
+    asyncio.run(client.metabolic_tick())
+    assert len(visited) == 1
+    for guild_storage in client._guild_storages.values():
+        guild_storage.close()
+    if client._storage is not None:
+        client._storage.close()
+
+
+# --- real processes -----------------------------------------------------------------
+
+_SIGTERM_CHILD = textwrap.dedent(
+    """
+    import asyncio, os, sys, time
+    sys.path.insert(0, {root!r})
+    import bot
+
+    async def fake_start(token, *, reconnect=True):
+        bot.client._open_storage({db!r})
+        await bot.client.water_plant(1001, 9_000_123, time.time())
+        print("READY", flush=True)
+        while not bot.client.is_closed():  # what the gateway's connect loop does
+            await asyncio.sleep(0.05)
+
+    bot.client.start = fake_start
+    os.environ[bot.TOKEN_ENV] = "not-a-real-token"
+    bot.main()
+    print("EXITED", flush=True)
+    """
+)
+
+
+def test_sigterm_shuts_down_cleanly_and_keeps_every_write(tmp_path) -> None:
+    db = _restore("current_01ac108.sql", tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _SIGTERM_CHILD.format(root=str(ROOT), db=db)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+    )
+    assert child.stdout is not None
+    assert child.stdout.readline().strip() == "READY"
+    started = time.monotonic()
+    child.send_signal(signal.SIGTERM)
+    output, _ = child.communicate(timeout=10)
+    elapsed = time.monotonic() - started
+
+    assert child.returncode == 0, output
+    assert elapsed < 5.0, f"shutdown took {elapsed:.1f}s"
+    assert "Shutdown signal received." in output
+    assert "Shut down cleanly." in output
+    assert "EXITED" in output
+    wal = Path(db + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
+    connection = sqlite3.connect(db)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute(
+            "SELECT count(*) FROM author_presence WHERE guild_id = 1001 AND author_id = 9000123"
+        ).fetchone() == (1,)
+    finally:
+        connection.close()
+
+
+_SIGKILL_CHILD = textwrap.dedent(
+    """
+    import dataclasses, sys
+    sys.path.insert(0, {root!r})
+    import storage, structure
+
+    store = storage.Storage({db!r})
+    state = store.load_all()[1001]
+    genome = structure.genome_from_seed(state.structure.seed)
+    while True:
+        state = dataclasses.replace(state, structure=structure.grow(state.structure, genome, 0.7, 1))
+        store.save_tick(state, 2027, 0.5, 0)
+        print(state.structure.step_count, flush=True)
+    """
+)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs SIGKILL")
+def test_sigkill_mid_write_leaves_the_last_committed_tick(tmp_path) -> None:
+    """Killed with no warning while committing ticks back to back, the database
+    is intact and holds a whole tick: body and year record agree exactly."""
+    db = _restore("current_01ac108.sql", tmp_path)
+    base = storage.Storage(db)
+    base_steps = base.load_all()[1001].structure.step_count
+    base.close()
+    child = subprocess.Popen(
+        [sys.executable, "-c", _SIGKILL_CHILD.format(root=str(ROOT), db=db)],
+        stdout=subprocess.PIPE, text=True,
+    )
+    assert child.stdout is not None
+    last = 0
+    while last < base_steps + 40:
+        last = int(child.stdout.readline())
+    child.send_signal(signal.SIGKILL)
+    child.wait(timeout=10)
+
+    store = storage.Storage(db)
+    try:
+        assert store._connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        steps = store.load_all()[1001].structure.step_count
+        ticks = store.load_all_yearly_rings()[1001][2027].ticks
+    finally:
+        store.close()
+    assert steps >= last  # nothing reported as committed was lost
+    assert ticks == steps - base_steps  # and no tick is half-stored
