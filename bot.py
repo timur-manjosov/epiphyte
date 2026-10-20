@@ -2078,9 +2078,19 @@ class EpiphyteClient(discord.Client):
         guild's current cached state by id rather than trusting the caller's own
         copy, since a concurrent watering may have updated it in the meantime
         (network I/O and rendering both happen before this is called).
+
+        Logs exactly once per outage, on the transition from deliverable to not,
+        by guild id only: the tick retries every hour, and a channel the bot was
+        locked out of may stay that way for weeks, so a line per attempt would
+        bury everything else in the log. The timestamp is persisted, so a restart
+        during an outage does not log it again either.
         """
         current = self._states.get(state.guild_id)
         if current is not None and current.channel_unreachable_since is None:
+            _log.warning(
+                "Living message for guild %s can no longer be delivered; retrying quietly each tick.",
+                state.guild_id,
+            )
             await self._store(replace(current, channel_unreachable_since=time.time()))
 
     async def _mark_channel_reachable(self, state: storage.GuildState) -> None:
@@ -2092,6 +2102,7 @@ class EpiphyteClient(discord.Client):
         """
         current = self._states.get(state.guild_id)
         if current is not None and current.channel_unreachable_since is not None:
+            _log.info("Living message for guild %s is deliverable again.", state.guild_id)
             await self._store(replace(current, channel_unreachable_since=None))
 
     async def _channel_trouble_message(self, channel_id: int) -> str:

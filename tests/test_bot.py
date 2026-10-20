@@ -1868,3 +1868,31 @@ def test_reclaim_after_reseed_survives_a_locked_database(monkeypatch, tmp_path) 
 
     assert logged
     client._storage.close()
+
+
+# --- 15: an undeliverable living message is logged once per outage ------------
+
+
+def test_a_day_of_forbidden_ticks_logs_one_warning_and_one_recovery(monkeypatch) -> None:
+    """Twenty-four failing refreshes in a row are one outage, not twenty-four."""
+    client = bot.EpiphyteClient()
+    client._states[1] = _make_state(guild_id=1, message_id=500)
+    channel = _make_channel()
+    channel.get_partial_message.return_value.edit = AsyncMock(side_effect=_forbidden())
+    client._text_channel = AsyncMock(return_value=channel)
+    monkeypatch.setattr(render, "render", lambda *args, **kwargs: io.BytesIO(b"fake-png"))
+    warnings: list[tuple] = []
+    infos: list[tuple] = []
+    monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append(args))
+    monkeypatch.setattr(bot._log, "info", lambda *args, **kwargs: infos.append(args))
+
+    for _ in range(24):
+        asyncio.run(client.refresh_channel_message(1))
+    assert len(warnings) == 1
+    assert warnings[0][1] == 1
+
+    channel.get_partial_message.return_value.edit = AsyncMock()
+    for _ in range(3):
+        asyncio.run(client.refresh_channel_message(1))
+    assert len(warnings) == 1
+    assert [args[1] for args in infos] == [1]
