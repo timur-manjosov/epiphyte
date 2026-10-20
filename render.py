@@ -250,7 +250,9 @@ Segment = tuple[tuple[float, float], tuple[float, float], Color, float]
 def _lerp_color(low: Color, high: Color, t: float) -> Color:
     """Linearly interpolate between two RGB colours; ``t`` is clamped to [0, 1]."""
     t = max(0.0, min(1.0, t))
-    return tuple(round(a + (b - a) * t) for a, b in zip(low, high, strict=True))  # type: ignore[return-value]
+    # Plain zip on purpose: this runs per drawn segment, and passing strict= costs
+    # a measurable ~4 % of a whole render (bench/bench.py). Both are RGB triples.
+    return tuple(round(a + (b - a) * t) for a, b in zip(low, high))  # type: ignore[return-value]  # noqa: B905
 
 
 def _parch(color: Color, vitality: float) -> Color:

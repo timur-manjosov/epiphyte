@@ -20,8 +20,8 @@ Measured:
 * ``loop_lag`` — how late a 1 ms ticker on the event loop wakes up while a
   render of the one-year body runs in the default executor, p50/p95/max.
 * ``tick`` — one metabolic tick over the production distribution: wall time,
-  database statements committed, Discord calls made.
-* ``message`` — database statements per watered message.
+  database write statements, commits (each one a WAL sync), Discord calls.
+* ``message`` — database write statements and commits per watered message.
 * ``startup`` — ``load_all*`` time and resident memory (``VmRSS``) in a fresh
   subprocess holding the production distribution.
 """
@@ -109,6 +109,7 @@ class _CountingStorage(storage.Storage):
     """A :class:`storage.Storage` that counts every committed statement."""
 
     statements = 0
+    commits = 0
 
     def __init__(self, path: str = storage.DEFAULT_DB_PATH) -> None:
         super().__init__(path)
@@ -117,6 +118,17 @@ class _CountingStorage(storage.Storage):
         class _Proxy:
             def __getattr__(self, name: str) -> Any:
                 return getattr(raw, name)
+
+            def __enter__(self) -> Any:  # ``with connection:`` transactions
+                return raw.__enter__()
+
+            def __exit__(self, *exc: Any) -> Any:
+                _CountingStorage.commits += 1
+                return raw.__exit__(*exc)
+
+            def commit(self) -> None:
+                _CountingStorage.commits += 1
+                raw.commit()
 
             def execute(self, *args: Any) -> Any:
                 if not str(args[0]).lstrip().upper().startswith(("SELECT", "PRAGMA")):
@@ -163,6 +175,7 @@ def tick_and_message(workdir: str) -> dict[str, Any]:
     try:
         client, channel = _client_with(os.path.join(workdir, "tick.db"), PRODUCTION_NODES)
         _CountingStorage.statements = 0
+        _CountingStorage.commits = 0
         start = time.perf_counter()
         asyncio.run(client.metabolic_tick())
         tick_s = time.perf_counter() - start
@@ -170,11 +183,13 @@ def tick_and_message(workdir: str) -> dict[str, Any]:
             "guilds": len(PRODUCTION_NODES),
             "wall_ms": round(tick_s * 1000, 1),
             "db_statements": _CountingStorage.statements,
+            "db_commits": _CountingStorage.commits,
             "discord_calls": _api_calls(channel),
         }
         _CountingStorage.statements = 0
+        _CountingStorage.commits = 0
         asyncio.run(client.water_plant(5, 4242, time.time()))
-        message = {"db_statements": _CountingStorage.statements}
+        message = {"db_statements": _CountingStorage.statements, "db_commits": _CountingStorage.commits}
         for guild_storage in client._guild_storages.values():
             guild_storage.close()
         if client._storage is not None:
