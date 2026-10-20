@@ -57,9 +57,10 @@ the branch.
    discord.py's handler and format. New lines appear at startup, on every
    shutdown, and once per unreachable/reachable transition. All of them carry
    guild IDs only.
-10. **No Compose change.** A clean shutdown measured 0.47–0.50 s inside the 10 s
-    default grace period, so `stop_grace_period` and `init: true` are not
-    needed and `docker-compose.yml` is untouched.
+10. **No Compose change.** A clean shutdown measured 0.41–0.50 s inside the 10 s
+    default grace period, and the whole shutdown is now capped at 8 s even
+    with a gateway that never answers, so `stop_grace_period` and
+    `init: true` are not needed and `docker-compose.yml` is untouched.
 11. **Base image tag.** The Dockerfile still uses the floating
     `python:3.11-slim` (production is 3.11.16, the local test image 3.11.15).
     Pinning a digest would make rebuilds fully reproducible but needs manual
@@ -80,6 +81,28 @@ the branch.
     costs, but harmless at production sizes. The largest plant (11,888 nodes,
     2.2 MB) renders in ~83–92 ms on Python 3.11 locally. Revisit when the bench
     shows a render above about 1 s.
+
+## Follow-ups from the independent review
+
+Both deliberately left for a later, separately approved change:
+
+16. **Q-T1 — type and finite-number checks in `structure.validate`.** Today
+    `validate` checks the tree (ids, parents, epiphyte host) but not that
+    `x`, `y`, `angle` are finite floats, or that `birth_step`, `order` and
+    `step_count` are integers. A body with, say, `"x": "abc"` or `NaN`
+    therefore loads without being quarantined, and then `grow()`/`render()`
+    raise on every tick: logged hourly, nothing written, since `grow` raises
+    before any save. *Deferred because* stricter validation adds a new path
+    to a *false* quarantine of a plant that runs fine today (e.g. an integer
+    where a float is expected, which Python handles). It needs its own
+    pre-deploy check run against production first.
+17. **A quarantine guard inside `Storage` itself.** The guard against writing
+    a quarantined guild's row lives in `bot.py` (`_ensure_writable` on the
+    four state writers, plus every event handler bailing out for a guild
+    with no loaded state). `Storage` has no notion of quarantine, so a future
+    caller of `Storage.save` or of the presence/activity writers outside
+    those paths would not be stopped. *Suggested:* `Storage` takes the
+    quarantined id set from `load_all_states` and refuses writes for it.
 
 ## Observed in production (informational, no action taken)
 
