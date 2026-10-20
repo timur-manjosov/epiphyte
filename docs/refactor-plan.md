@@ -1,11 +1,10 @@
 # Refactor plan — performance, code quality & UX pass (Phase 0)
 
-Status: **plan approved (round 1, 2026-10-20) with the decisions in §8.**
-Phase 1 starts on `refactor/quality-pass` once the owner has committed the
-pending `CLAUDE.md` change on `main`. No source file has been changed yet. Baseline commit: `01ac108` on `main`. All numbers below were measured
-on the maintainer's dev machine (Python 3.14.8, synthetic plants only, no
-production data touched); the VPS will be slower by an unknown factor (see
-open question Q4).
+Status: **implemented** on `refactor/quality-pass` (Phases 1–4, 2026-10-20).
+Results, measurements, deploy and rollback steps are in
+[`refactor-report.md`](refactor-report.md), and the decisions taken
+unattended in [`open-questions.md`](open-questions.md). §5 below is the plan as
+approved; §3.4 adds the real production sizes collected during the run.
 
 Two governing documents apply and they disagree in places: the task prompt and
 `CLAUDE.md`. `CLAUDE.md` states that it wins in a conflict. Every place where
@@ -174,6 +173,25 @@ a dozen guilds that is not a problem today: about 3.7 s of CPU per hour at
 age 1 year. It is a problem for `/plant` once the render approaches Discord's
 3 s acknowledgement window on a slower VPS (F-P1). Compact JSON separators
 save 9.5 % of the bytes and no time, which is not worth a change.
+
+### 3.4 Production sizes (2026-10-20, aggregate only)
+
+Collected read-only from a consistent online-backup copy in the container's
+RAM (`/dev/shm`). The copy was deleted afterwards; no identifiers left the
+server. Production: Python 3.11.16, AMD EPYC-Genoa, 8 vCPU, 15 GiB RAM.
+
+| Guild # | Ticks (age) | Generation | Nodes | Blob | Notes |
+|---|---|---|---|---|---|
+| 5 | 1713 (71 d) | 1 | 11,888 | 2.20 MB | largest |
+| 12 | 1912 (80 d) | 1 | 4,014 | 0.76 MB | 230 dead, **0 tips** |
+| 4 | 469 (20 d) | 1 | 2,351 | 0.44 MB | |
+| 9 | 368 (15 d) | 1 | 1,385 | 0.26 MB | |
+| 15 / 16 | 99 / 66 | 1 | 231 / 137 | 42 / 26 KB | |
+| 2 | 315 (13 d) | 1 | 5 | 1 KB | 3 dead, **0 tips** |
+| 1, 3, 6, 7, 8, 10, 11, 13, 14 | 30–1979 | 1–6 | 1 | < 0.4 KB | dormant germ, moisture ≤ 0.11; #1, 3, 8, 10, 13 unreachable |
+
+Every body passed the I4 structural check, and none carries an epiphyte yet.
+The bench therefore sizes its synthetic plants after this distribution.
 
 ## 4. Findings
 

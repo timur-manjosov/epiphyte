@@ -1,0 +1,228 @@
+# Refactor report — performance, code quality & UX pass
+
+Branch `refactor/quality-pass`, based on `01ac108` (the production version),
+2026-10-20. Not pushed, not deployed. The plan and its approvals are in
+[`refactor-plan.md`](refactor-plan.md).
+
+## Open questions (read first)
+
+Full list with alternatives in [`open-questions.md`](open-questions.md). In short:
+
+1. **Kernel finding, no change made:** two production plants have living wood
+   but no growing tips left, and under the current rules they can never grow
+   again. Resprouting would be a mechanics change and needs its own phase.
+2. **HMAC pseudonymisation** is designed (plan §9) and awaits approval.
+3. **`CLAUDE.md` and README** were not edited. Both are now behind the code
+   (new ops files, quarantine, alt text).
+4. **The restic job itself** must be switched to `data/backup/` on the server
+   (see "Deploy").
+5. Conservative defaults that were taken: backup copies are written `0600`,
+   Compose is unchanged, and the base image tag is still floating.
+
+## What changed, and why
+
+Commits, in the approved risk order:
+
+| Area | Change | Why |
+|---|---|---|
+| Safety net | SQL fixtures generated with the `01ac108` code (Phase-7 table, full current schema, corrupt rows), schema/body-key snapshot, byte-identical round-trip test, digests of whole lives and their pixels, Hypothesis properties for the invariants I1–I10 | Pins the persisted format and the kernel before anything moves |
+| Tooling | `pyproject.toml` (ruff + mypy against Python 3.11), dev-only `mypy`/`hypothesis`, `requirements.lock` = `pip freeze` of the running production image, `scripts/test-py311.sh` | Tests and lint now run against the production interpreter and dependency set |
+| Backup | `backup.py`: online backup API → temp file → `integrity_check` → fsync → atomic rename; `DEPLOY.md` points restic at the copy only and documents restore and a pre-deploy backup | A file-level copy of a live WAL database can be inconsistent (F-D4) |
+| Quarantine | `storage.decode_structure` validates each body (JSON, keys, enums, and the tree invariants via the new `structure.validate`); `load_all_states` sets unreadable guilds aside; the bot logs them once, never writes them, and both commands refuse with a plain message; `scripts/check_states.py` | One corrupt row used to crash-loop the whole bot (F-D5), and naively skipping it would have let `/epiphyte-channel` germinate over it |
+| Atomic writes | `Storage.rebirth` (successor + 4 table wipes) and `Storage.save_tick` (body + year record) each run as **one** transaction; the in-memory half is applied before the first `await` | A crash mid-rebirth could leave a successor carrying its predecessor's rings (F-D2, F-D3) |
+| Shutdown | `main()` runs the client under `asyncio.run` with SIGTERM/SIGINT handlers. `close()` stops the scheduler, waits (bounded) for an in-flight tick, closes the gateway, closes each guild connection under its lock, and checkpoints the WAL | Python is PID 1 in the container and discord.py installs no signal handler, so every `docker stop` ended in SIGKILL after 10 s (F-D1, F-D6) |
+| Errors | A tree-wide `on_command_error` logs (command, guild id, traceback) and answers in plain words. `/plant`'s own handler keeps only the cooldown reply | Failures used to leave a bare "This interaction failed" (F-U1) |
+| `/plant` | `defer(ephemeral, thinking)` before rendering; the snapshot arrives as a follow-up. The render stays in a thread because measured loop lag is below the 50 ms threshold | Render time grows with the body; acknowledging first can never miss Discord's 3 s window (F-P1) |
+| Quiet failures | An undeliverable living message logs once per outage, plus one line on recovery | No per-tick log spam (Q6) |
+| Pure logic | `structure.credit_presence`, `decay_presence` and `thread_census` replace three copies of the inline arithmetic in `bot.py`; Hypothesis checks each against the code it replaced | Computation belongs in the pure modules (`CLAUDE.md` anti-pattern), and it removed duplication (F-Q1, F-Q2) |
+| Hygiene | `TypedDict`s for the stored body; one named `VIEW_TIMEOUT_SECONDS`; stale lock comments fixed; `contextlib.suppress`; `zip(strict=True)` where lengths are equal by construction (not in the hot colour lerp, see below); `Image.Resampling.LANCZOS`; Dockerfile installs `requirements.lock`; every surface renders moisture decayed to *now* | F-Q3–F-Q7, F-D7, F-D8 |
+| UX | `/epiphyte-channel` binds anyway but names exactly the missing channel permission(s); `/plant`'s trouble hint is derived the same way; alt text on every picture (`presentation.alt_text`); `AllowedMentions.none()` | F-U2–F-U5 (Q6: bind and warn) |
+| Verification | Two real process lifetimes on old fixtures with SIGTERM between them; the `01ac108` `storage.py` (checked out from git) reads what this version writes; a SIGKILL mid-commit test; `scripts/verify-sigterm-pid1.sh` | Phase 4 |
+
+**My own regression, caught and fixed.** The lint cleanup's
+`zip(..., strict=True)` in `render._lerp_color`, which runs once per drawn
+segment, made every render about 4 % slower: roughly 3 ms on the largest
+production body, measured interleaved against `01ac108`. It is a plain `zip`
+again, with the reason written next to it (commit `cbb4df5`).
+
+## Persistence: format unchanged, compatible both ways
+
+* No table, column, type or default changed. `tests/fixtures/schema_snapshot.json`
+  enforces this.
+* Stored bodies are rewritten **byte for byte** identical
+  (`test_current_bodies_are_rewritten_byte_for_byte`).
+* Phase-7 and `01ac108` databases load and keep working through two real
+  restarts (`tests/test_restart.py`).
+* **Rollback:** `01ac108`'s own `storage.py` reads the file this version leaves
+  behind and sees exactly the same state
+  (`test_the_previous_version_reads_what_this_version_writes`).
+* Every production body passed the new structural validation on a consistent
+  copy taken on 2026-10-20.
+
+## Measured effect
+
+Python 3.11.15 (`python:3.11-slim` with `requirements.lock`, the production
+interpreter and dependency set) on the dev machine (AMD Ryzen 7 PRO 8840U).
+Production runs on an AMD EPYC-Genoa VPS (8 vCPU, 15 GiB); its absolute speed
+was not measured, because nothing beyond the approved read-only commands was
+run there. Synthetic bodies are sized after the real production distribution
+(16 guilds, largest 11,888 nodes). Raw numbers: `bench/results/*.json`.
+
+| Measurement | Before (`01ac108`) | After | Verdict |
+|---|---|---|---|
+| `docker stop`, bot as PID 1 | 10,395–10,469 ms, exit 137 (SIGKILL), 66 KB WAL left | 467–504 ms, exit 0, no WAL left | **~21× faster, now clean** |
+| `/plant` time to acknowledge, largest plant (p50 / p95) | 91.6 / 94.0 ms | 0.11 / 0.15 ms | **acknowledged before rendering** |
+| `/plant` time to deliver the snapshot (p50 / p95) | 92.1 / 94.5 ms | 91.7 / 94.9 ms | no measurable difference (same render) |
+| Metabolic tick, 16 guilds, wall time | 516 ms | 508 ms | no measurable difference |
+| Tick: DB write statements / commits | 32 / 32 | 32 / 16 | **half the commits (WAL syncs)** |
+| Per message: statements / commits | 3 / 3 | 3 / 3 | unchanged |
+| Event-loop lag while a 1-year body renders (p50 / p95 / max) | 0.5 / 14.5 / 42.6 ms | 5.1 / 10.4 / 43.5 ms | no change intended; run-to-run noise |
+| Startup `load_all*`, 16 plants | 56 ms | 59 ms | no measurable difference |
+| Resident memory after load | 25.2 MB | 25.4 MB | no measurable difference |
+| Render at 11,926 / 37,762 / 71,472 nodes | 86 / 295 / 591 ms | 83 / 293 / 579 ms | no measurable difference |
+| Serialise at 11,926 / 37,762 nodes | 33 / 109 ms | 33 / 111 ms | no measurable difference |
+| Tests (3.14 / 3.11) | 305 / not run | 473 / 471 + 2 skipped (git-only) | +168 tests |
+| ruff (selected rules) / mypy (strict-leaning) | 19 / 3 findings | 0 / 0 | clean |
+
+The `01ac108` commit count was measured by running the new bench harness
+against an export of `01ac108`. The PID-1 numbers come from
+`scripts/verify-sigterm-pid1.sh 01ac108` and `scripts/verify-sigterm-pid1.sh`.
+
+**What this pass did *not* speed up, deliberately.** The tick, the render and
+the serialisation cost the same as before. They are O(body size) and nothing
+in production is close to slow: the largest plant renders in ~85 ms. Making
+them faster would need an incremental storage format, which is out of scope
+without approval.
+
+## Visible changes (before → after)
+
+* **Binding a channel the bot cannot post in.** Before: "🌱 The plant now
+  lives in #garden. …", and then nothing ever appeared. After: the same line,
+  plus
+  > ⚠️ The bot is currently missing **Send Messages** and **Attach Files** in
+  > #garden, so the plant won't be visible there until that's fixed. Nothing
+  > else needs to be done: it appears on its own once the bot can post there.
+
+  The same warning appears on the first-use prompt and after confirming. The
+  binding still happens, as decided under Q6.
+* **`/plant` when the living message can't be posted.** Before: "… most likely
+  a missing **Send Messages** permission there. Fix that permission, or …".
+  After: "… right now because the bot is missing **Embed Links** there. Fix
+  that, or run `/epiphyte-channel` again …". The permission named is the exact
+  one that is missing; if none visibly is, all four required permissions are
+  listed.
+* **Any unexpected command failure.** Before: Discord's bare "This interaction
+  failed". After:
+  > Something went wrong on Epiphyte's side and this command couldn't finish.
+  > The plant isn't affected by it and keeps growing on its own. Try again in a
+  > minute; if it keeps failing, the details are in the bot's logs for its
+  > maintainer.
+* **`/plant`.** Discord shows "Epiphyte is thinking…" for the duration of the
+  render, then the same snapshot and button as before.
+* **A quarantined guild** (should not happen; there was none in production
+  data). Both commands reply:
+  > This server's plant couldn't be loaded when the bot last started, so it has
+  > been set aside exactly as it was instead of risking it. Nothing has been
+  > changed or deleted, and no new plant will be started in its place. …
+* **Alt text** on the picture (screen readers, and the "ALT" badge on
+  desktop). Examples: "An old tree with a broad, dense crown, in healthy green
+  leaf. A few blossoms are open." / "A tiny sprout just breaking the soil, pale
+  and dry, waiting for water." No numbers, and it changes only when the plant's
+  words do.
+* **Living message.** It is now drawn from the moisture at the moment of
+  drawing rather than the last stored sample. That only shows on a re-anchor
+  long after the last message.
+
+## Deploy
+
+Run on the server in `~/projects/epiphyte`, after merging the branch into
+`main` and pushing it:
+
+```bash
+cd ~/projects/epiphyte
+git pull                                   # code only; the running container is untouched
+
+# 1. Consistent pre-deploy backup, taken by the still-running old container.
+#    Its image does not contain backup.py yet, so the script goes in over stdin.
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+docker compose exec -T epiphyte python - epiphyte.db "backup/pre-deploy-$STAMP.db" < backup.py
+
+# 2. Pre-deploy quarantine check against that copy (read-only, stdlib only).
+docker run --rm -v "$PWD":/app:ro -v "$PWD/data/backup":/check:ro -w /app \
+    python:3.11-slim python scripts/check_states.py "/check/pre-deploy-$STAMP.db"
+#    Expect: "N plant(s) checked, 0 would be quarantined." and exit status 0.
+#    Any QUARANTINE line: stop here and look at that guild before deploying.
+
+# 3. Build and start.
+docker compose build
+docker compose up -d
+docker compose logs --tail=50 epiphyte
+#    Expect "Metabolic tick scheduled every 3600 seconds." and no "quarantined".
+```
+
+Then switch the restic job as `DEPLOY.md` "Backups" describes: a pre-hook
+`docker compose exec -T epiphyte python /app/backup.py`, back up
+`data/backup/` only, and exclude the live `epiphyte.db`, `-wal` and `-shm`.
+
+### `scripts/check_states.py`
+
+```text
+usage: python scripts/check_states.py [--anonymous] DATABASE_COPY
+```
+
+It opens the copy read-only and runs exactly the decoding the bot uses at
+startup (`storage.decode_structure`: JSON, required keys, node states, and the
+tree invariants of `structure.validate`). It prints one line per stored plant
+(`<guild id>: ok (N nodes, generation G)` or `<guild id>: QUARANTINE (<kind>)`)
+and exits `1` if any plant would be quarantined, `0` otherwise. `--anonymous`
+prints `#1`, `#2`, … instead of guild ids. Point it at a backup copy, never at
+the live file.
+
+## Rollback
+
+No data migration in either direction (see "Persistence").
+
+```bash
+cd ~/projects/epiphyte
+git checkout 01ac108          # or reset main to it and pull
+docker compose build
+docker compose up -d
+```
+
+* The old code reads the current database as-is.
+* Restoring data is only needed if something wrote wrong data, which nothing
+  in this pass is designed to do. In that case use the pre-deploy copy with
+  the restore procedure in `DEPLOY.md` ("Restoring"): stop the container, copy
+  the backup over `data/epiphyte.db`, delete the stale `-wal`/`-shm`, start.
+* After a rollback, `docker stop` goes back to the old 10 s SIGKILL behaviour.
+  That is harmless, because committed data survives it.
+
+## Intentionally left alone
+
+* Growth rules, rendering of the plant itself, the voice pools and the command
+  surface (names, options, semantics).
+* The persisted format (no new column, table or key), and therefore also the
+  wall-clock tick (Q5) and incremental node storage.
+* Per-guild display settings (6.1, conflicts with `CLAUDE.md`), progress bars
+  and emoji stages.
+* A process pool for rendering. Measured loop lag (p95 ≈ 10–15 ms) is below
+  the 50 ms threshold.
+* Mass docstring conversion; Compose; the base image tag.
+* Deleting data of guilds that removed the bot. The documented promise is
+  permanence.
+* An i18n module. Plant speech is centralised in `voice.py` and frame text in
+  `presentation.py`; about a dozen operational strings remain in `bot.py`,
+  grouped as module constants where they were touched (`QUARANTINE_MESSAGE`,
+  `COMMAND_FAILED_MESSAGE`, `LIVING_MESSAGE_PERMISSIONS`).
+
+## Suggestions for later
+
+* Decide the tipless-plant question (open question 1). It affects 2 of 16
+  production plants today.
+* HMAC pseudonymisation (plan §9).
+* Once the oldest plant's render passes about 1 s (watch
+  `bench/bench.py`), consider storing nodes incrementally (append-only
+  rows) and caching the immutable dead-wood layer of the render. Both are
+  format or architecture changes that need their own plan.
+* A small `CLAUDE.md` section for the operational files added here.
+* Optionally pin `python:3.11-slim` by digest and bump it deliberately.
