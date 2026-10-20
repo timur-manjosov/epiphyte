@@ -251,16 +251,20 @@ PLANT_VIEW_TIMEOUT_SECONDS = VIEW_TIMEOUT_SECONDS
 #: round-robining the same command across every guild they share with the bot.
 PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
 
-#: Longest a shutdown waits for an in-flight metabolic tick to finish before it
-#: closes the database underneath it anyway. Docker sends SIGKILL ten seconds
-#: after SIGTERM by default; a tick over today's sixteen guilds takes well under
-#: a second of CPU plus one message edit per guild, so six seconds leaves the
-#: remaining shutdown steps (gateway close, connection close, WAL checkpoint)
-#: comfortable room inside that window.
-SHUTDOWN_TICK_GRACE_SECONDS = 6.0
-#: Longest a shutdown waits, after :meth:`EpiphyteClient.close`, for the gateway
-#: task to return. It normally returns at once; this only bounds a stuck one.
-SHUTDOWN_GATEWAY_GRACE_SECONDS = 2.0
+#: Longest a shutdown waits for an in-flight metabolic tick to finish its
+#: current guild before it closes the database underneath it anyway. The tick
+#: stops between guilds once shutdown has begun, so this only has to cover one
+#: guild's growth step and message edit, a fraction of a second normally.
+SHUTDOWN_TICK_GRACE_SECONDS = 3.0
+#: Hard ceiling on the whole of :meth:`EpiphyteClient.close`. Docker sends
+#: SIGKILL ten seconds after SIGTERM; the gateway close alone may otherwise wait
+#: up to the 30 s websocket close timeout discord.py configures. The database is
+#: closed before the gateway, so hitting this ceiling never costs a write.
+SHUTDOWN_DEADLINE_SECONDS = 8.0
+#: Longest the process waits, after :meth:`EpiphyteClient.close`, for the
+#: gateway task to return. It normally returns at once; this only bounds a stuck
+#: one, and fits in what is left of Docker's ten seconds after the deadline above.
+SHUTDOWN_GATEWAY_GRACE_SECONDS = 1.0
 
 #: How often the bot's presence rotates to its next in-fiction status line.
 PRESENCE_ROTATE_MINUTES = 10
@@ -922,30 +926,40 @@ class EpiphyteClient(discord.Client):
         self._yearly = self._storage.load_all_yearly_rings()
 
     async def close(self) -> None:
-        """Shut down cleanly, leaving the database closed and checkpointed.
+        """Shut down cleanly, closing the database before the Discord connection.
 
         The order is the point:
 
-        1. Stop the presence loop and the scheduler, so no new tick can start.
-        2. Wait (at most :data:`SHUTDOWN_TICK_GRACE_SECONDS`) for a tick already
-           in flight, so it can finish its writes and its message edits.
-        3. Close the Discord connection, so no further events arrive.
-        4. Detach the database (:meth:`_guild_storage` returns ``None`` from
-           here on, so a straggling handler writes nothing rather than reopening
-           a connection), then close every guild's connection while holding that
-           guild's lock, which waits out any write still running in a worker
-           thread.
-        5. Fold the WAL back into the main file (``wal_checkpoint(TRUNCATE)``)
-           and close the shared connection.
+        1. Mark shutdown and stop the presence loop and the scheduler, so no new
+           tick can start and a running one stops after its current guild.
+        2. Wait (at most :data:`SHUTDOWN_TICK_GRACE_SECONDS`) for that tick, so its
+           last write and message edit can finish.
+        3. Detach and close the database (:meth:`_close_storage`): every guild
+           connection under its own lock, then a WAL checkpoint.
+        4. Close the Discord connection. This comes last because it may wait up
+           to discord.py's 30 s websocket close timeout on an unresponsive
+           gateway, and nothing the database needs depends on it.
 
-        Every committed transaction is durable at any point regardless (WAL,
-        ``synchronous=FULL``); this sequence makes a routine restart leave a
-        single tidy file and no failed half-writes in the log. Idempotent.
+        All of it runs under :data:`SHUTDOWN_DEADLINE_SECONDS`, inside Docker's
+        ten-second grace period; if that triggers it is logged and the process
+        exits anyway. Committed transactions are durable at any point regardless
+        (WAL, ``synchronous=FULL``); this sequence makes a routine restart leave
+        a single tidy file. Only the first call does anything: discord.py's own
+        context-manager exit and a second signal both land here as no-ops.
         """
         if self._shut_down:
-            await super().close()
             return
         self._shut_down = True
+        try:
+            async with asyncio.timeout(SHUTDOWN_DEADLINE_SECONDS):
+                await self._shut_down_in_order()
+        except TimeoutError:
+            _log.warning(
+                "Shutdown did not finish within %s s; exiting anyway.", SHUTDOWN_DEADLINE_SECONDS
+            )
+
+    async def _shut_down_in_order(self) -> None:
+        """Steps 1 to 4 of :meth:`close`, without the deadline around them."""
         if self._rotate_presence.is_running():
             self._rotate_presence.cancel()
         if self._scheduler is not None and self._scheduler.running:
@@ -954,8 +968,18 @@ class EpiphyteClient(discord.Client):
             await asyncio.wait_for(self._tick_lock.acquire(), SHUTDOWN_TICK_GRACE_SECONDS)
         except TimeoutError:
             _log.warning("Shutting down with a metabolic tick still running.")
+        await self._close_storage()
         await super().close()
+        _log.info("Shut down cleanly.")
 
+    async def _close_storage(self) -> None:
+        """Detach the database, close every connection under its lock, checkpoint the WAL.
+
+        From here on :meth:`_guild_storage` returns ``None``, so a straggling
+        handler writes nothing rather than reopening a connection. Holding each
+        guild's lock while closing its
+        connection waits out any write still running in a worker thread.
+        """
         self._storage_path = None
         for guild_id, guild_storage in list(self._guild_storages.items()):
             async with self._guild_db_lock(guild_id):
@@ -969,7 +993,6 @@ class EpiphyteClient(discord.Client):
                     _log.exception("WAL checkpoint at shutdown failed; the WAL is replayed on next start.")
                 self._storage.close()
             self._storage = None
-        _log.info("Shut down cleanly.")
 
     # --- state ---------------------------------------------------------------
 
@@ -2733,22 +2756,27 @@ async def _serve(token: str) -> None:
     stop = asyncio.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
-    async with client:
-        serving = asyncio.create_task(client.start(token))
-        stopping = asyncio.create_task(stop.wait())
+    # Deliberately not `async with client`: its exit awaits discord.py's own
+    # closing task, which can sit in the 30 s websocket close timeout. login()
+    # does the loop setup that `async with` would have done.
+    serving = asyncio.create_task(client.start(token))
+    stopping = asyncio.create_task(stop.wait())
+    try:
         done, _ = await asyncio.wait({serving, stopping}, return_when=asyncio.FIRST_COMPLETED)
-        if stopping in done:
-            _log.info("Shutdown signal received.")
-            await client.close()
-            # A closed client's connect loop returns by itself; never let a
-            # stuck one hold the process past Docker's grace period.
-            try:
-                await asyncio.wait_for(serving, SHUTDOWN_GATEWAY_GRACE_SECONDS)
-            except TimeoutError:
-                _log.warning("Gateway task did not stop after close; cancelled it.")
-        else:
-            stopping.cancel()
+        if stopping not in done:
             await serving  # re-raises a login or connection failure
+            return
+        _log.info("Shutdown signal received.")
+        await client.close()
+        # A closed client's connect loop returns by itself; never let a stuck
+        # one hold the process past Docker's grace period.
+        try:
+            await asyncio.wait_for(serving, SHUTDOWN_GATEWAY_GRACE_SECONDS)
+        except TimeoutError:
+            _log.warning("Gateway task did not stop after close; cancelled it.")
+    finally:
+        stopping.cancel()
+        await client.close()  # no-op after the first call
 
 
 def main() -> None:

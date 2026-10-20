@@ -10,6 +10,7 @@ that opens the database and then waits, exactly where the gateway would be.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import signal
 import sqlite3
@@ -18,7 +19,9 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import discord
 import pytest
 
 import bot
@@ -34,35 +37,83 @@ def _client(path: str) -> bot.EpiphyteClient:
     return client
 
 
-def test_close_waits_for_an_in_flight_tick_and_checkpoints(tmp_path) -> None:
+def _wal_is_empty(path: str) -> bool:
+    wal = Path(path + "-wal")
+    return not wal.exists() or wal.stat().st_size == 0
+
+
+def test_close_waits_for_a_slow_tick_through_the_real_metabolic_tick(tmp_path) -> None:
+    """A tick that is mid-guild when shutdown begins finishes that guild's write,
+    stops before the next guild, and only then is the database closed."""
     path = _restore("current_01ac108.sql", tmp_path)
     client = _client(path)
-    state = client._states[1001]
-    landed = asyncio.Event()
+    visited: list[int] = []
+    entered = asyncio.Event()
 
-    async def slow_tick() -> None:
-        async with client._tick_lock:
-            await asyncio.sleep(0.2)
-            await client._store(state.__class__(**{**state.__dict__, "moisture": 0.99}))
-            landed.set()
+    async def slow_advance(guild_id: int, now: float) -> None:
+        visited.append(guild_id)
+        entered.set()
+        await asyncio.sleep(0.3)
+        state = client._states[guild_id]
+        await client._store(dataclasses.replace(state, moisture=0.99, last_update=now))
+
+    client.advance_life = slow_advance  # type: ignore[method-assign]
+    client.refresh_channel_message = AsyncMock()  # type: ignore[method-assign]
 
     async def scenario() -> None:
-        tick = asyncio.create_task(slow_tick())
-        await asyncio.sleep(0.01)
+        tick = asyncio.create_task(client.metabolic_tick())
+        await entered.wait()
         await client.close()
-        assert landed.is_set(), "close returned before the in-flight tick finished"
         await tick
 
     asyncio.run(scenario())
+    assert len(visited) == 1, "the tick must stop between guilds once shutdown began"
     assert client._storage is None and not client._guild_storages
-    assert client._guild_storage(1001) is None  # detached: no reopening after close
-    wal = Path(path + "-wal")
-    assert not wal.exists() or wal.stat().st_size == 0
+    assert client._guild_storage(visited[0]) is None  # detached: no reopening after close
+    assert _wal_is_empty(path)
     reloaded = storage.Storage(path)
     try:
-        assert reloaded.load_all()[1001].moisture == pytest.approx(0.99)
+        assert reloaded.load_all()[visited[0]].moisture == pytest.approx(0.99)
     finally:
         reloaded.close()
+
+
+def _hanging_gateway(monkeypatch, client: bot.EpiphyteClient, seen: list[bool]) -> None:
+    """Make the gateway close hang for 30 s, as aiohttp's ws_close timeout allows,
+    recording whether the database was already closed when it was reached."""
+
+    async def slow_close(self: discord.Client) -> None:
+        seen.append(client._storage is None and not client._guild_storages)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(discord.Client, "close", slow_close)
+
+
+def test_the_database_is_closed_before_the_gateway(monkeypatch, tmp_path) -> None:
+    path = _restore("current_01ac108.sql", tmp_path)
+    client = _client(path)
+    asyncio.run(client._store(client._states[1001]))  # opens a guild connection
+    seen: list[bool] = []
+    _hanging_gateway(monkeypatch, client, seen)
+    monkeypatch.setattr(bot, "SHUTDOWN_DEADLINE_SECONDS", 0.5, raising=False)
+
+    started = time.monotonic()
+    asyncio.run(asyncio.wait_for(client.close(), 5))
+    assert time.monotonic() - started < 2.0
+    assert seen == [True], "the gateway was reached before the database was closed"
+    assert _wal_is_empty(path)
+
+
+def test_a_hanging_gateway_cannot_hold_shutdown_past_ten_seconds(monkeypatch, tmp_path) -> None:
+    """With the real deadline: Docker's SIGKILL comes at 10 s."""
+    assert bot.SHUTDOWN_TICK_GRACE_SECONDS < bot.SHUTDOWN_DEADLINE_SECONDS < 10
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    seen: list[bool] = []
+    _hanging_gateway(monkeypatch, client, seen)
+    started = time.monotonic()
+    asyncio.run(asyncio.wait_for(client.close(), 15))
+    assert time.monotonic() - started < 10.0
+    assert seen == [True]
 
 
 def test_close_is_idempotent(tmp_path) -> None:
