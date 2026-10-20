@@ -2186,13 +2186,13 @@ class EpiphyteClient(discord.Client):
         me = channel.guild.me
         missing = missing_permissions(channel.permissions_for(me)) if me is not None else []
         if missing:
-            reason = f"because the bot is missing {_bold_list(missing)} there"
+            reason = f" because the bot is missing {_bold_list(missing)} there."
         else:
             labels = [label for _, label in LIVING_MESSAGE_PERMISSIONS]
-            reason = f"— it needs {_bold_list(labels)} there"
+            reason = f". It needs {_bold_list(labels)} there."
         return (
             "The plant itself is fine and still growing — it just can't post in its "
-            f"bound channel right now {reason}. Fix that, or run `/epiphyte-channel` "
+            f"bound channel right now{reason} Fix that, or run `/epiphyte-channel` "
             "again to move it somewhere it can post."
         )
 
