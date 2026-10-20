@@ -98,6 +98,7 @@ isolates the Pillow drawing and ``storage`` the SQLite persistence.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import io
 import logging
@@ -223,19 +224,20 @@ HELP_EMBED_COLOR = presentation.PLAIN_ACCENT
 #: Project repository, credited once in /help.
 REPO_URL = "https://github.com/timur-manjosov/epiphyte"
 
-#: How long ``/plant``'s readings toggle stays live before greying itself out.
-#: The same window ``/help``'s pagination uses, and for the same reason: long
-#: enough to read the panel and turn it back over, far short of the fifteen
+#: How long every button view (``/help``'s pages, ``/plant``'s readings toggle,
+#: the germination confirmation) stays live before greying itself out: long
+#: enough to read a panel and turn it back over, far short of the fifteen
 #: minutes after which Discord stops accepting edits to the response at all.
-PLANT_VIEW_TIMEOUT_SECONDS = 180
+VIEW_TIMEOUT_SECONDS = 180
+#: ``/plant``'s toggle timeout, under the name ``CLAUDE.md`` (Phase 21) uses for it.
+PLANT_VIEW_TIMEOUT_SECONDS = VIEW_TIMEOUT_SECONDS
 
 #: Minimum spacing between one person's ``/plant`` calls. Its most expensive path
 #: (``reanchor_channel_message``: delete + render + repost + a full-state write)
 #: is otherwise callable in as tight a loop as Discord's own rate limit allows,
 #: with nothing else in the bot slowing it down. Keyed on the user alone, not
-#: per guild: every guild's writes still funnel through one shared, process-wide
-#: database lock, so a per-guild cooldown would still let one person hammer that
-#: shared lock by round-robining the same command across several guilds.
+#: per guild: a per-guild cooldown would let one person multiply that cost by
+#: round-robining the same command across every guild they share with the bot.
 PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
 
 #: Longest a shutdown waits for an in-flight metabolic tick to finish before it
@@ -295,6 +297,17 @@ class VoiceSession:
 
     audible: set[int]
     since: float
+
+
+def _moisture_now(state: storage.GuildState, now: float) -> float:
+    """The guild's moisture decayed from its last sample to ``now``, for display.
+
+    Every surface that shows the plant renders it from this, so the living
+    message (refreshed by the tick, or re-anchored by ``/plant``) and the
+    ``/plant`` snapshot always show the same moment the same way. Display only:
+    nothing here is written back.
+    """
+    return moisture.decay(state.moisture, now - state.last_update)
 
 
 def _audible_channel_id(state: discord.VoiceState, afk_channel_id: int | None) -> int | None:
@@ -544,7 +557,7 @@ class HelpView(discord.ui.View):
     """
 
     def __init__(self, pages: list[discord.Embed], author_id: int) -> None:
-        super().__init__(timeout=180)
+        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
         self._pages = pages
         self._author_id = author_id
         self._index = 0
@@ -570,10 +583,8 @@ class HelpView(discord.ui.View):
         self.previous_page.disabled = True
         self.next_page.disabled = True
         if self.message is not None:
-            try:
+            with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(view=self)
-            except discord.HTTPException:
-                pass
 
     @discord.ui.button(label="◀ Previous", style=discord.ButtonStyle.secondary)
     async def previous_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -648,10 +659,8 @@ class PlantSnapshotView(discord.ui.View):
         """Grey the button out on the original reply instead of leaving it dead-but-clickable."""
         self.toggle.disabled = True
         if self.message is not None:
-            try:
+            with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(view=self)
-            except discord.HTTPException:
-                pass
 
     @discord.ui.button(label=READINGS_LABEL, style=discord.ButtonStyle.secondary)
     async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -2043,10 +2052,10 @@ class EpiphyteClient(discord.Client):
         return buffer.getvalue()
 
     def _embed_for(
-        self, state: storage.GuildState, rings: tuple[structure.Ring, ...] = ()
+        self, state: storage.GuildState, now: float, rings: tuple[structure.Ring, ...] = ()
     ) -> discord.Embed:
-        """Build the living message's embed from a guild's current stored state."""
-        return build_plant_embed(state.moisture, state.structure, rings)
+        """Build the living message's embed from a guild's state as of ``now``."""
+        return build_plant_embed(_moisture_now(state, now), state.structure, rings)
 
     async def _mark_channel_unreachable(self, state: storage.GuildState) -> None:
         """Record that the living message currently cannot be delivered, if not already.
@@ -2137,12 +2146,12 @@ class EpiphyteClient(discord.Client):
             rings = self._cross_section(guild_id, now)
             png = await self._render_bytes(
                 state.structure,
-                state.moisture,
+                _moisture_now(state, now),
                 self._voice_activity(guild_id, now),
                 rings,
                 self._wind(guild_id, now),
             )
-            embed = self._embed_for(state, rings)
+            embed = self._embed_for(state, now, rings)
 
             if state.message_id is not None:
                 try:
@@ -2198,14 +2207,14 @@ class EpiphyteClient(discord.Client):
             rings = self._cross_section(guild_id, now)
             png = await self._render_bytes(
                 state.structure,
-                state.moisture,
+                _moisture_now(state, now),
                 self._voice_activity(guild_id, now),
                 rings,
                 self._wind(guild_id, now),
             )
             try:
                 message = await channel.send(
-                    embed=self._embed_for(state, rings),
+                    embed=self._embed_for(state, now, rings),
                     file=discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME),
                 )
             except discord.Forbidden:
@@ -2229,10 +2238,8 @@ class EpiphyteClient(discord.Client):
 
     async def _delete_message(self, channel: discord.TextChannel, message_id: int) -> None:
         """Best-effort delete a message by id, ignoring an already-gone one."""
-        try:
+        with contextlib.suppress(discord.NotFound, discord.Forbidden):
             await channel.get_partial_message(message_id).delete()
-        except (discord.NotFound, discord.Forbidden):
-            pass
 
     async def _remove_stale_message(self, channel_id: int, message_id: int) -> None:
         """Delete a living message left behind in a channel the plant moved away from."""
@@ -2330,7 +2337,7 @@ async def plant(interaction: discord.Interaction) -> None:
 
     await interaction.response.defer(ephemeral=True, thinking=True)
     now = time.time()
-    display_moisture = moisture.decay(state.moisture, now - state.last_update)
+    display_moisture = _moisture_now(state, now)
     # Deliberately the same cross-section reading the living message uses: on the
     # one day a year the record is on show, a snapshot that quietly showed the
     # plant instead would have the two surfaces disagreeing about what the server
@@ -2429,7 +2436,7 @@ class ConfirmGerminationView(discord.ui.View):
     """
 
     def __init__(self, guild_id: int, channel: discord.TextChannel, author_id: int) -> None:
-        super().__init__(timeout=180)
+        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
         self._guild_id = guild_id
         self._channel = channel
         self._author_id = author_id
@@ -2448,7 +2455,7 @@ class ConfirmGerminationView(discord.ui.View):
         """Grey out the confirm button on the original message once the window expires."""
         self.confirm.disabled = True
         if self.message is not None:
-            try:
+            with contextlib.suppress(discord.HTTPException):
                 await self.message.edit(
                     content=(
                         "This confirmation window has expired and nothing was created. "
@@ -2456,8 +2463,6 @@ class ConfirmGerminationView(discord.ui.View):
                     ),
                     view=self,
                 )
-            except discord.HTTPException:
-                pass
 
     @discord.ui.button(label="Understood — plant it", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:

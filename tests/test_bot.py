@@ -1896,3 +1896,31 @@ def test_a_day_of_forbidden_ticks_logs_one_warning_and_one_recovery(monkeypatch)
         asyncio.run(client.refresh_channel_message(1))
     assert len(warnings) == 1
     assert [args[1] for args in infos] == [1]
+
+
+# --- 16: every surface shows the plant at the same moment ---------------------
+
+
+def test_the_living_message_is_drawn_from_moisture_decayed_to_now(monkeypatch) -> None:
+    """A re-anchor two days after the last watering shows a two-days-drier plant,
+    exactly as the /plant snapshot beside it does, not the stale stored sample."""
+    client = bot.EpiphyteClient()
+    now = time.time()
+    two_days = 2 * moisture.DEFAULT_HALF_LIFE_SECONDS
+    client._states[1] = dataclasses.replace(
+        _make_state(guild_id=1, message_id=500), moisture=0.8, last_update=now - two_days
+    )
+    channel = _make_channel()
+    channel.get_partial_message.return_value.delete = AsyncMock()
+    channel.send = AsyncMock(return_value=MagicMock(id=501))
+    client._text_channel = AsyncMock(return_value=channel)
+    seen: list[float] = []
+
+    def fake_render(plant, moisture_value, *args, **kwargs):
+        seen.append(moisture_value)
+        return io.BytesIO(b"fake-png")
+
+    monkeypatch.setattr(render, "render", fake_render)
+    asyncio.run(client.reanchor_channel_message(1))
+
+    assert seen == [pytest.approx(0.2, abs=1e-3)]
