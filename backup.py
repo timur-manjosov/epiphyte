@@ -26,6 +26,7 @@ Exit status is non-zero on any failure. Output names files and sizes only.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -41,13 +42,24 @@ DEFAULT_DEST = os.path.join("backup", "epiphyte.db")
 #: than any backup of this database takes, so a run still in progress is never
 #: touched; a killed run's leftover goes on the next run an hour later.
 STALE_TEMP_SECONDS = 60 * 60
+#: Suffix of every temporary copy; the random part before it comes from
+#: :func:`tempfile.mkstemp`.
+TEMP_SUFFIX = ".tmp"
+#: Names this script's temporary copies, and the SQLite sidecars of one, can
+#: have: ``.<destination name>.<8 mkstemp characters>.tmp`` optionally followed
+#: by ``-journal``, ``-wal`` or ``-shm``, for any destination name (a pre-deploy
+#: copy has its own). Nothing else in the directory is ever matched.
+_TEMP_NAME = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp(?:-journal|-wal|-shm)?")
 #: Printed on a malformed command line.
 USAGE = """usage: python backup.py [SOURCE DEST]
        python backup.py --verify FILE"""
 
 
 class BackupError(RuntimeError):
-    """The copy could not be made or failed verification. Nothing was replaced."""
+    """The copy could not be made, verified or put in place.
+
+    Nothing was replaced, unless the message says the copy is already in place.
+    """
 
 
 def read_only_uri(path: str | os.PathLike[str]) -> str:
@@ -59,19 +71,29 @@ def read_only_uri(path: str | os.PathLike[str]) -> str:
     return Path(path).resolve().as_uri() + "?mode=ro"
 
 
-def _remove_stale_temps(dest: Path) -> None:
-    """Delete temporary copies a killed run left next to ``dest``.
+def _remove_stale_temps(directory: Path) -> None:
+    """Delete temporary copies, and their SQLite sidecars, that a killed run left behind.
 
-    Only files older than :data:`STALE_TEMP_SECONDS` go, so the temporary file
-    of a backup running concurrently is never removed under it.
+    Matches only this script's own temporary names (:data:`_TEMP_NAME`), for any
+    destination name, and removes only files older than
+    :data:`STALE_TEMP_SECONDS`, so the files of a backup running concurrently
+    are never removed under it. The names are matched with a regular expression
+    on the directory listing rather than built into a glob pattern, so a ``[``,
+    ``*`` or ``?`` in a destination name cannot act as a wildcard. A file that
+    cannot be removed (e.g. ``PermissionError``) is reported on stderr and
+    skipped; it never aborts the backup.
     """
     cutoff = time.time() - STALE_TEMP_SECONDS
-    for leftover in dest.parent.glob(f".{dest.name}.*.tmp"):
+    for leftover in directory.glob(".*" + TEMP_SUFFIX + "*"):
+        if not _TEMP_NAME.fullmatch(leftover.name):
+            continue
         try:
             if leftover.stat().st_mtime < cutoff:
                 leftover.unlink()
         except FileNotFoundError:
             pass  # another run cleaned it up first
+        except OSError as error:
+            print(f"warning: could not remove stale {leftover.name}: {error}", file=sys.stderr)
 
 
 def verify(path: str | os.PathLike[str]) -> None:
@@ -136,9 +158,9 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
     if not source_path.is_file():
         raise BackupError(f"source {source_path} does not exist")
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    _remove_stale_temps(dest_path)
+    _remove_stale_temps(dest_path.parent)
     descriptor, temp_name = tempfile.mkstemp(
-        prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
+        prefix=f".{dest_path.name}.", suffix=TEMP_SUFFIX, dir=dest_path.parent
     )
     os.close(descriptor)
     temp_path = Path(temp_name)
@@ -157,10 +179,18 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
         except sqlite3.Error as error:
             raise BackupError(f"backup of {source_path} failed: {error}") from error
         verify(temp_path)
-        with open(temp_path, "rb+") as handle:
-            os.fsync(handle.fileno())
-        os.replace(temp_path, dest_path)
-        _fsync_directory(dest_path.parent)
+        try:
+            with open(temp_path, "rb+") as handle:
+                os.fsync(handle.fileno())
+            os.replace(temp_path, dest_path)
+        except OSError as error:
+            raise BackupError(f"could not move the verified copy to {dest_path}: {error}") from error
+        try:
+            _fsync_directory(dest_path.parent)
+        except OSError as error:
+            raise BackupError(
+                f"the copy is in place at {dest_path}, but its directory could not be synced: {error}"
+            ) from error
     finally:
         temp_path.unlink(missing_ok=True)
     return dest_path

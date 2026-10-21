@@ -75,13 +75,14 @@ back up `./data/backup/`, and exclude the live files:
 ```bash
 restic backup ~/projects/epiphyte/data/backup \
     --exclude '*/data/epiphyte.db' --exclude '*/data/epiphyte.db-wal' \
-    --exclude '*/data/epiphyte.db-shm' --exclude '*.tmp'
+    --exclude '*/data/epiphyte.db-shm' --exclude '*.tmp*'
 ```
 
-`*.tmp` keeps a half-written copy out of the snapshot: `backup.py` writes to
-a temporary file next to the copy and only renames it into place once it has
-been verified. A killed run's leftover is removed by the next run once it is
-an hour old.
+`*.tmp*` keeps a half-written copy, and the `-journal`/`-wal`/`-shm` files
+SQLite may create next to it, out of the snapshot: `backup.py` writes to a
+temporary file next to the copy and only renames it into place once it has
+been verified. A killed run's leftovers, of any destination name, are removed
+by a later run once they are an hour old.
 
 If the pre-hook fails (non-zero exit status), the job should fail too rather
 than back up a stale copy.

@@ -209,3 +209,119 @@ def test_paths_with_uri_special_characters_work(tmp_path, awkward: str) -> None:
     dest = backup.backup(source, directory / "backup" / "epiphyte.db")
     backup.verify(dest)
     assert _load_everything(str(dest))[0]
+
+
+# --- second review, R7: temp files, sidecars and odd names --------------------------
+
+
+def _age(path: Path, seconds: float) -> None:
+    """Set ``path``'s mtime ``seconds`` into the past."""
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def test_stale_sqlite_sidecars_of_a_killed_run_are_removed(tmp_path) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    leftovers = [out / f".epiphyte.db.dead1234.tmp{suffix}" for suffix in ("", "-journal", "-wal", "-shm")]
+    for leftover in leftovers:
+        leftover.write_bytes(b"left behind")
+        _age(leftover, 2 * 3600)
+
+    backup.backup(path, out / "epiphyte.db")
+
+    assert not [leftover for leftover in leftovers if leftover.exists()]
+
+
+def test_leftovers_of_any_destination_name_are_removed_but_young_ones_kept(tmp_path) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    stale_other = out / ".pre-deploy-20261001T000000Z.db.k9x2m7qa.tmp-journal"
+    young_other = out / ".pre-deploy-20261021T000000Z.db.h4w8z1pb.tmp"
+    for leftover in (stale_other, young_other):
+        leftover.write_bytes(b"x")
+    _age(stale_other, 2 * 3600)
+
+    backup.backup(path, out / "epiphyte.db")
+
+    assert not stale_other.exists()
+    assert young_other.exists()
+
+
+def test_files_that_only_look_similar_are_never_touched(tmp_path) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    bystanders = [
+        out / "notes.tmp",  # not hidden
+        out / ".profile.tmpl",  # not our suffix
+        out / ".epiphyte.db.tmp",  # no random part
+        out / ".epiphyte.db.TOOLONG123.tmp",  # not mkstemp's random part
+        out / ".epiphyte.db.dead1234.tmp.bak",  # something after the sidecar suffix
+    ]
+    for bystander in bystanders:
+        bystander.write_bytes(b"keep me")
+        _age(bystander, 2 * 3600)
+
+    backup.backup(path, out / "epiphyte.db")
+
+    assert all(bystander.exists() for bystander in bystanders)
+
+
+def test_odd_characters_in_the_destination_name(tmp_path) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out[1]"
+    out.mkdir()
+    name = "pre[deploy]?*.db"
+    stale = out / f".{name}.dead1234.tmp"
+    stale.write_bytes(b"x")
+    _age(stale, 2 * 3600)
+
+    dest = backup.backup(path, out / name)
+
+    backup.verify(dest)
+    assert not stale.exists()
+
+
+def test_a_leftover_that_cannot_be_removed_does_not_abort_the_backup(tmp_path, monkeypatch, capsys) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+    out.mkdir()
+    stuck = out / ".epiphyte.db.dead1234.tmp"
+    stuck.write_bytes(b"x")
+    _age(stuck, 2 * 3600)
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == stuck.name:
+            raise PermissionError(13, "Permission denied", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    dest = backup.backup(path, out / "epiphyte.db")
+
+    backup.verify(dest)
+    assert stuck.name in capsys.readouterr().err
+
+
+def test_a_failing_rename_is_a_backup_error_with_exit_status_one(tmp_path, monkeypatch, capsys) -> None:
+    path, writer = _live_database(tmp_path)
+    writer.close()
+    out = tmp_path / "out"
+
+    def vanished(*_args: object) -> None:
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(backup.os, "replace", vanished)
+    assert backup.main([path, str(out / "epiphyte.db")]) == 1
+    err = capsys.readouterr().err
+    assert "backup failed" in err and "could not move" in err
+    assert not list(out.glob(".*.tmp*"))  # and no temp file left behind
