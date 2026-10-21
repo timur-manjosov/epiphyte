@@ -107,8 +107,10 @@ import os
 import random
 import signal
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import discord
@@ -251,20 +253,41 @@ PLANT_VIEW_TIMEOUT_SECONDS = VIEW_TIMEOUT_SECONDS
 #: round-robining the same command across every guild they share with the bot.
 PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
 
-#: Longest a shutdown waits for an in-flight metabolic tick to finish its
-#: current guild before it closes the database underneath it anyway. The tick
-#: stops between guilds once shutdown has begun, so this only has to cover one
-#: guild's growth step and message edit, a fraction of a second normally.
-SHUTDOWN_TICK_GRACE_SECONDS = 3.0
-#: Hard ceiling on the whole of :meth:`EpiphyteClient.close`. Docker sends
-#: SIGKILL ten seconds after SIGTERM; the gateway close alone may otherwise wait
-#: up to the 30 s websocket close timeout discord.py configures. The database is
-#: closed before the gateway, so hitting this ceiling never costs a write.
-SHUTDOWN_DEADLINE_SECONDS = 8.0
-#: Longest the process waits, after :meth:`EpiphyteClient.close`, for the
-#: gateway task to return. It normally returns at once; this only bounds a stuck
-#: one, and fits in what is left of Docker's ten seconds after the deadline above.
-SHUTDOWN_GATEWAY_GRACE_SECONDS = 1.0
+# --- the shutdown budget -------------------------------------------------------
+#
+# Docker sends SIGKILL ten seconds after SIGTERM. Every phase of a shutdown is a
+# deadline measured from the same instant, the start of the first close() (which
+# the signal triggers at once), so no phase can stack on top of another:
+#
+#   0.0 s  signal; close() begins
+#   <= 2.0 s  an in-flight tick has finished its current guild, or is left behind
+#   <= 4.5 s  close() is done: database closed and checkpointed, gateway closed
+#             (or abandoned; the database is closed before the gateway either way)
+#   <= 5.0 s  on that abandoned path, the HTTP session is closed too
+#   <= 5.0 s  the gateway task has returned, or is cancelled
+#   <= 6.0 s  the process has exited, even if a worker thread (a render) is still
+#             busy: see main(). The database is closed by then, so no write is cut.
+#
+# 6 s worst case leaves 4 s of margin to Docker's SIGKILL.
+
+#: Deadline (from the start of shutdown) for an in-flight metabolic tick to
+#: finish its current guild. The tick stops between guilds once shutdown has
+#: begun, so this only has to cover one guild's step and message edit.
+SHUTDOWN_TICK_GRACE_SECONDS = 2.0
+#: Deadline for the whole of :meth:`EpiphyteClient.close`. The gateway close
+#: alone may otherwise wait up to discord.py's 30 s websocket close timeout.
+SHUTDOWN_CLOSE_SECONDS = 4.5
+#: How long the HTTP session gets to close when the deadline above cut off
+#: discord.py's own close, which would have closed it.
+SHUTDOWN_HTTP_CLOSE_SECONDS = 0.5
+#: Deadline for the gateway task to return after close().
+SHUTDOWN_GATEWAY_SECONDS = 5.0
+#: Deadline for the process to exit. Worker threads still running then are not
+#: waited for (:func:`main` exits without joining them).
+SHUTDOWN_BUDGET_SECONDS = 6.0
+#: Name prefix of the worker threads every ``asyncio.to_thread`` call runs on,
+#: so :func:`main` can tell them apart at exit.
+WORKER_THREAD_PREFIX = "epiphyte-worker"
 
 #: How often the bot's presence rotates to its next in-fiction status line.
 PRESENCE_ROTATE_MINUTES = 10
@@ -865,6 +888,9 @@ class EpiphyteClient(discord.Client):
         #: Guilds a write was dropped for after the database closed; see
         #: :meth:`_note_dropped_write`. Bounded by the number of guilds.
         self._dropped_writes: set[int] = set()
+        #: ``time.monotonic()`` when :meth:`close` began; every shutdown phase is
+        #: a deadline from this instant (see "the shutdown budget" above).
+        self._shutdown_started: float | None = None
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -940,31 +966,38 @@ class EpiphyteClient(discord.Client):
 
         1. Mark shutdown and stop the presence loop and the scheduler, so no new
            tick can start and a running one stops after its current guild.
-        2. Wait (at most :data:`SHUTDOWN_TICK_GRACE_SECONDS`) for that tick, so its
-           last write and message edit can finish.
+        2. Wait for that tick until :data:`SHUTDOWN_TICK_GRACE_SECONDS` after the
+           start of shutdown, so its last write and message edit can finish.
         3. Detach and close the database (:meth:`_close_storage`): every guild
            connection under its own lock, then a WAL checkpoint.
         4. Close the Discord connection. This comes last because it may wait up
            to discord.py's 30 s websocket close timeout on an unresponsive
            gateway, and nothing the database needs depends on it.
 
-        All of it runs under :data:`SHUTDOWN_DEADLINE_SECONDS`, inside Docker's
-        ten-second grace period; if that triggers it is logged and the process
-        exits anyway. Committed transactions are durable at any point regardless
-        (WAL, ``synchronous=FULL``); this sequence makes a routine restart leave
-        a single tidy file. Only the first call does anything: discord.py's own
-        context-manager exit and a second signal both land here as no-ops.
+        All of it must finish by :data:`SHUTDOWN_CLOSE_SECONDS`; if it does not,
+        that is logged and shutdown carries on. The whole budget, and why it ends well inside Docker's ten
+        seconds, is laid out next to the constants. Committed transactions are
+        durable at any point regardless (WAL, ``synchronous=FULL``). Only the
+        first call does anything; later ones return at once.
         """
         if self._shut_down:
             return
         self._shut_down = True
+        self._shutdown_started = time.monotonic()
         try:
-            async with asyncio.timeout(SHUTDOWN_DEADLINE_SECONDS):
+            async with asyncio.timeout(SHUTDOWN_CLOSE_SECONDS):
                 await self._shut_down_in_order()
         except TimeoutError:
-            _log.warning(
-                "Shutdown did not finish within %s s; exiting anyway.", SHUTDOWN_DEADLINE_SECONDS
-            )
+            _log.warning("Shutdown did not finish within %s s; exiting anyway.", SHUTDOWN_CLOSE_SECONDS)
+
+    def shutdown_time_left(self, deadline: float) -> float:
+        """Seconds until ``deadline`` (measured from the start of shutdown), at least 0.
+
+        Before shutdown has begun this is the whole ``deadline``.
+        """
+        if self._shutdown_started is None:
+            return deadline
+        return max(0.0, self._shutdown_started + deadline - time.monotonic())
 
     async def _shut_down_in_order(self) -> None:
         """Steps 1 to 4 of :meth:`close`, without the deadline around them."""
@@ -973,7 +1006,9 @@ class EpiphyteClient(discord.Client):
         if self._scheduler is not None and self._scheduler.running:
             self._scheduler.shutdown(wait=False)
         try:
-            await asyncio.wait_for(self._tick_lock.acquire(), SHUTDOWN_TICK_GRACE_SECONDS)
+            await asyncio.wait_for(
+                self._tick_lock.acquire(), self.shutdown_time_left(SHUTDOWN_TICK_GRACE_SECONDS)
+            )
         except TimeoutError:
             _log.warning("Shutting down with a metabolic tick still running.")
         await self._close_storage()
@@ -2798,7 +2833,7 @@ async def _serve(token: str) -> None:
         # A closed client's connect loop returns by itself; never let a stuck
         # one hold the process past Docker's grace period.
         try:
-            await asyncio.wait_for(serving, SHUTDOWN_GATEWAY_GRACE_SECONDS)
+            await asyncio.wait_for(serving, client.shutdown_time_left(SHUTDOWN_GATEWAY_SECONDS))
         except TimeoutError:
             _log.warning("Gateway task did not stop after close; cancelled it.")
         except Exception as error:  # noqa: BLE001 — deliberate, see below
@@ -2812,11 +2847,67 @@ async def _serve(token: str) -> None:
         await client.close()  # no-op after the first call
 
 
+def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
+    """Run :func:`_serve` on a fresh event loop whose blocking calls use ``executor``.
+
+    What :func:`asyncio.run` does, minus one step: it never calls
+    ``loop.shutdown_default_executor()``, which on Python 3.11 waits without any
+    timeout for every worker thread, so one render still running would hold the
+    process past Docker's SIGKILL. The executor is shut down without waiting
+    instead, and :func:`main` decides how long to wait for its threads.
+    """
+    loop = asyncio.new_event_loop()
+    loop.set_default_executor(executor)
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(_serve(token))
+    finally:
+        try:
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+            asyncio.set_event_loop(None)
+            loop.close()
+
+
+def _exit_within_budget() -> None:
+    """After a shutdown, wait for busy worker threads only until the budget ends.
+
+    Python joins every executor thread at interpreter exit, so a render still
+    running in one would otherwise hold the process open for as long as it
+    takes. By now the database is closed (unless the close deadline cut it off,
+    in which case leaving is what SIGKILL would have done anyway), so the only
+    thing a worker can still be doing is computing a picture nobody will see.
+    """
+    workers = [
+        thread
+        for thread in threading.enumerate()
+        if thread.name.startswith(WORKER_THREAD_PREFIX) and thread.is_alive()
+    ]
+    for thread in workers:
+        thread.join(client.shutdown_time_left(SHUTDOWN_BUDGET_SECONDS))
+    busy = [thread for thread in workers if thread.is_alive()]
+    if busy:
+        _log.warning(
+            "Exiting with %d worker thread(s) still busy; database %s.",
+            len(busy),
+            "closed" if client._storage is None else "NOT closed (close deadline hit)",
+        )
+        logging.shutdown()
+        os._exit(0)
+
+
 def main() -> None:
     """Read the token from the environment and run the bot until it is told to stop.
 
     The token is read here, not at import time, so the module can be imported
-    without a token (smoke test).
+    without a token (smoke test). A genuine failure (bad token, unreadable
+    database) propagates and exits non-zero with its traceback.
     """
     token = os.getenv(TOKEN_ENV)
     if not token:
@@ -2825,7 +2916,10 @@ def main() -> None:
             "The bot cannot start without a token."
         )
     _configure_logging()
-    asyncio.run(_serve(token))
+    executor = ThreadPoolExecutor(thread_name_prefix=WORKER_THREAD_PREFIX)
+    _run_event_loop(token, executor)
+    if client._shutdown_started is not None:
+        _exit_within_budget()
 
 
 if __name__ == "__main__":

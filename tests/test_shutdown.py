@@ -95,7 +95,7 @@ def test_the_database_is_closed_before_the_gateway(monkeypatch, tmp_path) -> Non
     asyncio.run(client._store(client._states[1001]))  # opens a guild connection
     seen: list[bool] = []
     _hanging_gateway(monkeypatch, client, seen)
-    monkeypatch.setattr(bot, "SHUTDOWN_DEADLINE_SECONDS", 0.5, raising=False)
+    monkeypatch.setattr(bot, "SHUTDOWN_CLOSE_SECONDS", 0.5)
 
     started = time.monotonic()
     asyncio.run(asyncio.wait_for(client.close(), 5))
@@ -104,15 +104,27 @@ def test_the_database_is_closed_before_the_gateway(monkeypatch, tmp_path) -> Non
     assert _wal_is_empty(path)
 
 
-def test_a_hanging_gateway_cannot_hold_shutdown_past_ten_seconds(monkeypatch, tmp_path) -> None:
-    """With the real deadline: Docker's SIGKILL comes at 10 s."""
-    assert bot.SHUTDOWN_TICK_GRACE_SECONDS < bot.SHUTDOWN_DEADLINE_SECONDS < 10
+def test_the_shutdown_phases_nest_inside_one_budget() -> None:
+    """Every phase is a deadline from the same start, in order, and the last one
+    leaves at least 3 s to Docker's SIGKILL at 10 s."""
+    assert (
+        bot.SHUTDOWN_TICK_GRACE_SECONDS
+        < bot.SHUTDOWN_CLOSE_SECONDS
+        < bot.SHUTDOWN_CLOSE_SECONDS + bot.SHUTDOWN_HTTP_CLOSE_SECONDS
+        <= bot.SHUTDOWN_GATEWAY_SECONDS
+        < bot.SHUTDOWN_BUDGET_SECONDS
+        <= 7.0
+    )
+
+
+def test_a_hanging_gateway_cannot_hold_close_past_its_deadline(monkeypatch, tmp_path) -> None:
+    """With the real deadline; the whole process is covered by test_shutdown_e2e."""
     client = _client(_restore("current_01ac108.sql", tmp_path))
     seen: list[bool] = []
     _hanging_gateway(monkeypatch, client, seen)
     started = time.monotonic()
     asyncio.run(asyncio.wait_for(client.close(), 15))
-    assert time.monotonic() - started < 10.0
+    assert time.monotonic() - started < bot.SHUTDOWN_CLOSE_SECONDS + bot.SHUTDOWN_HTTP_CLOSE_SECONDS + 0.2
     assert seen == [True]
 
 
