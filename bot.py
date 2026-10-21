@@ -913,6 +913,12 @@ class EpiphyteClient(discord.Client):
         #: or ``"failed"`` (it raised). ``None`` until :meth:`_close_storage`
         #: has run, or when there was no database to close.
         self._final_checkpoint: Literal["clean", "busy", "failed"] | None = None
+        #: Whether :meth:`_close_storage` closed every connection without error.
+        #: Stays ``False`` if the close deadline cut it off first.
+        self._database_closed = False
+        #: Set by :func:`_serve` when something other than the expected fallout
+        #: of closing the session was raised after the shutdown signal.
+        self._error_after_signal = False
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -1027,6 +1033,19 @@ class EpiphyteClient(discord.Client):
         if self._shutdown_started is None:
             self._shutdown_started = time.monotonic()
 
+    def shutdown_failure(self) -> str | None:
+        """Why this shutdown has to exit non-zero, or ``None`` if it may exit 0.
+
+        The rule is :func:`main`'s; this only reads what the shutdown recorded.
+        """
+        if not self._database_closed:
+            return "the database was not closed"
+        if self._final_checkpoint == "failed":
+            return "the final WAL checkpoint failed"
+        if self._error_after_signal:
+            return "an unexpected error was raised after the shutdown signal"
+        return None
+
     def shutdown_time_left(self, deadline: float) -> float:
         """Seconds until ``deadline`` (measured from the start of shutdown), at least 0.
 
@@ -1064,7 +1083,7 @@ class EpiphyteClient(discord.Client):
             _log.warning("Shutting down with a metabolic tick still running.")
         await self._close_storage()
         await super().close()
-        if self._final_checkpoint in (None, "clean"):
+        if self._database_closed and self._final_checkpoint in (None, "clean"):
             _log.info("Shut down cleanly.")
         else:
             _log.info("Shut down; the database's WAL was not folded back (see above).")
@@ -1079,15 +1098,32 @@ class EpiphyteClient(discord.Client):
         worker thread.
         """
         self._storage_path = None
+        closed = True
         for guild_id, guild_storage in list(self._guild_storages.items()):
             async with self._guild_db_lock(guild_id):
-                guild_storage.close()
+                closed &= self._close_connection(guild_storage)
         self._guild_storages.clear()
         if self._storage is not None:
             async with self._db_lock:
                 self._final_checkpoint = self._checkpoint(self._storage)
-                self._storage.close()
+                closed &= self._close_connection(self._storage)
             self._storage = None
+        self._database_closed = closed
+
+    @staticmethod
+    def _close_connection(connection: storage.Storage) -> bool:
+        """Close one connection; log and report ``False`` if SQLite refuses.
+
+        A failure here must not stop the remaining connections from closing,
+        so it is logged rather than raised; :meth:`shutdown_failure` then makes
+        the process exit 1.
+        """
+        try:
+            connection.close()
+        except sqlite3.Error:
+            _log.exception("Could not close a database connection at shutdown.")
+            return False
+        return True
 
     @staticmethod
     def _checkpoint(shared: storage.Storage) -> Literal["clean", "busy", "failed"]:
@@ -2931,15 +2967,23 @@ def _configure_logging() -> None:
 def _is_shutdown_fallout(error: Exception) -> bool:
     """Whether ``error`` is what a call in flight raises when shutdown closes its session.
 
-    Exactly three shapes, checked against the pinned versions (discord.py 2.7.1,
-    aiohttp 3.14): discord.py's own :class:`discord.HTTPException`, aiohttp's
-    :class:`aiohttp.ClientError` family, and the bare
-    ``RuntimeError("Session is closed")`` aiohttp raises for a request on a
-    session that is already closed. Nothing else counts.
+    Exactly the two shapes the pinned versions (discord.py 2.7.1, aiohttp
+    3.14.x) were measured to raise, on Python 3.11 and 3.14, when the HTTP
+    client is closed under a login, a command sync or any other request:
+
+    * ``aiohttp.ClientConnectionError("Connector is closed.")`` for a call in
+      flight (discord.py does not wrap it);
+    * ``RuntimeError("Session is closed")`` for a call made after the close.
+
+    Matched by exact type and message, so subclasses do not count: a DNS
+    failure, a reset connection or any :class:`discord.HTTPException` (403,
+    429, 5xx) is a genuine error even when it happens to arrive after the
+    signal. ``tests/test_shutdown.py`` reproduces both shapes against the
+    installed libraries, so a dependency update that changes them fails there.
     """
-    if isinstance(error, discord.HTTPException | aiohttp.ClientError):
-        return True
-    return isinstance(error, RuntimeError) and str(error) == "Session is closed"
+    if type(error) is aiohttp.ClientConnectionError:
+        return str(error) == "Connector is closed."
+    return type(error) is RuntimeError and str(error) == "Session is closed"
 
 
 async def _serve(token: str) -> None:
@@ -2978,14 +3022,17 @@ async def _serve(token: str) -> None:
             await asyncio.wait_for(serving, client.shutdown_time_left(SHUTDOWN_GATEWAY_SECONDS))
         except TimeoutError:
             _log.warning("Gateway task did not stop after close; cancelled it.")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — classified, logged and turned into exit 1
             # A signal during startup (login, setup_hook's command sync) closes
             # the HTTP session under a call still in flight, which then fails.
-            # That failure is the shutdown's own doing, not a fault: log it and
-            # exit cleanly. Anything else is a genuine error and propagates.
-            if not _is_shutdown_fallout(error):
-                raise
-            _log.warning("Startup was interrupted by the shutdown.", exc_info=True)
+            # That failure is the shutdown's own doing, not a fault. Anything
+            # else is genuine: the shutdown has already run to completion, so
+            # it is logged with its traceback and makes the process exit 1.
+            if _is_shutdown_fallout(error):
+                _log.warning("Startup was interrupted by the shutdown.", exc_info=True)
+            else:
+                client._error_after_signal = True
+                _log.error("Unexpected error after the shutdown signal.", exc_info=True)
     finally:
         stopping.cancel()
         await client.close()  # no-op after the first call
@@ -3019,14 +3066,16 @@ def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
             loop.close()
 
 
-def _exit_within_budget() -> None:
+def _exit_within_budget(status: int) -> None:
     """After a shutdown, wait for busy worker threads only until the budget ends.
 
     Python joins every executor thread at interpreter exit, so a render still
     running in one would otherwise hold the process open for as long as it
     takes. By now the database is closed (unless the close deadline cut it off,
-    in which case leaving is what SIGKILL would have done anyway), so the only
-    thing a worker can still be doing is computing a picture nobody will see.
+    in which case leaving is what SIGKILL would have done anyway, and
+    ``status`` is 1), so the only thing a worker can still be doing is
+    computing a picture nobody will see. Leaves with ``status`` if any worker is
+    still busy then; returns otherwise.
     """
     workers = [
         thread
@@ -3037,21 +3086,31 @@ def _exit_within_budget() -> None:
         thread.join(client.shutdown_time_left(SHUTDOWN_BUDGET_SECONDS))
     busy = [thread for thread in workers if thread.is_alive()]
     if busy:
-        _log.warning(
-            "Exiting with %d worker thread(s) still busy; database %s.",
-            len(busy),
-            "closed" if client._storage is None else "NOT closed (close deadline hit)",
-        )
+        _log.warning("Exiting with %d worker thread(s) still busy.", len(busy))
         logging.shutdown()
-        os._exit(0)
+        os._exit(status)
 
 
 def main() -> None:
     """Read the token from the environment and run the bot until it is told to stop.
 
     The token is read here, not at import time, so the module can be imported
-    without a token (smoke test). A genuine failure (bad token, unreadable
-    database) propagates and exits non-zero with its traceback.
+    without a token (smoke test). A failure before any shutdown began (bad
+    token, unreadable database) propagates and exits non-zero with its
+    traceback.
+
+    Once a shutdown has begun it always runs to completion, and the exit status
+    then says how it went:
+
+    * **0** if every database connection was closed, the final WAL checkpoint
+      did not fail, and nothing unexpected was raised after the signal. A
+      checkpoint that another process's reader kept *busy* still exits 0: it is
+      logged as a warning, and every commit is durable in the WAL.
+    * **1** if a connection could not be closed, the close deadline cut the
+      shutdown off before the database was closed, the final checkpoint
+      raised, or an error other than the expected fallout of closing the HTTP
+      session (:func:`_is_shutdown_fallout`) was raised after the signal. The
+      reason is logged.
     """
     token = os.getenv(TOKEN_ENV)
     if not token:
@@ -3062,8 +3121,15 @@ def main() -> None:
     _configure_logging()
     executor = ThreadPoolExecutor(thread_name_prefix=WORKER_THREAD_PREFIX)
     _run_event_loop(token, executor)
-    if client._shutdown_started is not None:
-        _exit_within_budget()
+    if client._shutdown_started is None:
+        return
+    failure = client.shutdown_failure()
+    if failure is not None:
+        _log.error("Exiting with status 1: %s.", failure)
+    status = 0 if failure is None else 1
+    _exit_within_budget(status)
+    if status:
+        raise SystemExit(status)
 
 
 if __name__ == "__main__":

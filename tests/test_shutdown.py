@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import discord
 import pytest
+from aiohttp import web
 
 import bot
 import storage
@@ -280,18 +281,18 @@ def test_setup_hook_does_not_start_the_tick_once_shutdown_began(monkeypatch, tmp
 _STARTUP_CHILD = textwrap.dedent(
     """
     import asyncio, os, sys
-    from unittest.mock import MagicMock
     sys.path.insert(0, {root!r})
-    import discord, bot
+    import aiohttp, bot
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
         print("READY", flush=True)
         # Still "in setup_hook" when SIGTERM lands: the next Discord call fails
-        # because close() has shut the HTTP session underneath it.
+        # because close() has shut the HTTP session underneath it, with what
+        # aiohttp really raises for a call in flight then.
         while not bot.client.is_closed():
             await asyncio.sleep(0.05)
-        raise discord.HTTPException(MagicMock(status=500, reason="closed"), "session is closed")
+        raise aiohttp.ClientConnectionError("Connector is closed.")
 
     bot.client.start = fake_start
     os.environ[bot.TOKEN_ENV] = "not-a-real-token"
@@ -433,8 +434,9 @@ _HTTP_500 = 'discord.HTTPException(MagicMock(status=500, reason="x"), "session c
 @pytest.mark.parametrize(
     "failure",
     [
-        _HTTP_500,
-        'aiohttp.ClientConnectionError("connection closed")',
+        # Exactly what the installed discord.py and aiohttp raise when close()
+        # shuts the session under a call (see the closed-session tests below).
+        'aiohttp.ClientConnectionError("Connector is closed.")',
         'RuntimeError("Session is closed")',
     ],
 )
@@ -447,12 +449,24 @@ def test_the_fallout_of_closing_the_session_is_swallowed_after_the_signal(tmp_pa
 
 @pytest.mark.parametrize(
     "failure",
-    ['ValueError("a genuine bug")', 'RuntimeError("something else entirely")', 'KeyError("x")'],
+    [
+        _HTTP_500,
+        'discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Access")',
+        'discord.HTTPException(MagicMock(status=429, reason="Too Many Requests"), "rate limited")',
+        "aiohttp.ClientConnectorDNSError(MagicMock(host='discord.com', port=443, ssl=True), "
+        "OSError(-3, 'Temporary failure in name resolution'))",
+        'aiohttp.ClientConnectionError("connection reset")',
+        'ValueError("a genuine bug")',
+        'RuntimeError("something else entirely")',
+        'KeyError("x")',
+    ],
 )
-def test_any_other_error_after_the_signal_is_reraised(tmp_path, failure) -> None:
+def test_any_other_error_after_the_signal_finishes_the_shutdown_and_exits_1(tmp_path, failure) -> None:
     code, output = _run_failure(tmp_path, failure, when="after-signal")
-    assert code != 0, output
+    assert code == 1, output
+    assert "Unexpected error after the shutdown signal" in output, output
     assert "Traceback" in output
+    assert "Shut down cleanly." in output  # the shutdown itself still ran to the end
     assert "EXITED" not in output
 
 
@@ -468,3 +482,146 @@ def test_a_database_that_cannot_be_opened_exits_non_zero(tmp_path) -> None:
     code, output = _run_failure(tmp_path, _HTTP_500, when="storage")
     assert code != 0, output
     assert "Traceback" in output and "OperationalError" in output
+
+
+# --- what closing the session really raises (third review, N2) -----------------------
+#
+# Run against the installed discord.py and aiohttp: a local server that never
+# answers stands in for Discord, and the HTTP client is closed under each kind of
+# call startup makes. If a dependency update changes what is raised, these fail
+# instead of a genuine error being swallowed, or a clean shutdown exiting 1.
+
+
+async def _stalling_discord(monkeypatch, *, login_answers: bool = True) -> web.AppRunner:
+    async def handle(request: web.Request) -> web.Response:
+        if login_answers and request.path.endswith("/users/@me"):
+            return web.json_response({"id": "1", "username": "x", "discriminator": "0", "avatar": None})
+        await asyncio.sleep(30)
+        return web.json_response({})
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handle)
+    runner = web.AppRunner(app, shutdown_timeout=0.1)  # do not wait out the stalled handlers
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = runner.addresses[0][1]
+    monkeypatch.setattr(discord.http.Route, "BASE", f"http://127.0.0.1:{port}/api/v10")
+    return runner
+
+
+async def _raised_when_closed(call, close) -> BaseException:
+    task = asyncio.create_task(call)
+    await asyncio.sleep(0.2)
+    await close()
+    try:
+        await task
+    except Exception as error:  # noqa: BLE001 — the point is what it is
+        return error
+    raise AssertionError("closing the session did not fail the call")
+
+
+@pytest.mark.parametrize("call", ["request in flight", "request after close", "sync in flight"])
+def test_closing_the_session_raises_only_what_counts_as_shutdown_fallout(monkeypatch, call) -> None:
+    async def scenario() -> BaseException:
+        runner = await _stalling_discord(monkeypatch)
+        try:
+            client = discord.Client(intents=discord.Intents.default())
+            await client.http.static_login("not-a-real-token")
+            if call == "request after close":
+                await client.http.close()
+                try:
+                    await client.http.request(discord.http.Route("GET", "/gateway"))
+                except Exception as error:  # noqa: BLE001
+                    return error
+                raise AssertionError("a request on a closed session did not fail")
+            if call == "sync in flight":
+                client._connection.application_id = 1
+                tree = discord.app_commands.CommandTree(client)
+                return await _raised_when_closed(tree.sync(), client.http.close)
+            return await _raised_when_closed(
+                client.http.request(discord.http.Route("GET", "/gateway")), client.http.close
+            )
+        finally:
+            await runner.cleanup()
+
+    error = asyncio.run(scenario())
+    assert bot._is_shutdown_fallout(error), repr(error)
+
+
+def test_closing_the_client_under_an_in_flight_login_counts_as_shutdown_fallout(monkeypatch) -> None:
+    async def scenario() -> BaseException:
+        runner = await _stalling_discord(monkeypatch, login_answers=False)
+        try:
+            client = discord.Client(intents=discord.Intents.default())
+            return await _raised_when_closed(client.login("not-a-real-token"), client.close)
+        finally:
+            await runner.cleanup()
+
+    error = asyncio.run(scenario())
+    assert bot._is_shutdown_fallout(error), repr(error)
+
+
+# --- the exit status rule (third review, N1) -----------------------------------------
+
+
+def test_a_clean_shutdown_may_exit_0(tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    asyncio.run(client.close())
+    assert client.shutdown_failure() is None
+
+
+def test_a_busy_checkpoint_still_exits_0(monkeypatch, tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    monkeypatch.setattr(
+        storage.Storage, "checkpoint", lambda self, busy_timeout: storage.CheckpointResult(True, 7, 7)
+    )
+    asyncio.run(client.close())
+    assert client._final_checkpoint == "busy"
+    assert client.shutdown_failure() is None
+
+
+def test_a_failed_checkpoint_exits_1(monkeypatch, tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+
+    def fail(self, busy_timeout):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(storage.Storage, "checkpoint", fail)
+    asyncio.run(client.close())
+    assert client.shutdown_failure() == "the final WAL checkpoint failed"
+
+
+def test_a_connection_that_cannot_be_closed_exits_1_after_closing_the_rest(monkeypatch, tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    asyncio.run(client._store(client._states[1001]))  # opens a guild connection
+    real_close = storage.Storage.close
+    closed: list[storage.Storage] = []
+
+    def close(self):
+        closed.append(self)
+        if self is client._guild_storages.get(1001):
+            raise sqlite3.OperationalError("unable to close")
+        real_close(self)
+
+    monkeypatch.setattr(storage.Storage, "close", close)
+    asyncio.run(client.close())
+    assert len(closed) == 2, "the shared connection must still be closed"
+    assert client.shutdown_failure() == "the database was not closed"
+
+
+def test_a_deadline_before_the_database_was_closed_exits_1(monkeypatch, tmp_path) -> None:
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    monkeypatch.setattr(bot, "SHUTDOWN_CLOSE_SECONDS", 0.2)
+
+    async def scenario() -> None:
+        async with client._guild_db_lock(1001):  # a write that never finishes
+            client._guild_storage(1001)
+            await client.close()
+
+    asyncio.run(scenario())
+    assert client.shutdown_failure() == "the database was not closed"
+    for guild_storage in client._guild_storages.values():
+        guild_storage.close()
+    if client._storage is not None:
+        client._storage.close()
