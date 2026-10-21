@@ -597,11 +597,12 @@ def test_a_connection_that_cannot_be_closed_exits_1_after_closing_the_rest(monke
     client = _client(_restore("current_01ac108.sql", tmp_path))
     asyncio.run(client._store(client._states[1001]))  # opens a guild connection
     real_close = storage.Storage.close
+    refusing = client._guild_storages[1001]
     closed: list[storage.Storage] = []
 
     def close(self):
         closed.append(self)
-        if self is client._guild_storages.get(1001):
+        if self is refusing:
             raise sqlite3.OperationalError("unable to close")
         real_close(self)
 
@@ -609,6 +610,7 @@ def test_a_connection_that_cannot_be_closed_exits_1_after_closing_the_rest(monke
     asyncio.run(client.close())
     assert len(closed) == 2, "the shared connection must still be closed"
     assert client.shutdown_failure() == "the database was not closed"
+    real_close(refusing)
 
 
 def test_a_deadline_before_the_database_was_closed_exits_1(monkeypatch, tmp_path) -> None:
@@ -657,3 +659,85 @@ def test_a_task_failing_while_cancelled_at_teardown_is_logged(monkeypatch) -> No
     args, kwargs = warnings[0]
     assert "fails-when-cancelled" in args
     assert isinstance(kwargs["exc_info"], RuntimeError)
+
+
+# --- setup_hook racing a shutdown (third review, N6) --------------------------------
+
+
+def _no_connection_left(client: bot.EpiphyteClient) -> bool:
+    return client._storage is None and not client._guild_storages and client._scheduler is None
+
+
+def test_setup_hook_after_a_finished_close_leaves_no_connection_open(monkeypatch, tmp_path) -> None:
+    """close() ran to the end before the login task got to setup_hook: the
+    database setup_hook opens is closed again at once, and no tick starts."""
+    monkeypatch.chdir(tmp_path)  # setup_hook opens storage.DEFAULT_DB_PATH relative to CWD
+    client = bot.EpiphyteClient()
+    client.tree.sync = AsyncMock()  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        await client.close()
+        await client.setup_hook()
+
+    asyncio.run(scenario())
+    try:
+        assert _no_connection_left(client)
+        assert client.shutdown_failure() is None
+    finally:
+        if client._storage is not None:
+            client._storage.close()
+
+
+def test_setup_hook_whose_sync_returns_after_close_leaves_no_connection_open(monkeypatch, tmp_path) -> None:
+    """Shutdown begins while the command sync is in flight and the sync still
+    returns normally after close() has finished."""
+    monkeypatch.chdir(tmp_path)
+    client = bot.EpiphyteClient()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def sync(*args, **kwargs) -> list:
+        entered.set()
+        await release.wait()
+        return []
+
+    client.tree.sync = sync  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        starting = asyncio.create_task(client.setup_hook())
+        await entered.wait()
+        await client.close()
+        release.set()
+        await starting
+
+    asyncio.run(scenario())
+    try:
+        assert _no_connection_left(client)
+    finally:
+        if client._storage is not None:
+            client._storage.close()
+
+
+def test_closing_the_storage_twice_at_once_closes_each_connection_once(monkeypatch, tmp_path) -> None:
+    """setup_hook's close of what it opened can overlap close()'s own."""
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    asyncio.run(client._store(client._states[1001]))  # opens a guild connection
+    real_close = storage.Storage.close
+    closed: list[storage.Storage] = []
+
+    def close(self):
+        closed.append(self)
+        real_close(self)
+
+    monkeypatch.setattr(storage.Storage, "close", close)
+
+    async def scenario() -> None:
+        async with client._guild_db_lock(1001):  # a write in flight: both closes queue behind it
+            first = asyncio.create_task(client._close_storage())
+            second = asyncio.create_task(client._close_storage())
+            await asyncio.sleep(0.05)
+        await asyncio.gather(first, second)
+
+    asyncio.run(scenario())
+    assert len(closed) == len(set(map(id, closed))) == 2
+    assert client._storage is None and not client._guild_storages

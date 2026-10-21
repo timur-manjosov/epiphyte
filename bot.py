@@ -915,9 +915,8 @@ class EpiphyteClient(discord.Client):
         #: or ``"failed"`` (it raised). ``None`` until :meth:`_close_storage`
         #: has run, or when there was no database to close.
         self._final_checkpoint: Literal["clean", "busy", "failed"] | None = None
-        #: Whether :meth:`_close_storage` closed every connection without error.
-        #: Stays ``False`` if the close deadline cut it off first.
-        self._database_closed = False
+        #: Set once any connection refused to close at shutdown; never cleared.
+        self._close_failed = False
         #: Set by :func:`_serve` when something other than the expected fallout
         #: of closing the session was raised after the shutdown signal.
         self._error_after_signal = False
@@ -941,6 +940,9 @@ class EpiphyteClient(discord.Client):
         is one interval away, by when the bot is ready.
         """
         self._open_storage(storage.DEFAULT_DB_PATH)
+        if self._shut_down:
+            await self._abandon_startup()
+            return
 
         guild_id = os.getenv(GUILD_ENV)
         if guild_id:
@@ -950,9 +952,7 @@ class EpiphyteClient(discord.Client):
         await self.tree.sync()
 
         if self._shut_down:
-            # SIGTERM arrived while we were still starting: a scheduler started
-            # now would tick against a database close() has already closed.
-            _log.info("Shutdown began during startup; not starting the metabolic tick.")
+            await self._abandon_startup()
             return
         self._scheduler = AsyncIOScheduler()
         self._scheduler.add_job(
@@ -965,6 +965,17 @@ class EpiphyteClient(discord.Client):
         )
         self._scheduler.start()
         _log.info("Metabolic tick scheduled every %s seconds.", TICK_INTERVAL_SECONDS)
+
+    async def _abandon_startup(self) -> None:
+        """Stop starting up because a shutdown has begun meanwhile.
+
+        :meth:`close` may already have closed the database before
+        :meth:`setup_hook` opened it, so it is closed here (again, if close()
+        got there first: :meth:`_close_storage` is idempotent). The metabolic
+        tick is not started: it would tick against a closed database.
+        """
+        _log.info("Shutdown began during startup; not starting the metabolic tick.")
+        await self._close_storage()
 
     def _open_storage(self, path: str) -> None:
         """Open the database at ``path`` and load every persisted table into memory.
@@ -1040,7 +1051,7 @@ class EpiphyteClient(discord.Client):
 
         The rule is :func:`main`'s; this only reads what the shutdown recorded.
         """
-        if not self._database_closed:
+        if not self._database_is_closed():
             return "the database was not closed"
         if self._final_checkpoint == "failed":
             return "the final WAL checkpoint failed"
@@ -1085,7 +1096,7 @@ class EpiphyteClient(discord.Client):
             _log.warning("Shutting down with a metabolic tick still running.")
         await self._close_storage()
         await super().close()
-        if self._database_closed and self._final_checkpoint in (None, "clean"):
+        if self._database_is_closed() and self._final_checkpoint in (None, "clean"):
             _log.info("Shut down cleanly.")
         else:
             _log.info("Shut down; the database's WAL was not folded back (see above).")
@@ -1100,21 +1111,26 @@ class EpiphyteClient(discord.Client):
         worker thread.
         """
         self._storage_path = None
-        closed = True
-        for guild_id, guild_storage in list(self._guild_storages.items()):
+        for guild_id in list(self._guild_storages):
             async with self._guild_db_lock(guild_id):
-                closed &= self._close_connection(guild_storage)
-        self._guild_storages.clear()
-        if self._storage is not None:
-            async with self._db_lock:
-                self._final_checkpoint = self._checkpoint(self._storage)
-                closed &= self._close_connection(self._storage)
-            self._storage = None
-        self._database_closed = closed
+                # Taken under the lock, so a second, overlapping call (setup_hook
+                # closing what it opened while close() does the same) finds the
+                # connection already gone instead of closing it twice.
+                guild_storage = self._guild_storages.pop(guild_id, None)
+                if guild_storage is not None:
+                    self._close_connection(guild_storage)
+        async with self._db_lock:
+            shared, self._storage = self._storage, None
+            if shared is not None:
+                self._final_checkpoint = self._checkpoint(shared)
+                self._close_connection(shared)
 
-    @staticmethod
-    def _close_connection(connection: storage.Storage) -> bool:
-        """Close one connection; log and report ``False`` if SQLite refuses.
+    def _database_is_closed(self) -> bool:
+        """Whether every connection is closed, each without error."""
+        return self._storage is None and not self._guild_storages and not self._close_failed
+
+    def _close_connection(self, connection: storage.Storage) -> None:
+        """Close one connection; log and remember it if SQLite refuses.
 
         A failure here must not stop the remaining connections from closing,
         so it is logged rather than raised; :meth:`shutdown_failure` then makes
@@ -1123,9 +1139,8 @@ class EpiphyteClient(discord.Client):
         try:
             connection.close()
         except sqlite3.Error:
+            self._close_failed = True
             _log.exception("Could not close a database connection at shutdown.")
-            return False
-        return True
 
     @staticmethod
     def _checkpoint(shared: storage.Storage) -> Literal["clean", "busy", "failed"]:
