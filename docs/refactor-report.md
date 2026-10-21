@@ -18,9 +18,10 @@ Full list with alternatives in [`open-questions.md`](open-questions.md). In shor
    (see "Deploy").
 5. Conservative defaults that were taken: backup copies are written `0600`,
    Compose is unchanged, and the base image tag is still floating.
-6. **Follow-ups from the independent review** (not done, deliberately): type
+6. **Follow-ups from the independent reviews** (not done, deliberately): type
    and finite-number checks in `structure.validate` (Q-T1), and a quarantine
-   guard inside `Storage` itself.
+   guard inside `Storage` itself. Everything else from both review rounds is
+   fixed, documented (R5) or analysed and deliberately left as is (R6).
 
 ## What changed, and why
 
@@ -33,7 +34,7 @@ Commits, in the approved risk order:
 | Backup | `backup.py`: online backup API → temp file → `integrity_check` → fsync → atomic rename; `DEPLOY.md` points restic at the copy only and documents restore and a pre-deploy backup | A file-level copy of a live WAL database can be inconsistent (F-D4) |
 | Quarantine | `storage.decode_structure` validates each body (JSON, keys, enums, and the tree invariants via the new `structure.validate`); `load_all_states` sets unreadable guilds aside; the bot logs them once, never writes them, and both commands refuse with a plain message; `scripts/check_states.py` | One corrupt row used to crash-loop the whole bot (F-D5), and naively skipping it would have let `/epiphyte-channel` germinate over it |
 | Atomic writes | **At storage level:** `Storage.rebirth` (successor + 4 table wipes) and `Storage.save_tick` (body + year record) each run as **one** transaction. **At bot level** the first version still applied memory before the write; the independent review found that a *failing* write then left memory a generation ahead and the successor ended up with its predecessor's rings (D1). Fixed: a rebirth is written to disk first and applied in memory only after it committed, and a failed tick write rolls the year record back (see "Review fixes") | A crash or a failed write mid-rebirth could leave a successor carrying its predecessor's rings (F-D2, F-D3, D1) |
-| Shutdown | `main()` runs the client under `asyncio.run` with SIGTERM/SIGINT handlers. `close()` marks shutdown, stops the scheduler, waits at most 3 s for an in-flight tick (which stops after its current guild), closes each guild connection under its lock and checkpoints the WAL, and only then closes the gateway; all of it under an 8 s deadline | Python is PID 1 in the container and discord.py installs no signal handler, so every `docker stop` ended in SIGKILL after 10 s (F-D1, F-D6) |
+| Shutdown | `main()` runs its own event loop (no unbounded executor wait) with SIGTERM/SIGINT handlers. `close()` marks shutdown, stops the scheduler, waits for an in-flight tick (which stops after its current guild), closes each guild connection under its lock and checkpoints the WAL, and only then closes the gateway. Every phase is a deadline from the same instant: tick 2.0 s, close 4.5 s, HTTP session 5.0 s, gateway task 5.0 s, process exit 6.0 s (see "Review fixes, round 2") | Python is PID 1 in the container and discord.py installs no signal handler, so every `docker stop` ended in SIGKILL after 10 s (F-D1, F-D6) |
 | Errors | A tree-wide `on_command_error` logs (command, guild id, traceback) and answers in plain words. `/plant`'s own handler keeps only the cooldown reply | Failures used to leave a bare "This interaction failed" (F-U1) |
 | `/plant` | `defer(ephemeral, thinking)` before rendering; the snapshot arrives as a follow-up. The render stays in a thread because measured loop lag is below the 50 ms threshold | Render time grows with the body; acknowledging first can never miss Discord's 3 s window (F-P1) |
 | Quiet failures | An undeliverable living message logs once per outage, plus one line on recovery | No per-tick log spam (Q6) |
@@ -48,22 +49,42 @@ segment, made every render about 4 % slower: roughly 3 ms on the largest
 production body, measured interleaved against `01ac108`. It is a plain `zip`
 again, with the reason written next to it (commit `cbb4df5`).
 
-## Review fixes (second round)
+## Review fixes, round 1 (12 commits)
 
-An independent read-only review of this branch
-(reported in the working session, not checked in) found two
-medium issues and several small ones. Each fix below had its test written
-first and seen failing:
+The first independent read-only review of this branch (reported in the
+working session, not checked in) found two medium issues and several small
+ones. It was handled in **12** fix commits (`70522c6` … `8580203`; an earlier
+summary said 13, which miscounted by including the preceding docs commit).
+Each fix below had its test written first and seen failing. The S1 numbers in
+this table were superseded in round 2:
 
 | Finding | Fix |
 |---|---|
 | **D1** — a failing `storage.rebirth` left memory a generation ahead of disk; the next save persisted a successor with its predecessor's crowd and rings | The rebirth is written to disk first and applied in memory only after it committed. The step holds the message lock (no re-anchor/refresh/rebind can write the dead plant back) and the rebirth lock (presence events wait and join the successor's crowd). A watering landing during the write is folded into the successor. On failure nothing changes anywhere and the next tick retries. *Chosen over "restore a memory snapshot on failure":* writes from other paths, queued behind the guild's DB lock on top of the successor, could not be undone by a restore. |
 | D1, tick | A failed `save_tick` used to leave the tick counted in the in-memory year record; that record is now put back. The grown state stays in memory, as with any failed save, because the next whole-row write catches the disk up. |
-| **S1** — the gateway close could hold shutdown up to 30 s, past Docker's SIGKILL, before the database was closed | New order: mark shutdown, stop the scheduler, wait ≤ 3 s for the tick, close the database and checkpoint, then close the gateway, all under an 8 s deadline. `_serve` no longer uses `async with client`, whose exit waited on discord.py's own closing task. |
+| **S1** — the gateway close could hold shutdown up to 30 s, past Docker's SIGKILL, before the database was closed | New order: mark shutdown, stop the scheduler, wait for the tick, close the database and checkpoint, then close the gateway, under a deadline. `_serve` no longer uses `async with client`, whose exit waited on discord.py's own closing task. *(Round 1 used an 8 s close deadline plus a 1 s gateway wait on top: 9.05 s end to end. Replaced in round 2 by one budget ending at 6 s.)* |
 | S2 — SIGTERM during startup ended in a traceback, and could start the scheduler on a closed database | The startup failure is caught deliberately and logged; `setup_hook` does not start the scheduler once shutdown has begun. |
 | S3 — writes arriving after the database was detached were dropped silently | One warning per guild (`_note_dropped_write`). |
 | B1 — `backup.py` / `check_states.py` | The source connection is closed if the target cannot be opened; stale `.epiphyte.db.*.tmp` files older than an hour are removed; read-only URIs come from `Path.resolve().as_uri()`; restic excludes `*.tmp`. |
 | Test quality | `test_presence.py` compares against outputs recorded from `01ac108`'s own bot methods (`tests/fixtures/record_presence_reference.py`, checked-in JSON) instead of self-written references; the restart test runs a real idle process between its two reads; the quarantine log test uses a sentinel inside the corrupt bodies (mutation-checked); the digest tests document that they pin current behaviour and break on Pillow/zlib upgrades; the shutdown tests drive the real `metabolic_tick` and a 30 s gateway. |
+
+## Review fixes, round 2 (R1–R9)
+
+A second independent review of the round-1 fixes found one pre-deploy issue
+(R1) and eight smaller points. Every fix has its own commit, and its test was
+written first and seen failing, except where the table says otherwise.
+
+| # | Severity | Decision | What was done |
+|---|---|---|---|
+| **R1** | Medium | **Fixed** | One shutdown budget from the start of `close()` instead of an 8 s close deadline *plus* a 1 s gateway wait (9.05 s measured). Phases nest: tick 2.0 s, close 4.5 s, HTTP session 5.0 s, gateway task 5.0 s, exit 6.0 s. `main()` runs its own loop because `asyncio.run` waits for the default executor without a timeout on 3.11; blocking calls run on a named executor that is shut down with `wait=False, cancel_futures=True`, and busy worker threads are joined only until 6 s, then the process leaves with `os._exit(0)`, after the database is closed. |
+| **R9** | Info | **Fixed** (test) | `tests/test_shutdown_e2e.py`: real `bot.main()` in a subprocess, a websocket whose `close()` hangs, a slow `advance_life` in the real `metabolic_tick`, and (in one of two cases) a 20 s render in flight. Asserts exit 0, ≤ 7 s from SIGTERM, database closed before the gateway close, no WAL left, no unclosed session. Failed before R1 (killed at 15 s). |
+| **R2** | Low | **Fixed** | When the deadline cuts off discord.py's close, `close()` closes the HTTP session itself (0.5 s, reserved in the budget). The end-to-end case *without* a busy render is the one that shows the leak: with a busy worker the process leaves via `os._exit`, and no finalizer runs to report it. |
+| **R3** | Low | **Fixed** | After the signal, only `discord.HTTPException`, `aiohttp.ClientError` and aiohttp's `RuntimeError("Session is closed")` (verified in aiohttp 3.14.1 and 3.14.3) are swallowed, logged with `exc_info`. Anything else re-raises. Subprocess tests: those three exit 0; `ValueError`, `KeyError` and an unrelated `RuntimeError` exit non-zero (failed before); an invalid token and an unopenable database exit non-zero with a traceback. |
+| **R4** | Low | **Fixed** | A watering during the rebirth write is adopted when the in-memory state object changed (identity), not when its timestamp is later; a clock step backwards no longer drops it from memory while the disk keeps it. |
+| **R8** | Info | **Fixed** (test) | New test: a watering during a rebirth write that *fails*; memory and disk must agree, and the retry carries the watering into the successor. Run in a temporary worktree at `53cfd0c` (the commit before D1) it fails, so it proves D1. The older success-case test also passed there; it is now labelled a guard. A second new test covers the clock stepping back. |
+| **R7** | Low | **Fixed** | Temp cleanup matches this script's own names for any destination (`.<name>.<8 mkstemp chars>.tmp`, plus `-journal`/`-wal`/`-shm`) with a regular expression on the listing; names never enter a glob, so `glob.escape` is unnecessary and look-alikes are never touched (the old glob over-matched). Files that cannot be removed are reported and skipped; an `OSError` from the final rename is a `BackupError`, exit 1. `DEPLOY.md` excludes `*.tmp*`. |
+| **R5** | Low | **Documented** | Lock-order map as a comment at the lock helpers; the accepted wait (one guild's presence writers may wait for one message edit during that guild's rebirth) is in `_store_rebirth`'s docstring. No cycle; no code change. |
+| **R6** | Low | **Analysed, not changed** | Rolling the year record back on `CancelledError` too would be wrong: the worker thread is not stopped and commits, so memory and disk already agree. A test with an injected cancellation pins that; widened to `BaseException`, the rollback made it fail (memory one tick behind). The remaining case (thread fails after cancellation) only arises while the process ends; the disk is authoritative at the next start. Reasoning is in a comment at the `except`. |
 
 ## Persistence: format unchanged, compatible both ways
 
@@ -90,8 +111,9 @@ run there. Synthetic bodies are sized after the real production distribution
 
 | Measurement | Before (`01ac108`) | After | Verdict |
 |---|---|---|---|
-| `docker stop`, bot as PID 1 | 10,395–10,469 ms, exit 137 (SIGKILL), 66 KB WAL left | 413–504 ms, exit 0, no WAL left (413 / 465 ms after the review fixes) | **~20× faster, now clean** |
-| Shutdown with a gateway that never answers its close | not bounded (discord.py allows 30 s) | under 8 s, database already closed before the gateway is reached (tested) | **bounded inside Docker's 10 s** |
+| `docker stop`, bot as PID 1 (`scripts/verify-sigterm-pid1.sh`) | 10,391–10,469 ms, exit 137 (SIGKILL), WAL left behind | 407 / 423 / 473 ms after round 2, exit 0, no WAL left | **~20× faster, now clean** |
+| Worst case end to end: hung gateway, tick in flight, 20 s render in flight (`tests/test_shutdown_e2e.py`, 3 runs each) | not bounded (discord.py allows 30 s; the render holds exit for 20 s) | 6.00–6.01 s on 3.11.15 and 3.14.8, exit 0, database closed before the gateway, no WAL, no unclosed session | **4 s of margin to SIGKILL** |
+| Same, without a render in flight | — | 4.54–4.55 s on 3.11.15 and 3.14.8 | |
 | `/plant` time to acknowledge, largest plant (p50 / p95) | 91.6 / 94.0 ms | 0.11 / 0.15 ms | **acknowledged before rendering** |
 | `/plant` time to deliver the snapshot (p50 / p95) | 92.1 / 94.5 ms | 91.7 / 94.9 ms | no measurable difference (same render) |
 | Metabolic tick, 16 guilds, wall time | 516 ms | 508 ms | no measurable difference |
@@ -102,7 +124,7 @@ run there. Synthetic bodies are sized after the real production distribution
 | Resident memory after load | 25.2 MB | 25.4 MB | no measurable difference |
 | Render at 11,926 / 37,762 / 71,472 nodes | 86 / 295 / 591 ms | 83 / 293 / 579 ms | no measurable difference |
 | Serialise at 11,926 / 37,762 nodes | 33 / 109 ms | 33 / 111 ms | no measurable difference |
-| Tests (3.14 / 3.11) | 305 / not run | 1,290 / 1,288 + 2 skipped (git-only); 805 of them are the parametrised 01ac108 reference cases | +985 |
+| Tests (3.14 / 3.11) | 305 / not run | 1,310 / 1,308 + 2 skipped (git-only); 805 of them are the parametrised 01ac108 reference cases | +1,005 |
 | ruff (selected rules) / mypy (strict-leaning) | 19 / 3 findings | 0 / 0 | clean |
 
 The `01ac108` commit count was measured by running the new bench harness

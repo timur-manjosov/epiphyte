@@ -57,9 +57,9 @@ the branch.
    discord.py's handler and format. New lines appear at startup, on every
    shutdown, and once per unreachable/reachable transition. All of them carry
    guild IDs only.
-10. **No Compose change.** A clean shutdown measured 0.41–0.50 s inside the 10 s
-    default grace period, and the whole shutdown is now capped at 8 s even
-    with a gateway that never answers, so `stop_grace_period` and
+10. **No Compose change.** A clean shutdown measured 0.41–0.47 s inside the 10 s
+    default grace period, and the worst case (gateway that never answers, tick
+    and render in flight) ends at 6.0 s, so `stop_grace_period` and
     `init: true` are not needed and `docker-compose.yml` is untouched.
 11. **Base image tag.** The Dockerfile still uses the floating
     `python:3.11-slim` (production is 3.11.16, the local test image 3.11.15).
@@ -82,9 +82,29 @@ the branch.
     2.2 MB) renders in ~83–92 ms on Python 3.11 locally. Revisit when the bench
     shows a render above about 1 s.
 
-## Follow-ups from the independent review
+## Decisions from the second review (no follow-up needed)
 
-Both deliberately left for a later, separately approved change:
+* **R5 — accepted wait chain, documented.** During one guild's rebirth, which
+  holds that guild's message lock, its presence writers can wait for the
+  length of one message edit (a refresh or re-anchor rendering and talking to
+  Discord). Nothing is lost, other guilds are unaffected, and the lock order
+  (comment at the lock helpers in `bot.py`) admits no cycle. Taking the
+  message lock was what made the rebirth safe against a re-anchor writing the
+  dead plant back, so it stays.
+* **R6 — no rollback on cancellation, analysed.** If the task awaiting a
+  tick's `save_tick` is cancelled, the worker thread still runs and normally
+  commits; memory has already counted the tick, so the two agree. Rolling back
+  on cancellation would put memory one tick *behind* the disk; a test with an
+  injected cancellation shows exactly that. If the thread fails after a
+  cancellation, memory is one tick ahead, but cancellation only happens while
+  the process is ending: memory is discarded and the disk is authoritative at
+  the next start. A success flag set by the thread is no alternative, because
+  it is known only once the thread has finished, when the event loop may be
+  closed.
+
+## Follow-ups from the independent reviews
+
+The only two left, both deliberately for a later, separately approved change:
 
 16. **Q-T1 — type and finite-number checks in `structure.validate`.** Today
     `validate` checks the tree (ids, parents, epiphyte host) but not that
