@@ -104,7 +104,8 @@ the branch.
 
 ## Follow-ups from the independent reviews
 
-The only two left, both deliberately for a later, separately approved change:
+The only two left after three review rounds, both deliberately for a later,
+separately approved change:
 
 16. **Q-T1 — type and finite-number checks in `structure.validate`.** Today
     `validate` checks the tree (ids, parents, epiphyte host) but not that
@@ -123,6 +124,19 @@ The only two left, both deliberately for a later, separately approved change:
     caller of `Storage.save` or of the presence/activity writers outside
     those paths would not be stopped. *Suggested:* `Storage` takes the
     quarantined id set from `load_all_states` and refuses writes for it.
+
+## Known and not changed (third review)
+
+18. **N3 — a SIGTERM before the signal handler exists is lost.** Between
+    process start and the moment `_serve` registers its handlers (imports,
+    logging setup, the executor), Python as PID 1 has no handler for
+    SIGTERM, and the kernel drops signals to PID 1 that have none. A
+    `docker stop` in that window waits out the 10 s grace period and ends in
+    SIGKILL. The window is narrow, the bug predates this pass, and nothing is
+    at risk in it: the database is not open yet. *Mitigation, out of scope:*
+    `init: true` in `docker-compose.yml`, so that Docker's init process is
+    PID 1 and forwards the signal. Compose is deliberately unchanged
+    (item 10).
 
 ## Observed in production (informational, no action taken)
 
