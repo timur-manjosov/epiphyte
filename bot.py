@@ -1294,6 +1294,12 @@ class EpiphyteClient(discord.Client):
         dispatched through :func:`asyncio.to_thread`, which can land on a
         different worker thread each time. Being keyed per guild, not global,
         is the entire point — see :meth:`_guild_storage`.
+
+        Every writer takes the connection and then this lock with no ``await``
+        in between, and an ``asyncio.Lock`` serves its waiters in order. A
+        writer holding a connection is therefore always queued ahead of
+        :meth:`_close_storage`, which detaches the database before it queues,
+        so no write can reach a connection that has already been closed.
         """
         lock = self._db_locks.get(guild_id)
         if lock is None:

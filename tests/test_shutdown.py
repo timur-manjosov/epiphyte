@@ -741,3 +741,67 @@ def test_closing_the_storage_twice_at_once_closes_each_connection_once(monkeypat
     asyncio.run(scenario())
     assert len(closed) == len(set(map(id, closed))) == 2
     assert client._storage is None and not client._guild_storages
+
+
+# --- a write queued behind the shutdown's close (third review, side finding) --------
+
+
+@pytest.mark.parametrize("write", ["watering", "full save", "presence"])
+def test_a_write_queued_behind_the_close_is_dropped_with_one_warning(monkeypatch, tmp_path, write) -> None:
+    """A write that queues for its guild's lock behind close() finds the
+    database detached instead of using the connection close() has just closed:
+    one warning, no exception, no traceback. This holds because every writer
+    takes the connection and the lock with no await in between (see
+    _guild_db_lock); the test pins it for three kinds of writer."""
+    client = _client(_restore("current_01ac108.sql", tmp_path))
+    asyncio.run(client._store(client._states[1001]))  # opens the guild connection
+    warnings: list[tuple] = []
+    errors: list[tuple] = []
+    monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append(args))
+    monkeypatch.setattr(bot._log, "exception", lambda *args, **kwargs: errors.append(args))
+    state = client._states[1001]
+    writes = {
+        "watering": lambda: client._store_watering(dataclasses.replace(state, moisture=0.5)),
+        "full save": lambda: client._store(dataclasses.replace(state, moisture=0.5)),
+        "presence": lambda: client._water_author_presence(1001, 9_000_777, 1.0, time.time()),
+    }
+
+    async def scenario() -> list[object]:
+        async with client._guild_db_lock(1001):  # a write in flight
+            closing = asyncio.create_task(client.close())
+            await asyncio.sleep(0.05)  # close() now waits for this guild's lock
+            queued = asyncio.create_task(writes[write]())
+            await asyncio.sleep(0.05)  # and the new write waits behind it
+        return await asyncio.gather(closing, queued, return_exceptions=True)
+
+    results = asyncio.run(scenario())
+    assert results == [None, None], results
+    assert [args[1] for args in warnings if "dropped" in args[0]] == [1001]
+    assert errors == []
+
+
+@pytest.mark.parametrize("write", ["watering", "full save"])
+def test_a_write_that_took_its_connection_before_the_close_is_written_first(tmp_path, write) -> None:
+    """The other side of the same invariant: a write that has its connection
+    when close() begins is already queued ahead of it, so it lands on disk
+    before that connection is closed."""
+    path = _restore("current_01ac108.sql", tmp_path)
+    client = _client(path)
+    asyncio.run(client._store(client._states[1001]))  # opens the guild connection
+    state = dataclasses.replace(client._states[1001], moisture=0.4321)
+    writes = {"watering": client._store_watering, "full save": client._store}
+
+    async def scenario() -> list[object]:
+        async with client._guild_db_lock(1001):  # a write in flight
+            queued = asyncio.create_task(writes[write](state))
+            await asyncio.sleep(0)  # the write takes its connection
+            closing = asyncio.create_task(client.close())
+            await asyncio.sleep(0.2)
+        return await asyncio.gather(queued, closing, return_exceptions=True)
+
+    assert asyncio.run(scenario()) == [None, None]
+    reloaded = storage.Storage(path)
+    try:
+        assert reloaded.load_all()[1001].moisture == pytest.approx(0.4321)
+    finally:
+        reloaded.close()
