@@ -113,6 +113,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
+import aiohttp
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from discord import app_commands
@@ -2805,6 +2806,20 @@ def _configure_logging() -> None:
     _log.propagate = False
 
 
+def _is_shutdown_fallout(error: Exception) -> bool:
+    """Whether ``error`` is what a call in flight raises when shutdown closes its session.
+
+    Exactly three shapes, checked against the pinned versions (discord.py 2.7.1,
+    aiohttp 3.14): discord.py's own :class:`discord.HTTPException`, aiohttp's
+    :class:`aiohttp.ClientError` family, and the bare
+    ``RuntimeError("Session is closed")`` aiohttp raises for a request on a
+    session that is already closed. Nothing else counts.
+    """
+    if isinstance(error, discord.HTTPException | aiohttp.ClientError):
+        return True
+    return isinstance(error, RuntimeError) and str(error) == "Session is closed"
+
+
 async def _serve(token: str) -> None:
     """Run the client until Discord disconnects for good or SIGTERM/SIGINT arrives.
 
@@ -2836,12 +2851,14 @@ async def _serve(token: str) -> None:
             await asyncio.wait_for(serving, client.shutdown_time_left(SHUTDOWN_GATEWAY_SECONDS))
         except TimeoutError:
             _log.warning("Gateway task did not stop after close; cancelled it.")
-        except Exception as error:  # noqa: BLE001 — deliberate, see below
+        except Exception as error:
             # A signal during startup (login, setup_hook's command sync) closes
             # the HTTP session under a call still in flight, which then fails.
             # That failure is the shutdown's own doing, not a fault: log it and
-            # exit cleanly instead of with a traceback and a non-zero status.
-            _log.warning("Startup was interrupted by the shutdown (%s).", type(error).__name__)
+            # exit cleanly. Anything else is a genuine error and propagates.
+            if not _is_shutdown_fallout(error):
+                raise
+            _log.warning("Startup was interrupted by the shutdown.", exc_info=True)
     finally:
         stopping.cancel()
         await client.close()  # no-op after the first call

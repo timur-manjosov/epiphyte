@@ -308,8 +308,9 @@ def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
     child.send_signal(signal.SIGTERM)
     output, _ = child.communicate(timeout=10)
     assert child.returncode == 0, output
+    # Logged on purpose, with its traceback (exc_info) for the maintainer; what
+    # matters is that main() returned normally and the exit status is 0.
     assert "Startup was interrupted by the shutdown" in output
-    assert "Traceback" not in output
     assert "EXITED" in output
     assert _wal_is_empty(db)
 
@@ -365,3 +366,99 @@ def test_a_tick_cut_off_by_the_grace_period_logs_its_dropped_write(monkeypatch, 
         assert reloaded.load_all()[1001].moisture == pytest.approx(before)
     finally:
         reloaded.close()
+
+
+# --- which startup failures a shutdown may swallow (second review, R3) --------------
+
+_FAILURE_CHILD = textwrap.dedent(
+    """
+    import asyncio, os, sys
+    from unittest.mock import MagicMock
+    sys.path.insert(0, {root!r})
+    import aiohttp, discord, bot
+
+    def failure():
+        return {failure}
+
+    async def fake_start(token, *, reconnect=True):
+        if {when!r} == "at-once":
+            raise failure()
+        if {when!r} == "storage":
+            bot.client._open_storage({unopenable!r})
+        print("READY", flush=True)
+        while not bot.client.is_closed():
+            await asyncio.sleep(0.05)
+        raise failure()
+
+    bot.client.start = fake_start
+    os.environ[bot.TOKEN_ENV] = "not-a-real-token"
+    bot.main()
+    print("EXITED", flush=True)
+    """
+)
+
+
+def _run_failure(tmp_path: Path, failure: str, when: str) -> tuple[int, str]:
+    """Run bot.main() with a start() that fails as described; SIGTERM it once ready."""
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            _FAILURE_CHILD.format(
+                root=str(ROOT), failure=failure, when=when, unopenable=str(tmp_path / "no" / "such" / "x.db")
+            ),
+        ],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+    )
+    assert child.stdout is not None
+    lines: list[str] = []
+    for line in child.stdout:
+        lines.append(line)
+        if line.strip() == "READY":
+            child.send_signal(signal.SIGTERM)
+            break
+    rest, _ = child.communicate(timeout=15)
+    return child.returncode, "".join(lines) + rest
+
+
+_HTTP_500 = 'discord.HTTPException(MagicMock(status=500, reason="x"), "session closed")'
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        _HTTP_500,
+        'aiohttp.ClientConnectionError("connection closed")',
+        'RuntimeError("Session is closed")',
+    ],
+)
+def test_the_fallout_of_closing_the_session_is_swallowed_after_the_signal(tmp_path, failure) -> None:
+    code, output = _run_failure(tmp_path, failure, when="after-signal")
+    assert code == 0, output
+    assert "Startup was interrupted by the shutdown" in output
+    assert "EXITED" in output
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ['ValueError("a genuine bug")', 'RuntimeError("something else entirely")', 'KeyError("x")'],
+)
+def test_any_other_error_after_the_signal_is_reraised(tmp_path, failure) -> None:
+    code, output = _run_failure(tmp_path, failure, when="after-signal")
+    assert code != 0, output
+    assert "Traceback" in output
+    assert "EXITED" not in output
+
+
+def test_an_invalid_token_exits_non_zero_with_a_traceback(tmp_path) -> None:
+    code, output = _run_failure(
+        tmp_path, 'discord.LoginFailure("Improper token has been passed.")', when="at-once"
+    )
+    assert code != 0, output
+    assert "Traceback" in output and "LoginFailure" in output
+
+
+def test_a_database_that_cannot_be_opened_exits_non_zero(tmp_path) -> None:
+    code, output = _run_failure(tmp_path, _HTTP_500, when="storage")
+    assert code != 0, output
+    assert "Traceback" in output and "OperationalError" in output
