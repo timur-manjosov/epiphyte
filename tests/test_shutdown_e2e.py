@@ -213,3 +213,67 @@ def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, h
         assert reopened.load_all()[1001].moisture == pytest.approx(0.4242)
     finally:
         reopened.close()
+
+
+# --- a second SIGINT while main() waits for a busy worker (third review, N4) ---------
+
+_RENDER_CHILD = textwrap.dedent(
+    """
+    import asyncio, io, os, sys, time
+    sys.path.insert(0, {root!r})
+    import bot, render
+
+    def slow_render(*args, **kwargs):
+        time.sleep(20)  # a render still running in a worker thread
+        return io.BytesIO(b"png")
+
+    async def fake_start(token, *, reconnect=True):
+        bot.client._open_storage({db!r})
+        render.render = slow_render
+        state = bot.client._states[1001]
+        asyncio.create_task(bot.client._render_bytes(state.structure, 0.5))
+        await asyncio.sleep(0.2)
+        print("READY", flush=True)
+        while not bot.client.is_closed():
+            await asyncio.sleep(0.05)
+
+    bot.client.start = fake_start
+    os.environ[bot.TOKEN_ENV] = "not-a-real-token"
+    bot.main()
+    """
+)
+
+
+def test_a_second_sigint_while_waiting_for_a_worker_cannot_hold_the_exit(tmp_path) -> None:
+    """Ctrl-C twice: the second lands after the event loop is closed, while
+    main() waits for a busy render. It must not turn into a KeyboardInterrupt
+    that skips the bounded exit and leaves Python joining the thread for good."""
+    db = _restore("current_01ac108.sql", tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _RENDER_CHILD.format(root=str(ROOT), db=db)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+    )
+    assert child.stdout is not None
+    for line in child.stdout:
+        if line.strip() == "READY":
+            break
+    started = time.monotonic()
+    child.send_signal(signal.SIGINT)
+    lines: list[str] = []
+    for line in child.stdout:
+        lines.append(line)
+        if "Shut down cleanly." in line:
+            break
+    time.sleep(0.5)  # the loop is closed by now; main() is joining the worker
+    child.send_signal(signal.SIGINT)
+    try:
+        rest, _ = child.communicate(timeout=25)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        rest, _ = child.communicate()
+    elapsed = time.monotonic() - started
+    output = "".join(lines) + rest
+
+    assert elapsed <= BUDGET_SECONDS, f"shutdown took {elapsed:.2f} s\n{output}"
+    assert child.returncode == 0, output
+    assert "KeyboardInterrupt" not in output, output

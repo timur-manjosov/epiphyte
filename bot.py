@@ -302,6 +302,8 @@ SHUTDOWN_GATEWAY_SECONDS = 5.0
 #: Deadline for the process to exit. Worker threads still running then are not
 #: waited for (:func:`main` exits without joining them).
 SHUTDOWN_BUDGET_SECONDS = 6.0
+#: The signals that begin a shutdown: Docker's SIGTERM, and Ctrl-C.
+SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 #: Name prefix of the worker threads every ``asyncio.to_thread`` call runs on,
 #: so :func:`main` can tell them apart at exit.
 WORKER_THREAD_PREFIX = "epiphyte-worker"
@@ -3002,7 +3004,7 @@ async def _serve(token: str) -> None:
         client.note_shutdown_signal()
         stop.set()
 
-    for signum in (signal.SIGTERM, signal.SIGINT):
+    for signum in SHUTDOWN_SIGNALS:
         loop.add_signal_handler(signum, on_signal)
     # Deliberately not `async with client`: its exit awaits discord.py's own
     # closing task, which can sit in the 30 s websocket close timeout. login()
@@ -3061,9 +3063,25 @@ def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
                 loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.run_until_complete(loop.shutdown_asyncgens())
         finally:
+            if client._shutdown_started is not None:
+                _ignore_further_signals(loop)
             executor.shutdown(wait=False, cancel_futures=True)
             asyncio.set_event_loop(None)
             loop.close()
+
+
+def _ignore_further_signals(loop: asyncio.AbstractEventLoop) -> None:
+    """Ignore SIGTERM and SIGINT for the rest of a process that is shutting down.
+
+    ``loop.close()`` would otherwise put the defaults back, and a second Ctrl-C
+    while :func:`main` waits for a busy worker would raise KeyboardInterrupt
+    there: past the bounded exit, into an interpreter exit that joins the
+    worker for as long as it runs. A signal landing between the two calls below
+    raises that KeyboardInterrupt here instead, which :func:`main` catches.
+    """
+    for signum in SHUTDOWN_SIGNALS:
+        loop.remove_signal_handler(signum)
+        signal.signal(signum, signal.SIG_IGN)
 
 
 def _exit_within_budget(status: int) -> None:
@@ -3120,7 +3138,14 @@ def main() -> None:
         )
     _configure_logging()
     executor = ThreadPoolExecutor(thread_name_prefix=WORKER_THREAD_PREFIX)
-    _run_event_loop(token, executor)
+    try:
+        _run_event_loop(token, executor)
+    except KeyboardInterrupt:
+        # Ctrl-C before the loop was serving, or a second one in the instant
+        # _ignore_further_signals hands the signals over: only the latter is
+        # part of a shutdown, which then still ends the usual way.
+        if client._shutdown_started is None:
+            raise
     if client._shutdown_started is None:
         return
     failure = client.shutdown_failure()
