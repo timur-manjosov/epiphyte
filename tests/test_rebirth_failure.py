@@ -267,3 +267,55 @@ def test_a_watering_survives_the_clock_stepping_back_during_the_write(tmp_path) 
         _close(client)
     assert ticked.moisture == pytest.approx(moisture.decay(expected_moisture, NOW + 3600.0 - watered_at))
     assert _disk(path)[0] == ticked
+
+
+def test_a_cancelled_tick_write_that_still_commits_keeps_memory_and_disk_agreeing(tmp_path) -> None:
+    """Second review, R6: cancellation is not a failure.
+
+    Cancelling the task that awaits ``asyncio.to_thread(save_tick)`` does not stop
+    the worker thread; it goes on and commits. Memory has already counted the
+    tick, so memory and disk agree. Rolling memory back on cancellation, as on an
+    ordinary exception, would make them disagree the other way round, which is why
+    ``_store_tick`` deliberately does not.
+    """
+    client, path = _boot(tmp_path)
+    living = 1001
+    guild_storage = client._guild_storage(living)
+    assert guild_storage is not None
+    real_save_tick = guild_storage.save_tick
+    entered, release, committed = threading.Event(), threading.Event(), threading.Event()
+
+    def slow_save_tick(*args: object) -> None:
+        entered.set()
+        release.wait(5)
+        real_save_tick(*args)  # type: ignore[arg-type]
+        committed.set()
+
+    guild_storage.save_tick = slow_save_tick  # type: ignore[method-assign]
+    now = time.time()
+    year = structure.calendar_year(now)
+
+    async def scenario() -> None:
+        tick = asyncio.create_task(client.advance_life(living, now))
+        while not entered.is_set():
+            await asyncio.sleep(0.005)
+        tick.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tick
+        release.set()
+        while not committed.is_set():  # the thread finishes on its own
+            await asyncio.sleep(0.005)
+
+    try:
+        before = client._yearly.get(living, {}).get(year)
+        asyncio.run(scenario())
+        in_memory = client._yearly[living][year]
+    finally:
+        _close(client)
+    store = storage.Storage(path)
+    try:
+        on_disk = store.load_all_yearly_rings()[living][year]
+    finally:
+        store.close()
+    assert in_memory.ticks == (before.ticks if before else 0) + 1
+    assert on_disk == in_memory

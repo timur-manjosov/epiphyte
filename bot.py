@@ -1794,6 +1794,16 @@ class EpiphyteClient(discord.Client):
                 await asyncio.to_thread(
                     guild_storage.save_tick, state, year, moisture_value, wood_lost
                 )
+        # Deliberately Exception, not BaseException. On cancellation the worker
+        # thread is not stopped: it goes on and usually commits, and memory has
+        # already counted the tick, so the two agree; rolling back here would
+        # make memory one tick *behind* the disk. If the thread fails after a
+        # cancellation instead, memory is one tick ahead, but cancellation only
+        # happens while the process is ending: memory is discarded and the disk
+        # is authoritative at the next start. A success flag set by the thread
+        # cannot help either, because it is only known after the thread
+        # finishes, by which time the event loop may already be closed.
+        # (tests/test_rebirth_failure.py, test_a_cancelled_tick_write_...)
         except Exception:
             current_years = self._yearly.setdefault(state.guild_id, {})
             if year_before is None:
