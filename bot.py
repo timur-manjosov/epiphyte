@@ -3056,11 +3056,12 @@ def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
         loop.run_until_complete(_serve(token))
     finally:
         try:
-            pending = asyncio.all_tasks(loop)
+            pending = list(asyncio.all_tasks(loop))
             for task in pending:
                 task.cancel()
             if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                results = loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                _log_teardown_failures(pending, results)
             loop.run_until_complete(loop.shutdown_asyncgens())
         finally:
             if client._shutdown_started is not None:
@@ -3068,6 +3069,20 @@ def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
             executor.shutdown(wait=False, cancel_futures=True)
             asyncio.set_event_loop(None)
             loop.close()
+
+
+def _log_teardown_failures(tasks: list[asyncio.Task], results: list[object]) -> None:
+    """Log every task that raised something other than its cancellation at teardown.
+
+    ``asyncio.run`` reports these through the loop's exception handler; the
+    ``gather(..., return_exceptions=True)`` that replaces it here would
+    otherwise drop them without a trace.
+    """
+    for task, result in zip(tasks, results, strict=True):
+        if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+            _log.warning(
+                "Task %s failed while being cancelled at shutdown.", task.get_name(), exc_info=result
+            )
 
 
 def _ignore_further_signals(loop: asyncio.AbstractEventLoop) -> None:

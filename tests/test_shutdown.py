@@ -18,6 +18,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -625,3 +626,34 @@ def test_a_deadline_before_the_database_was_closed_exits_1(monkeypatch, tmp_path
         guild_storage.close()
     if client._storage is not None:
         client._storage.close()
+
+
+# --- errors raised while the loop's leftover tasks are cancelled (third review, N5) --
+
+
+def test_a_task_failing_while_cancelled_at_teardown_is_logged(monkeypatch) -> None:
+    monkeypatch.setattr(bot, "client", bot.EpiphyteClient())  # no shutdown under way
+    warnings: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append((args, kwargs)))
+
+    async def fails_when_cancelled() -> None:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            raise RuntimeError("teardown boom") from None
+
+    left_running: list[asyncio.Task] = []
+
+    async def serve(token: str) -> None:
+        left_running.append(asyncio.create_task(fails_when_cancelled(), name="fails-when-cancelled"))
+        left_running.append(asyncio.create_task(asyncio.sleep(3600), name="cancelled-quietly"))
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(bot, "_serve", serve)
+    with ThreadPoolExecutor() as executor:
+        bot._run_event_loop("not-a-real-token", executor)
+
+    assert len(warnings) == 1, warnings
+    args, kwargs = warnings[0]
+    assert "fails-when-cancelled" in args
+    assert isinstance(kwargs["exc_info"], RuntimeError)
