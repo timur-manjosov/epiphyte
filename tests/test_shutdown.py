@@ -106,7 +106,9 @@ def test_the_database_is_closed_before_the_gateway(monkeypatch, tmp_path) -> Non
 
 def test_the_shutdown_phases_nest_inside_one_budget() -> None:
     """Every phase is a deadline from the same start, in order, and the last one
-    leaves at least 3 s to Docker's SIGKILL at 10 s."""
+    leaves at least 3 s to Docker's SIGKILL at 10 s. The one wait a deadline
+    cannot cut, the final checkpoint's, still fits before the end together with
+    the HTTP close that follows a cut-off close()."""
     assert (
         bot.SHUTDOWN_TICK_GRACE_SECONDS
         < bot.SHUTDOWN_CLOSE_SECONDS
@@ -114,6 +116,10 @@ def test_the_shutdown_phases_nest_inside_one_budget() -> None:
         <= bot.SHUTDOWN_GATEWAY_SECONDS
         < bot.SHUTDOWN_BUDGET_SECONDS
         <= 7.0
+    )
+    assert (
+        bot.SHUTDOWN_CLOSE_SECONDS + bot.SHUTDOWN_CHECKPOINT_BUSY_SECONDS + bot.SHUTDOWN_HTTP_CLOSE_SECONDS
+        <= bot.SHUTDOWN_BUDGET_SECONDS
     )
 
 

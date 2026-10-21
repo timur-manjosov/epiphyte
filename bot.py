@@ -112,6 +112,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import aiohttp
 import discord
@@ -257,17 +258,28 @@ PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
 # --- the shutdown budget -------------------------------------------------------
 #
 # Docker sends SIGKILL ten seconds after SIGTERM. Every phase of a shutdown is a
-# deadline measured from the same instant, the start of the first close() (which
-# the signal triggers at once), so no phase can stack on top of another:
+# deadline measured from the same instant, the moment the signal handler runs
+# (or the first close(), when something other than a signal ends the bot), so
+# no phase can stack on top of another:
 #
-#   0.0 s  signal; close() begins
+#   0.0 s  signal received; close() begins
 #   <= 2.0 s  an in-flight tick has finished its current guild, or is left behind
 #   <= 4.5 s  close() is done: database closed and checkpointed, gateway closed
 #             (or abandoned; the database is closed before the gateway either way)
-#   <= 5.0 s  on that abandoned path, the HTTP session is closed too
-#   <= 5.0 s  the gateway task has returned, or is cancelled
+#   <= 5.0 s  ... except for the one wait the deadline cannot cut: the final
+#             checkpoint is a synchronous call on the event loop, and begun just
+#             before 4.5 s it may wait SHUTDOWN_CHECKPOINT_BUSY_SECONDS for
+#             another process's reader before giving up
+#   <= 5.5 s  on the abandoned path, the HTTP session is closed too
+#   <= 5.5 s  the gateway task has returned, or is cancelled (its own deadline
+#             has passed by then, so it is not waited for)
 #   <= 6.0 s  the process has exited, even if a worker thread (a render) is still
 #             busy: see main(). The database is closed by then, so no write is cut.
+#
+# No other call on the shutdown path blocks the loop on a lock: closing a guild
+# connection never checkpoints (the shared connection is still open), and closing
+# the shared one last checkpoints without waiting for anyone, so it costs only
+# the I/O of whatever the explicit checkpoint could not fold back.
 #
 # 6 s worst case leaves 4 s of margin to Docker's SIGKILL.
 
@@ -281,6 +293,10 @@ SHUTDOWN_CLOSE_SECONDS = 4.5
 #: How long the HTTP session gets to close when the deadline above cut off
 #: discord.py's own close, which would have closed it.
 SHUTDOWN_HTTP_CLOSE_SECONDS = 0.5
+#: How long the final WAL checkpoint may wait for another connection's read
+#: transaction (a backup, a pre-deploy check) before it gives up. SQLite's own
+#: default is five seconds, a wait no asyncio deadline can interrupt.
+SHUTDOWN_CHECKPOINT_BUSY_SECONDS = 0.5
 #: Deadline for the gateway task to return after close().
 SHUTDOWN_GATEWAY_SECONDS = 5.0
 #: Deadline for the process to exit. Worker threads still running then are not
@@ -892,6 +908,11 @@ class EpiphyteClient(discord.Client):
         #: ``time.monotonic()`` when :meth:`close` began; every shutdown phase is
         #: a deadline from this instant (see "the shutdown budget" above).
         self._shutdown_started: float | None = None
+        #: How the final WAL checkpoint ended: ``"clean"`` (folded back and
+        #: truncated), ``"busy"`` (another connection kept it from finishing)
+        #: or ``"failed"`` (it raised). ``None`` until :meth:`_close_storage`
+        #: has run, or when there was no database to close.
+        self._final_checkpoint: Literal["clean", "busy", "failed"] | None = None
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -986,13 +1007,25 @@ class EpiphyteClient(discord.Client):
         if self._shut_down:
             return
         self._shut_down = True
-        self._shutdown_started = time.monotonic()
+        self.note_shutdown_signal()  # a no-op when the signal already started the clock
         try:
-            async with asyncio.timeout(SHUTDOWN_CLOSE_SECONDS):
+            async with asyncio.timeout(self.shutdown_time_left(SHUTDOWN_CLOSE_SECONDS)):
                 await self._shut_down_in_order()
         except TimeoutError:
             _log.warning("Shutdown did not finish within %s s; exiting anyway.", SHUTDOWN_CLOSE_SECONDS)
             await self._close_http()
+
+    def note_shutdown_signal(self) -> None:
+        """Start the shutdown clock now, unless it is already running.
+
+        Called from the signal handler, so every deadline counts from the moment
+        the signal reached the event loop rather than from whenever
+        :meth:`close` got to run. ``time.monotonic()`` is the clock
+        ``loop.time()`` reads, and unlike the loop it still works in
+        :func:`main` once the loop is closed.
+        """
+        if self._shutdown_started is None:
+            self._shutdown_started = time.monotonic()
 
     def shutdown_time_left(self, deadline: float) -> float:
         """Seconds until ``deadline`` (measured from the start of shutdown), at least 0.
@@ -1031,7 +1064,10 @@ class EpiphyteClient(discord.Client):
             _log.warning("Shutting down with a metabolic tick still running.")
         await self._close_storage()
         await super().close()
-        _log.info("Shut down cleanly.")
+        if self._final_checkpoint in (None, "clean"):
+            _log.info("Shut down cleanly.")
+        else:
+            _log.info("Shut down; the database's WAL was not folded back (see above).")
 
     async def _close_storage(self) -> None:
         """Detach the database, close every connection under its lock, checkpoint the WAL.
@@ -1049,12 +1085,38 @@ class EpiphyteClient(discord.Client):
         self._guild_storages.clear()
         if self._storage is not None:
             async with self._db_lock:
-                try:
-                    self._storage.checkpoint()
-                except sqlite3.OperationalError:
-                    _log.exception("WAL checkpoint at shutdown failed; the WAL is replayed on next start.")
+                self._final_checkpoint = self._checkpoint(self._storage)
                 self._storage.close()
             self._storage = None
+
+    @staticmethod
+    def _checkpoint(shared: storage.Storage) -> Literal["clean", "busy", "failed"]:
+        """Run the final WAL checkpoint, bounded, and log anything short of success.
+
+        Synchronous on purpose: the connection is about to be closed on this
+        thread, and the wait is bounded by :data:`SHUTDOWN_CHECKPOINT_BUSY_SECONDS`
+        instead (see "the shutdown budget"). Either failure leaves every commit
+        durable in the WAL, which SQLite folds back on the next open.
+        """
+        try:
+            result = shared.checkpoint(SHUTDOWN_CHECKPOINT_BUSY_SECONDS)
+        except sqlite3.OperationalError:
+            _log.exception(
+                "Final WAL checkpoint failed; every commit is durable in the WAL "
+                "and is folded back on the next start."
+            )
+            return "failed"
+        if result.busy:
+            _log.warning(
+                "Final WAL checkpoint could not finish: another connection was still reading "
+                "after %s s (%d of %d WAL frames copied back). Every commit is durable in the "
+                "WAL and is folded back on the next start.",
+                SHUTDOWN_CHECKPOINT_BUSY_SECONDS,
+                result.checkpointed_frames,
+                result.log_frames,
+            )
+            return "busy"
+        return "clean"
 
     # --- state ---------------------------------------------------------------
     #
@@ -2891,8 +2953,13 @@ async def _serve(token: str) -> None:
     """
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
+
+    def on_signal() -> None:
+        client.note_shutdown_signal()
+        stop.set()
+
     for signum in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(signum, stop.set)
+        loop.add_signal_handler(signum, on_signal)
     # Deliberately not `async with client`: its exit awaits discord.py's own
     # closing task, which can sit in the 30 s websocket close timeout. login()
     # does the loop setup that `async with` would have done.

@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+import storage
 from test_persistence import _restore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,3 +113,103 @@ def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(
     assert "Unclosed connector" not in output, output
     wal = Path(db + "-wal")
     assert not wal.exists() or wal.stat().st_size == 0
+
+
+# --- an external reader holds the database during shutdown (third review, M1) -------
+
+_READER_CHILD = textwrap.dedent(
+    """
+    import dataclasses, os, sys, time, asyncio
+    sys.path.insert(0, {root!r})
+    import bot
+
+    async def hold_a_guild_lock(seconds):
+        # A write still running when shutdown begins: close() has to wait for
+        # this guild's lock until `seconds` after the signal.
+        async with bot.client._guild_db_lock(1002):
+            print("LOCKED", flush=True)
+            while bot.client._shutdown_started is None or (
+                time.monotonic() < bot.client._shutdown_started + seconds
+            ):
+                await asyncio.sleep(0.01)
+
+    async def fake_start(token, *, reconnect=True):
+        bot.client._open_storage({db!r})
+        state = bot.client._states[1001]
+        await bot.client._store(dataclasses.replace(state, moisture=0.4242))  # frames in the WAL
+        bot.client._guild_storage(1002)  # a second guild connection close() must take in turn
+        if {hold_seconds!r}:
+            asyncio.create_task(hold_a_guild_lock({hold_seconds!r}))
+            await asyncio.sleep(0.05)
+        print("READY", flush=True)
+        while not bot.client.is_closed():
+            await asyncio.sleep(0.05)
+
+    bot.client.start = fake_start
+    os.environ[bot.TOKEN_ENV] = "not-a-real-token"
+    bot.main()
+    """
+)
+
+_READER = textwrap.dedent(
+    """
+    import sqlite3, sys, time
+    connection = sqlite3.connect(sys.argv[1], isolation_level=None)
+    connection.execute("BEGIN")
+    connection.execute("SELECT count(*) FROM plant_state").fetchone()
+    print("HOLDING", flush=True)
+    time.sleep(60)
+    """
+)
+
+#: Asserted ceiling from SIGTERM to process exit with an external reader present.
+READER_BUDGET_SECONDS = 6.5
+
+
+@pytest.mark.parametrize(
+    "hold_seconds",
+    [
+        0.0,  # the shutdown reaches the checkpoint at once
+        4.2,  # the checkpoint starts only after a long wait for a guild's lock
+    ],
+)
+def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, hold_seconds: float) -> None:
+    """A backup or a pre-deploy check reading the database while the bot stops
+    blocks the final TRUNCATE checkpoint. The checkpoint gives up within its
+    own short busy timeout, says so, and does not claim a clean shutdown; the
+    data stays durable in the WAL and is there on the next start."""
+    db = _restore("current_01ac108.sql", tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-c", _READER_CHILD.format(root=str(ROOT), db=db, hold_seconds=hold_seconds)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+    )
+    assert child.stdout is not None
+    for line in child.stdout:
+        if line.strip() == "READY":
+            break
+    # The reader starts only now, so its snapshot includes the bot's frames.
+    reader = subprocess.Popen([sys.executable, "-c", _READER, db], stdout=subprocess.PIPE, text=True)
+    try:
+        assert reader.stdout is not None
+        assert reader.stdout.readline().strip() == "HOLDING"
+        started = time.monotonic()
+        child.send_signal(signal.SIGTERM)
+        try:
+            output, _ = child.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            output, _ = child.communicate()
+        elapsed = time.monotonic() - started
+    finally:
+        reader.kill()
+        reader.wait()
+
+    assert elapsed <= READER_BUDGET_SECONDS, f"shutdown took {elapsed:.2f} s\n{output}"
+    assert "Final WAL checkpoint could not finish" in output, output
+    assert "Shut down cleanly." not in output, output
+    reopened = storage.Storage(db)
+    try:
+        assert reopened._connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert reopened.load_all()[1001].moisture == pytest.approx(0.4242)
+    finally:
+        reopened.close()

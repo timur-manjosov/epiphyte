@@ -140,6 +140,18 @@ class GuildState:
     channel_unreachable_since: float | None = None
 
 
+@dataclass(frozen=True)
+class CheckpointResult:
+    """The row ``PRAGMA wal_checkpoint`` returns: ``(busy, log, checkpointed)``."""
+
+    #: True if another connection kept the checkpoint from finishing.
+    busy: bool
+    #: Frames in the WAL when the checkpoint ran (0 once it was truncated).
+    log_frames: int
+    #: Of those, how many were copied back into the main file.
+    checkpointed_frames: int
+
+
 class UnreadableBodyError(ValueError):
     """A stored body could not be turned back into a valid :class:`structure.Structure`.
 
@@ -837,14 +849,25 @@ class Storage:
         """
         self._connection.execute("VACUUM")
 
-    def checkpoint(self) -> None:
+    def checkpoint(self, busy_timeout: float) -> CheckpointResult:
         """Fold the whole WAL back into the main file and truncate it to zero bytes.
 
         Run once at a clean shutdown, so a stopped bot leaves one self-contained
         file behind. Committed data is durable without it; SQLite replays the
         WAL on the next open either way.
+
+        A TRUNCATE checkpoint has to wait until no other connection is reading
+        the WAL, for example a backup or a pre-deploy check in another process.
+        It waits at most ``busy_timeout`` seconds for that, instead of the
+        connection's default five, and then gives up: SQLite does not raise
+        then but reports ``busy`` in the returned row. The timeout stays set on
+        this connection, which is about to be closed anyway.
         """
-        self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._connection.execute(f"PRAGMA busy_timeout = {round(busy_timeout * 1000)}")
+        busy, log_frames, checkpointed_frames = self._connection.execute(
+            "PRAGMA wal_checkpoint(TRUNCATE)"
+        ).fetchone()
+        return CheckpointResult(bool(busy), log_frames, checkpointed_frames)
 
     def close(self) -> None:
         """Close the underlying database connection."""
