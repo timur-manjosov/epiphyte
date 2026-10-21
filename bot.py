@@ -1057,6 +1057,23 @@ class EpiphyteClient(discord.Client):
             self._storage = None
 
     # --- state ---------------------------------------------------------------
+    #
+    # Lock order. Every path takes its locks in this order and never the other
+    # way round, so no cycle can form:
+    #
+    #   _tick_lock (one, process-wide; a whole metabolic tick, and close())
+    #     -> _message_lock(guild)   living message I/O, and the rebirth step
+    #       -> _rebirth_lock(guild) the rebirth step, and the presence writers
+    #         -> _guild_db_lock(guild)  every write on that guild's connection
+    #   _db_lock (one; the shared connection: VACUUM, and close()'s checkpoint),
+    #     only ever taken with no guild lock held.
+    #
+    # Who takes what: the rebirth step takes message -> rebirth -> guild DB;
+    # presence writers rebirth -> guild DB; refresh, re-anchor and rebind
+    # message -> guild DB; a watering only guild DB; close() the tick lock, then
+    # each guild DB lock in turn, then _db_lock. Nothing takes the message lock
+    # while holding the rebirth or a guild DB lock, and nothing takes the
+    # rebirth lock while holding a guild DB lock.
 
     def _message_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's living-message lock, creating it on first use.
@@ -1705,6 +1722,14 @@ class EpiphyteClient(discord.Client):
         during the write (the in-memory state object changed), its moisture and
         timestamp are folded into the successor here, exactly as the disk will
         have them once its own UPDATE follows.
+
+        One accepted cost of holding the message lock: while a refresh or
+        re-anchor of this guild's living message is rendering and talking to
+        Discord, the rebirth waits for it, and this guild's presence writers
+        then wait behind the rebirth. That delays, for the length of one message
+        edit, the crowd updates of the one guild whose plant is being reborn,
+        three ticks after its death; no event is lost, other guilds are not
+        affected, and the lock order (see "Lock order" above) admits no cycle.
 
         Raises
         ------
