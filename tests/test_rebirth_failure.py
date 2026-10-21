@@ -18,7 +18,9 @@ import time
 import pytest
 
 import bot
+import moisture
 import storage
+import structure
 from test_persistence import _restore
 
 DEAD = 1003  # the fixture's dead plant
@@ -105,7 +107,11 @@ def test_a_failed_rebirth_changes_nothing_and_the_next_tick_retries(tmp_path) ->
 
 def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_dead(tmp_path) -> None:
     """A message landing while the successor is being written waters the successor
-    and joins the successor's crowd. Memory and disk agree afterwards."""
+    and joins the successor's crowd. Memory and disk agree afterwards.
+
+    A guard, not a proof of the D1 fix: this succeeding case also passed with the
+    old memory-first order. The failing-write case below is the one that does not.
+    """
     client, path = _boot(tmp_path)
     guild_storage = client._guild_storage(DEAD)
     assert guild_storage is not None
@@ -170,3 +176,94 @@ def test_a_failed_tick_write_does_not_count_the_tick_in_memory(tmp_path) -> None
         assert store.load_all_yearly_rings().get(living, {}) == before
     finally:
         store.close()
+
+
+def _water_during_write(
+    client: bot.EpiphyteClient, watered_at: float, fail: bool
+) -> None:
+    """Run the dead plant's rebirth tick, landing a message while its write is in
+    progress; the write itself succeeds or, with ``fail``, raises afterwards."""
+    guild_storage = client._guild_storage(DEAD)
+    assert guild_storage is not None
+    real_rebirth = guild_storage.rebirth
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(state: storage.GuildState) -> None:
+        entered.set()
+        release.wait(5)
+        if fail:
+            raise sqlite3.OperationalError("database is locked")
+        real_rebirth(state)
+
+    guild_storage.rebirth = slow  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        rebirth = asyncio.create_task(client.advance_life(DEAD, NOW))
+        while not entered.is_set():
+            await asyncio.sleep(0.005)
+        message = asyncio.create_task(client.water_plant(DEAD, 9_000_600, watered_at))
+        await asyncio.sleep(0.05)
+        release.set()
+        try:
+            await rebirth
+        except sqlite3.OperationalError:
+            assert fail
+        await message
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        guild_storage.rebirth = real_rebirth  # type: ignore[method-assign]
+
+
+def test_a_watering_during_a_failed_rebirth_write_leaves_memory_and_disk_agreeing(tmp_path) -> None:
+    """The case that separates disk-first from memory-first (review round 2, R8).
+
+    Memory-first put the successor in memory before the write; the watering then
+    landed on the successor in memory but, once the rebirth's transaction rolled
+    back, on the dead plant's row on disk. This test fails on the commit before the
+    D1 fix for exactly that reason. Disk-first leaves both on the dead plant, both
+    with the watering, and the retry carries the watering into the successor.
+    """
+    client, path = _boot(tmp_path)
+    watered_at = NOW + 1.0
+    try:
+        _water_during_write(client, watered_at, fail=True)
+        in_memory = client._states[DEAD]
+        assert structure.is_dead(in_memory.structure)
+        assert in_memory.last_update == watered_at
+        assert _disk(path)[0] == in_memory
+
+        asyncio.run(client.advance_life(DEAD, NOW + 3600.0))  # the retry
+        reborn = client._states[DEAD]
+    finally:
+        _close(client)
+    assert reborn.structure.generation == 2
+    assert reborn.moisture == pytest.approx(moisture.decay(in_memory.moisture, NOW + 3600.0 - watered_at))
+    assert _disk(path)[0] == reborn
+
+
+def test_a_watering_survives_the_clock_stepping_back_during_the_write(tmp_path) -> None:
+    """R4: a watering stamped *earlier* than the tick (an NTP step backwards) is
+    still adopted into the successor, in memory and on disk, and still there after
+    the next tick."""
+    client, path = _boot(tmp_path)
+    watered_at = NOW - 1800.0  # the clock went back half an hour mid-write
+    try:
+        before = client._states[DEAD]
+        expected_moisture = moisture.water(
+            moisture.decay(before.moisture, watered_at - before.last_update), moisture.DEFAULT_WATER_AMOUNT
+        )
+        _water_during_write(client, watered_at, fail=False)
+        reborn = client._states[DEAD]
+        assert reborn.structure.generation == 2
+        assert reborn.last_update == watered_at
+        assert reborn.moisture == pytest.approx(expected_moisture)
+        assert _disk(path)[0] == reborn
+
+        asyncio.run(client.advance_life(DEAD, NOW + 3600.0))  # the next, ordinary tick
+        ticked = client._states[DEAD]
+    finally:
+        _close(client)
+    assert ticked.moisture == pytest.approx(moisture.decay(expected_moisture, NOW + 3600.0 - watered_at))
+    assert _disk(path)[0] == ticked

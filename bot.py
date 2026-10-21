@@ -1702,8 +1702,9 @@ class EpiphyteClient(discord.Client):
         (re-anchoring, refreshing and rebinding the living message), so none of
         them can write the dead plant back over the successor. A watering, which
         only ever writes the moisture column, is not held back: if one lands
-        during the write, its newer moisture is folded into the successor here,
-        exactly as the disk will have it once its own write follows.
+        during the write (the in-memory state object changed), its moisture and
+        timestamp are folded into the successor here, exactly as the disk will
+        have them once its own UPDATE follows.
 
         Raises
         ------
@@ -1725,7 +1726,14 @@ class EpiphyteClient(discord.Client):
                 async with self._guild_db_lock(guild_id):
                     await asyncio.to_thread(guild_storage.rebirth, reborn)
             watered = self._states[guild_id]
-            if watered.last_update > reborn.last_update:
+            if watered is not latest:
+                # The only writer that can replace this guild's state while the
+                # message and rebirth locks are held is a watering (moisture and
+                # last_update only, and its UPDATE reaches the disk right after
+                # this transaction). Adopt exactly what it stored, whatever its
+                # timestamp says: comparing times would drop a watering stamped
+                # earlier than the tick after a clock step backwards, while the
+                # disk kept it.
                 reborn = replace(reborn, moisture=watered.moisture, last_update=watered.last_update)
             self._states[guild_id] = reborn
             self._forget_generation(guild_id)
