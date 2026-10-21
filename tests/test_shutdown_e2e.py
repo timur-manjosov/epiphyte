@@ -25,6 +25,8 @@ import textwrap
 import time
 from pathlib import Path
 
+import pytest
+
 from test_persistence import _restore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,8 +61,9 @@ _CHILD = textwrap.dedent(
         bot.client.advance_life = slow_advance
         render.render = slow_render
         asyncio.create_task(bot.client.metabolic_tick())
-        state = bot.client._states[1001]
-        asyncio.create_task(bot.client._render_bytes(state.structure, 0.5))
+        if {render_in_flight!r}:
+            state = bot.client._states[1001]
+            asyncio.create_task(bot.client._render_bytes(state.structure, 0.5))
         await asyncio.sleep(0.2)  # let both get going
         print("READY", flush=True)
         while not bot.client.is_closed():
@@ -73,10 +76,20 @@ _CHILD = textwrap.dedent(
 )
 
 
-def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(tmp_path) -> None:
+@pytest.mark.parametrize(
+    "render_in_flight",
+    [
+        True,  # the worst case: exit has to leave a busy worker thread behind
+        False,  # nothing left behind: the interpreter exits normally, finalizers run,
+        # and an unclosed aiohttp session would be reported on stderr
+    ],
+)
+def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(
+    tmp_path, render_in_flight: bool
+) -> None:
     db = _restore("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
-        [sys.executable, "-c", _CHILD.format(root=str(ROOT), db=db)],
+        [sys.executable, "-c", _CHILD.format(root=str(ROOT), db=db, render_in_flight=render_in_flight)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
     )
     assert child.stdout is not None
@@ -95,5 +108,7 @@ def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(t
     assert child.returncode == 0, output
     assert elapsed <= BUDGET_SECONDS, f"shutdown took {elapsed:.2f} s\n{output}"
     assert "GATEWAY-CLOSE database_closed=True" in output, output
+    assert "Unclosed client session" not in output, output
+    assert "Unclosed connector" not in output, output
     wal = Path(db + "-wal")
     assert not wal.exists() or wal.stat().st_size == 0

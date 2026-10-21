@@ -975,8 +975,10 @@ class EpiphyteClient(discord.Client):
            to discord.py's 30 s websocket close timeout on an unresponsive
            gateway, and nothing the database needs depends on it.
 
-        All of it must finish by :data:`SHUTDOWN_CLOSE_SECONDS`; if it does not,
-        that is logged and shutdown carries on. The whole budget, and why it ends well inside Docker's ten
+        All of it must finish by :data:`SHUTDOWN_CLOSE_SECONDS`. If it does not,
+        that is logged and the HTTP session discord.py's close would have closed
+        is closed here instead (:meth:`_close_http`), so nothing leaks. The
+        whole budget, and why it ends well inside Docker's ten
         seconds, is laid out next to the constants. Committed transactions are
         durable at any point regardless (WAL, ``synchronous=FULL``). Only the
         first call does anything; later ones return at once.
@@ -990,6 +992,7 @@ class EpiphyteClient(discord.Client):
                 await self._shut_down_in_order()
         except TimeoutError:
             _log.warning("Shutdown did not finish within %s s; exiting anyway.", SHUTDOWN_CLOSE_SECONDS)
+            await self._close_http()
 
     def shutdown_time_left(self, deadline: float) -> float:
         """Seconds until ``deadline`` (measured from the start of shutdown), at least 0.
@@ -999,6 +1002,20 @@ class EpiphyteClient(discord.Client):
         if self._shutdown_started is None:
             return deadline
         return max(0.0, self._shutdown_started + deadline - time.monotonic())
+
+    async def _close_http(self) -> None:
+        """Close discord.py's HTTP session when its own close was cut off.
+
+        :meth:`close`'s deadline cancels discord.py's close while it waits on
+        the gateway, before it reaches ``self.http.close()``. Without this the
+        aiohttp session and its connector stay open and are reported as
+        unclosed when the interpreter exits. Bounded by
+        :data:`SHUTDOWN_HTTP_CLOSE_SECONDS`, which the budget reserves for it.
+        """
+        try:
+            await asyncio.wait_for(self.http.close(), SHUTDOWN_HTTP_CLOSE_SECONDS)
+        except (TimeoutError, aiohttp.ClientError, OSError) as error:
+            _log.warning("Could not close the HTTP session at shutdown (%s).", type(error).__name__)
 
     async def _shut_down_in_order(self) -> None:
         """Steps 1 to 4 of :meth:`close`, without the deadline around them."""
