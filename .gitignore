@@ -16,6 +16,12 @@ env/
 # WAL-Sidecar-Dateien (ab Phase mit Storage-Wartung): *.db-wal, *.db-shm, ...
 *.db-*
 *.sqlite3-*
+# The live database directory: database, WAL files, backups and any manual copies
+data/
+*.sqlite
+*.sqlite-*
+# backup.py temp files and their SQLite sidecars (.<name>.<random>.tmp, -journal, -wal, -shm)
+.*.tmp*
 
 # Hypothesis example database (dev only)
 .hypothesis/
