@@ -70,7 +70,7 @@ def record(
 def transitions(before: structure.Structure, after: structure.Structure, lost: int) -> list[str]:
     """Read edges of one main-organism tick. Bloom is the stored latch, not today's weather."""
     kinds = []
-    if len(before.nodes) == 1 and len(after.nodes) > 1:
+    if structure.is_germ(before) and len(after.nodes) > 1:
         kinds.append("first_growth")
     if after.stats.in_bloom and not before.stats.in_bloom:
         kinds.append("flowering")
@@ -192,7 +192,8 @@ def prepare(snapshot: Source, plant: structure.Structure, at: float, kind: str) 
             raise HistoryError("Invalid portrait")
         image.load()
     params = json.dumps({
-        "origin": "offline_capture", "renderer": "nord/85070cc", "pillow": PIL.__version__,
+        "origin": "offline_capture" if kind == "baseline" else "succession_capture",
+        "renderer": "nord/85070cc", "pillow": PIL.__version__,
         "genome": "structure.genome_from_seed/85070cc", "size": [render.WIDTH, render.HEIGHT],
         "step": plant.step_count, "seed": plant.seed,
         "captured_at": at, "sample": snapshot.sample, "last_update": snapshot.updated,
@@ -232,6 +233,8 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
         return False
     expected = origins[0][0] if origins else 0
     current: int | None = None
+    predecessor: int | None = None
+    origin_step = 0
     if not origins or (origins[0][2] == "germination" and expected != 1):
         raise HistoryError("Missing origin of lineage")
     for gen, step, event, event_seed, at, version in origins:
@@ -240,6 +243,7 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
         if event == "succession":
             if current != event_seed or archived.pop((gen, "final"), None) != (event_seed, step, at):
                 raise HistoryError("Missing predecessor")
+            predecessor = current
             current = None
             expected += 1
         else:
@@ -247,7 +251,14 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
                 raise HistoryError("Invalid life origin")
             if event == "baseline" and archived.pop((gen, event), None) != (event_seed, step, at):
                 raise HistoryError("Missing historical baseline")
+            if predecessor is not None and (
+                event != "germination" or structure.mutate(predecessor) != event_seed
+            ):
+                raise HistoryError("Unexpected successor")
+            origin_step = step
             current = event_seed
+    if origin_step > plant.step_count or (predecessor is not None and plant.parent_seed != predecessor):
+        raise HistoryError("Inconsistent live body")
     if archived or current != seed or expected != generation:
         raise HistoryError("Current generation has no matching history")
     return True

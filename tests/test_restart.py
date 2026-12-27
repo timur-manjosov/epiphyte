@@ -7,7 +7,7 @@
   exactly what the second one loads.
 * The database this version leaves behind is then read by the *previous*
   version's own ``storage.py`` (checked out from git at ``01ac108``), which is
-  the rollback guarantee: rolling the image back needs no migration.
+  evidence of file compatibility only. An older writer cannot preserve Firstlight history.
 
 Discord is never contacted: ``client.start`` is replaced by a stand-in that does
 what a connected bot would do with the time — tick and water — and then waits

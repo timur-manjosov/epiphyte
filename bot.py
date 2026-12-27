@@ -1886,7 +1886,7 @@ class EpiphyteClient(discord.Client):
             cancelled = False
             if guild_storage is not None:
                 async with self._guild_db_lock(guild_id):
-                    cancelled = await _finish_write(lambda: guild_storage.rebirth(reborn))
+                    cancelled = await _finish_write(lambda: guild_storage.rebirth(reborn, now))
             watered = self._states[guild_id]
             if watered is not latest:
                 # The only writer that can replace this guild's state while the
@@ -1927,11 +1927,13 @@ class EpiphyteClient(discord.Client):
         )
 
     async def _store_tick(
-        self, guild: int, before: structure.Structure, grown: structure.Structure,
+        self, guild: int, before: structure.Structure, grown: structure.Structure | None,
         now: float, moisture_value: float, wood_lost: int,
     ) -> None:
         """Publish the new body and year only once their events have committed.
 
+        A missing grown body means a dead-phase countdown with no growth or
+        annual entry. Keep its counter on disk and in memory together too.
         A full-row delivery write may otherwise leak a failed tick. The message
         lock excludes it. A concurrent watering only changes the sample, so
         adopt that sample exactly as in the succession path.
@@ -1943,21 +1945,27 @@ class EpiphyteClient(discord.Client):
             if latest.structure is not before:
                 raise RuntimeError("Plant changed during a tick")
             state = replace(
-                latest, structure=grown, moisture=moisture.decay(latest.moisture, now - latest.last_update),
-                last_update=now, dead_ticks=0,
+                latest, structure=before if grown is None else grown,
+                moisture=moisture.decay(latest.moisture, now - latest.last_update),
+                last_update=max(now, latest.last_update),
+                dead_ticks=latest.dead_ticks + 1 if grown is None else 0,
             )
             store = self._guild_storage(guild)
             cancelled = False
             if store is not None:
                 async with self._guild_db_lock(guild):
-                    cancelled = await _finish_write(
-                        lambda: store.save_tick(state, year, moisture_value, wood_lost, before)
-                    )
+                    if grown is None:
+                        cancelled = await _finish_write(lambda: store.save(state))
+                    else:
+                        cancelled = await _finish_write(
+                            lambda: store.save_tick(state, year, moisture_value, wood_lost, before, now)
+                        )
             watered = self._states[guild]
             if watered is not latest:
                 state = replace(state, moisture=watered.moisture, last_update=watered.last_update)
             self._states[guild] = state
-            self._fold_year(guild, year, moisture_value, wood_lost)
+            if grown is not None:
+                self._fold_year(guild, year, moisture_value, wood_lost)
             if cancelled:
                 raise asyncio.CancelledError
 
@@ -2096,7 +2104,7 @@ class EpiphyteClient(discord.Client):
                 await self._store_rebirth(guild_id, structure.germinate_successor(state.structure), now)
                 await self._reclaim_after_reseed()
             else:
-                await self._store(replace(state, moisture=current, last_update=now, dead_ticks=dead_ticks))
+                await self._store_tick(guild_id, state.structure, None, now, current, 0)
             return
 
         genome = structure.genome_from_seed(state.structure.seed)
@@ -2904,7 +2912,8 @@ async def epiphyte_channel(
             "🌱 This server doesn't have a plant yet. Starting one here creates "
             "**one permanent plant tied to this server's id** — every message sent "
             "anywhere in the server waters it, and it grows into a shape drawn from "
-            "its own history over time.\n\n"
+            "its own history over time. The bot keeps earlier plants, their portraits, "
+            "yearly rings and major life events with this server.\n\n"
             "Kicking the bot and re-inviting it later does **not** reset it: the "
             "state lives independently of the bot's membership, so the plant just "
             "picks up where it left off. There is deliberately no delete or reset "

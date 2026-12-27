@@ -296,10 +296,10 @@ def test_cancelled_rebirth_publishes_worker_commit_before_unlock(tmp_path, monke
     real = store.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def wait(state):
+    def wait(state, at):
         entered.set()
         assert release.wait(5)
-        real(state)
+        real(state, at)
 
     monkeypatch.setattr(store, "rebirth", wait)
 
@@ -342,4 +342,53 @@ def test_failed_founder_keeps_the_guild_available(tmp_path):
     store._connection.execute("DROP TRIGGER fail")
     assert asyncio.run(client.germinate_plant(1, 2, NOW))
     assert _events(store) == [("germination", 1, 0, None)]
+    asyncio.run(client._close_storage())
+
+
+def test_backup_cannot_replace_the_databases_own_sidecars(tmp_path):
+    path = Path(_restore("legacy_phase7.sql", tmp_path))
+    for suffix in ["", "-wal", "-shm", "-journal"]:
+        with pytest.raises(ValueError, match="separate"):
+            baseline.capture(path, Path(str(path) + suffix))
+    backup.verify(path)
+
+
+def test_later_sample_never_becomes_a_fictitious_observation_time(tmp_path):
+    client = bot.EpiphyteClient()
+    client._open_storage(_captured("current_01ac108.sql", tmp_path))
+    guild = 1003
+    store = client._guild_storage(guild)
+    later = replace(client.state(guild), last_update=NOW + 90)
+    asyncio.run(client._store(later))
+    asyncio.run(client.advance_life(guild, NOW))
+    assert client.state(guild) == store.load_all()[guild]
+    assert client.state(guild).last_update == NOW + 90
+    db = store._connection
+    params = json.loads(db.execute(
+        "SELECT parameters FROM plant_portrait WHERE guild_id=1003 AND kind='final'"
+    ).fetchone()[0])
+    assert params["captured_at"] == NOW and params["last_update"] == NOW + 90
+    assert params["origin"] == "succession_capture"
+    observations = db.execute(
+        "SELECT observed_at FROM life_event WHERE guild_id=1003 AND kind IN ('germination','succession')"
+    )
+    assert [row[0] for row in observations] == [NOW, NOW]
+    asyncio.run(client._close_storage())
+
+
+def test_failed_dead_phase_countdown_cannot_hasten_succession(tmp_path):
+    client = bot.EpiphyteClient()
+    client._open_storage(_captured("current_01ac108.sql", tmp_path))
+    store = client._guild_storage(1003)
+    state = replace(client.state(1003), dead_ticks=1)
+    asyncio.run(client._store(state))
+    store._connection.execute("""CREATE TEMP TRIGGER fail BEFORE UPDATE ON plant_state
+                                 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+    with pytest.raises(sqlite3.IntegrityError):
+        asyncio.run(client.advance_life(1003, NOW))
+    assert state == client.state(1003) == store.load_all()[1003]
+    store._connection.execute("DROP TRIGGER fail")
+    asyncio.run(client.advance_life(1003, NOW + 60))
+    assert client.state(1003).dead_ticks == 2
+    assert len(_events(store, 1003)) == 1
     asyncio.run(client._close_storage())

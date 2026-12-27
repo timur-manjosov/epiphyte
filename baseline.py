@@ -15,7 +15,8 @@ import storage
 
 def capture(path: Path, destination: Path) -> tuple[int, int]:
     """Take a fresh verified pre-migration backup, then capture the stopped database."""
-    if not path.is_file() or path.resolve() == destination.resolve():
+    reserved = {Path(str(path.resolve()) + suffix) for suffix in ("", "-wal", "-shm", "-journal")}
+    if not path.is_file() or destination.resolve() in reserved:
         raise ValueError("Expected an existing database and a separate, new backup path")
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Reserve the name exclusively so a retry never overwrites the pre-upgrade backup.

@@ -72,7 +72,7 @@ def test_a_failed_rebirth_changes_nothing_and_the_next_tick_retries(tmp_path) ->
         assert guild_storage is not None
         real_rebirth = guild_storage.rebirth
 
-        def locked(_state: storage.GuildState) -> None:
+        def locked(_state: storage.GuildState, _at: float) -> None:
             raise sqlite3.OperationalError("database is locked")
 
         guild_storage.rebirth = locked  # type: ignore[method-assign]
@@ -118,10 +118,10 @@ def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_de
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def slow(state: storage.GuildState) -> None:
+    def slow(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = slow  # type: ignore[method-assign]
     watered_at = NOW + 1.0
@@ -192,12 +192,12 @@ def _water_during_write(
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def slow(state: storage.GuildState) -> None:
+    def slow(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)
         if fail:
             raise sqlite3.OperationalError("database is locked")
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = slow  # type: ignore[method-assign]
 

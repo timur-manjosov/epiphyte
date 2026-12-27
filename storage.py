@@ -412,21 +412,29 @@ class Storage:
         """
         db = self._connection
         body = state.structure
+        row = db.execute(
+            "SELECT structure FROM plant_state WHERE guild_id=?", (state.guild_id,)
+        ).fetchone()
+        if row is not None and decode_structure(row[0]) != body:
+            raise history.HistoryError("A changed body requires a tick or succession")
         with db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT structure FROM plant_state WHERE guild_id=?", (state.guild_id,)
-            ).fetchone()
             if row is not None:
-                if decode_structure(row[0]) != body:
-                    raise history.HistoryError("A changed body requires a tick or succession")
-            elif body == structure.germinate(body.seed):
+                if not db.execute(
+                    "SELECT 1 FROM plant_state WHERE guild_id=? AND structure=?", (state.guild_id, row[0])
+                ).fetchone():
+                    raise history.HistoryError("Body changed before the metadata update")
+                self._write_state(state, row[0])
+                return
+            if db.execute("SELECT 1 FROM plant_state WHERE guild_id=?", (state.guild_id,)).fetchone():
+                raise history.HistoryError("Plant created concurrently")
+            if body == structure.germinate(body.seed):
                 history.record(db, state.guild_id, body, state.last_update, "germination")
             self._write_state(state)
 
     def save_tick(
         self, state: GuildState, year: int, moisture: float, wood_lost: int,
-        previous: structure.Structure | None = None,
+        previous: structure.Structure | None = None, observed_at: float | None = None,
     ) -> None:
         """Store exactly one new step, its biological edges and year record atomically.
 
@@ -436,6 +444,7 @@ class Storage:
         """
         db = self._connection
         guild, after = state.guild_id, state.structure
+        at = state.last_update if observed_at is None else observed_at
         encoded = json.dumps(structure.serialize(after), allow_nan=False)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -458,13 +467,14 @@ class Storage:
             self._add_year_tick(guild, year, moisture, wood_lost)
             self._write_state(state, encoded)
             for kind in history.transitions(previous, after, wood_lost):
-                history.record(db, guild, after, state.last_update, kind,
+                history.record(db, guild, after, at, kind,
                                wood_lost if kind == "tissue_loss" else None)
 
-    def rebirth(self, state: GuildState) -> None:
+    def rebirth(self, state: GuildState, observed_at: float | None = None) -> None:
         """Commit a final portrait, succession, child and all four resets as a unit."""
         db = self._connection
-        guild, child, at = state.guild_id, state.structure, state.last_update
+        guild, child = state.guild_id, state.structure
+        at = state.last_update if observed_at is None else observed_at
         snapshot = history.source(db, guild, at)
         parent = decode_structure(snapshot.raw)
         if not structure.is_dead(parent) or child != structure.germinate_successor(parent):
@@ -529,7 +539,7 @@ class Storage:
 
         Watering happens on every message, and a mature plant's serialised body runs
         to megabytes, so writing the whole row here would make the bot's hottest path
-        its most expensive one. Growth still goes through :meth:`save`.
+        its most expensive one. Growth goes through :meth:`save_tick`.
         """
         self._connection.execute(
             "UPDATE plant_state SET moisture = :moisture, last_update = :last_update "

@@ -1502,10 +1502,10 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def blocking_rebirth(state: storage.GuildState) -> None:
+    def blocking_rebirth(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)  # simulate the in-flight rebirth write taking a moment
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = blocking_rebirth
 
@@ -1991,6 +1991,7 @@ def test_first_use_prompt_warns_before_anything_is_planted(monkeypatch) -> None:
     asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
 
     prompt = interaction.response.send_message.call_args.args[0]
+    assert "portraits" in prompt and "life events" in prompt
     assert "**Attach Files**" in prompt
     assert prompt.rstrip().endswith(f"Plant it in {channel.mention}?")
 
