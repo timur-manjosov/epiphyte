@@ -25,3 +25,5 @@ data/
 
 # Hypothesis example database (dev only)
 .hypothesis/
+secrets/
+*.key

@@ -4,6 +4,8 @@ services:
     container_name: epiphyte
     restart: unless-stopped
     env_file: .env
+    secrets:
+      - epiphyte_key
     volumes:
       - ./data:/app/data
     logging:
@@ -11,3 +13,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+secrets:
+  epiphyte_key:
+    file: ./secrets/epiphyte.key

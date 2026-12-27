@@ -10,7 +10,9 @@ with the Python standard library, so this adds no dependency.
 The body is stored as JSON produced by :func:`structure.serialize` (carrying the
 lineage — generation and parent seed — inside it). The ``seed``, ``step_count``
 and ``generation`` columns mirror values inside that blob for easy inspection;
-the blob is authoritative on load.
+the mirrors must agree with the body on load. See docs/CLEARWATER.md for
+commissioning. Activity identifiers are domain-scoped HMACs. The clock row
+supplies the observed elapsed time since the last moisture sample.
 
 A second table, ``author_presence``, holds one row per ``(guild_id, author_id)``
 seen recently: a presence weight and the time it was last touched, on the same
@@ -99,12 +101,20 @@ so that guilds it had already marked "done" still get swept by this one. See
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
+import backup
 import history
+import ledger
+import moisture as hydration
+import observation
 import structure
+from ledger import Person
 
 #: Default on-disk database file (git-ignored). Overridable for tests.
 DEFAULT_DB_PATH = "epiphyte.db"
@@ -120,7 +130,7 @@ class GuildState:
     many ticks the plant has been fully dead, driving the brief dead phase before
     a successor germinates. ``channel_id`` is the display channel, or ``None``
     until one is chosen; ``message_id`` is the living plant message the bot edits
-    in place each tick, or ``None`` until it has been posted.
+    in place on change, or ``None`` until it has been posted.
     ``channel_unreachable_since`` is the Unix time the living message first
     became undeliverable, or ``None`` while delivery is working. It covers two
     distinct causes as one shared signal: the bound channel no longer resolves
@@ -139,6 +149,34 @@ class GuildState:
     message_id: int | None
     dead_ticks: int = 0
     channel_unreachable_since: float | None = None
+    clock: observation.Clock | None = None
+
+
+def validate_route(state: GuildState) -> None:
+    ledger.integer(state.guild_id, 1)
+    for identifier in (state.channel_id, state.message_id):
+        if identifier is not None:
+            ledger.integer(identifier, 1)
+    if state.channel_unreachable_since is not None:
+        observation.timestamp(state.channel_unreachable_since)
+
+
+def validate_state(state: GuildState) -> None:
+    validate_route(state)
+    observation.timestamp(state.last_update)
+    ledger.weight(state.moisture)
+    ledger.integer(state.dead_ticks)
+    if state.dead_ticks > 2 or (state.dead_ticks and not structure.is_dead(state.structure)):
+        raise ValueError("Invalid dead phase")
+    if state.clock and state.clock.wall < state.last_update:
+        raise ValueError("Future sample")
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Repeated JSON key")
+    return result
 
 
 @dataclass(frozen=True)
@@ -181,26 +219,46 @@ def decode_structure(text: str) -> structure.Structure:
         invariants do not hold.
     """
     try:
-        body = structure.deserialize(json.loads(text))
+        body = structure.deserialize(json.loads(text, object_pairs_hook=_unique))
         structure.validate(body)
-    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as error:
         raise UnreadableBodyError(type(error).__name__) from error
     return body
+
+
+def check_activation(path: str, key: bytes) -> None:
+    """Refuse an old live file before normal schema setup can change it."""
+    if not Path(path).is_file():
+        return
+    with closing(sqlite3.connect(backup.read_only_uri(path), uri=True)) as db:
+        if ledger.exists(db):
+            ledger.authenticate(db, key)
+        elif db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
+            raise history.HistoryError("Offline baseline and Clearwater migration required")
 
 
 class Storage:
     """Thin wrapper around a SQLite connection holding the guild states."""
 
-    def __init__(self, path: str = DEFAULT_DB_PATH) -> None:
+    def __init__(self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False) -> None:
         # bot.py dispatches every write through asyncio.to_thread, off the event
         # loop's own thread, serialized by its own lock — check_same_thread=False
         # lets that worker thread touch the connection at all.
-        self._connection = sqlite3.connect(path, check_same_thread=False)
+        self._blocked: set[int] = set()
+        self._verified: dict[int, tuple[structure.Structure, bytes]] = {}
+        self.key: bytes | None = None
+        self._connection = sqlite3.connect(
+            backup.read_only_uri(path) if readonly else path, uri=readonly, check_same_thread=False
+        )
         self._connection.row_factory = sqlite3.Row
+        if readonly:
+            return
         # WAL: readers and a writer no longer block each other, and an ordinary
         # commit appends to the log instead of always syncing the whole file —
         # the standard choice for a long-running process with frequent writes.
         self._connection.execute("PRAGMA journal_mode=WAL")
+        if ledger.exists(self._connection):
+            return
         with self._connection:
             self._connection.execute("BEGIN")
             self._create_schema()
@@ -237,9 +295,7 @@ class Storage:
             )
         # Migrate databases that predate the unreachable-channel timestamp.
         if "channel_unreachable_since" not in present:
-            self._connection.execute(
-                "ALTER TABLE plant_state ADD COLUMN channel_unreachable_since REAL"
-            )
+            self._connection.execute("ALTER TABLE plant_state ADD COLUMN channel_unreachable_since REAL")
         self._connection.execute(
             """
             CREATE TABLE IF NOT EXISTS author_presence (
@@ -322,47 +378,248 @@ class Storage:
             """
         )
 
+    def _authorize(self, key: bytes, bad: set[int]) -> None:
+        ledger.authenticate(self._connection, key)
+        self._blocked = bad
+        self.key = key
+        self._connection.create_function("cw_writer", 1, lambda guild: int(guild not in self._blocked))
+
+    def fork(self, path: str) -> Storage:
+        # A commissioned connection shares the startup verdict, never a SQLite handle.
+        child = Storage(path)
+        if self.key:
+            child._authorize(self.key, self._blocked)
+            child._verified = self._verified
+        return child
+
+    def commission(self, key: bytes, *, fresh_only: bool = False) -> None:
+        """Only for the stopped, backed up upgrade or an empty new installation."""
+        db = self._connection
+        db.execute("PRAGMA secure_delete=ON")
+        with db:
+            db.execute("BEGIN EXCLUSIVE")
+            if not ledger.exists(db):
+                if fresh_only and any(
+                    db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                    for table in ledger.PROTECTED
+                    if table not in ledger.SCHEMA
+                ):
+                    raise history.HistoryError("Offline baseline and Clearwater migration required")
+                states, bad = self.load_all_states()
+                self.require_history(states)
+                ledger.migrate(db, key, set(bad))
+            else:
+                ledger.verify(db, key)
+
+    def start(self, key: bytes) -> tuple[dict[int, GuildState], dict[int, str]]:
+        if not ledger.exists(self._connection):
+            self.commission(key, fresh_only=True)
+        ledger.verify(self._connection, key)
+        states, bad = self.load_all_states()
+        self._authorize(key, set(bad))
+        return states, bad
+
+    def _guard(self, guild: int) -> None:
+        ledger.integer(guild, 1)
+        if guild in self._blocked:
+            raise history.HistoryError("Quarantined plant")
+        if self.key is not None:
+            return
+        if ledger.exists(self._connection):
+            raise history.HistoryError("Clearwater writer not activated")
+        # Offline, pre-commissioning operations do not inherit a startup verdict.
+        if guild not in self._blocked:
+            row = self._connection.execute("SELECT * FROM plant_state WHERE guild_id=?", (guild,)).fetchone()
+            if row:
+                try:
+                    self._decode(row, False)
+                except (ValueError, TypeError, OverflowError) as error:
+                    self._blocked.add(guild)
+                    raise history.HistoryError("Quarantined plant") from error
+
+    def _decode(self, row: sqlite3.Row, active: bool) -> GuildState:
+        db = self._connection
+        guild = row["guild_id"]
+        body = decode_structure(row["structure"])
+        if (row["seed"], row["generation"], row["step_count"]) != (
+            body.seed,
+            body.generation,
+            body.step_count,
+        ):
+            raise ValueError("Body identity mismatch")
+        state = GuildState(
+            guild,
+            body,
+            row["moisture"],
+            row["last_update"],
+            row["channel_id"],
+            row["message_id"],
+            row["dead_ticks"],
+            row["channel_unreachable_since"],
+            ledger.clock(db, guild) if active else None,
+        )
+        validate_state(state)
+        ledger.validate_activity(db, guild, active)
+        if active and not history.check_origin(db, guild, body):
+            raise history.HistoryError("Missing origin")
+        if active:
+            self._verified[guild] = body, hashlib.sha256(row["structure"].encode()).digest()
+        return state
+
     def load_all_states(self) -> tuple[dict[int, GuildState], dict[int, str]]:
-        """Load every readable guild state, and set the unreadable ones aside.
-
-        Returns
-        -------
-        tuple[dict[int, GuildState], dict[int, str]]
-            The states keyed by guild id, and, for every guild whose stored body
-            failed :func:`decode_structure`, the kind of failure keyed by guild
-            id. Those rows are only read, never touched: the caller must treat
-            such a guild as quarantined — neither loaded nor overwritable —
-            because a guild that merely looked plant-less would get a fresh plant
-            written over the only copy of its real one.
-
-        Notes
-        -----
-        One unreadable row no longer prevents every other guild from loading.
-        O(total stored body size).
-        """
-        rows = self._connection.execute(
-            "SELECT guild_id, structure, moisture, last_update, channel_id, "
-            "message_id, dead_ticks, channel_unreachable_since FROM plant_state"
-        ).fetchall()
+        """Verify one guild at a time. Quarantine persists for this writer lifetime."""
+        db = self._connection
+        active = ledger.exists(db)
         states: dict[int, GuildState] = {}
-        unreadable: dict[int, str] = {}
-        for row in rows:
+        bad: dict[int, str] = {}
+        for row in db.execute("SELECT * FROM plant_state"):
+            guild = row["guild_id"]
             try:
-                body = decode_structure(row["structure"])
+                states[guild] = self._decode(row, active)
             except UnreadableBodyError as error:
-                unreadable[row["guild_id"]] = str(error)
-                continue
-            states[row["guild_id"]] = GuildState(
-                guild_id=row["guild_id"],
-                structure=body,
-                moisture=row["moisture"],
-                last_update=row["last_update"],
-                channel_id=row["channel_id"],
-                message_id=row["message_id"],
-                dead_ticks=row["dead_ticks"],
-                channel_unreachable_since=row["channel_unreachable_since"],
+                bad[guild] = str(error)
+            except (
+                ValueError,
+                KeyError,
+                TypeError,
+                OverflowError,
+                AttributeError,
+                RecursionError,
+                history.HistoryError,
+            ) as error:
+                bad[guild] = type(error).__name__
+        self._blocked.update(bad)
+        return states, bad
+
+    def checkpoint_time(self, guild: int, target: observation.Clock) -> None:
+        self._guard(guild)
+        with self._connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger.move(db, guild, target)
+
+    def observed_days(self, guild: int) -> set[int]:
+        return {
+            day
+            for (day,) in self._connection.execute(
+                "SELECT day FROM coverage WHERE guild_id=? AND seconds>=86399", (guild,)
             )
-        return states, unreadable
+        }
+
+    def contributions(self) -> list[tuple[int, str, bytes, float, int]]:
+        return [
+            tuple(row)
+            for row in self._connection.execute("SELECT * FROM contribution")
+            if row[0] not in self._blocked
+        ]
+
+    def expire(self, guild: int, now: float) -> None:
+        self._guard(guild)
+        with self._connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            ledger.prune(db, guild, now)
+
+    def contribute(
+        self,
+        state: GuildState,
+        items: list[ledger.Credit],
+        now: float,
+        token: bytes | None,
+        thread: tuple[int, Person, bool] | None,
+        water: bool,
+    ) -> bool:
+        """All effects of a gateway input commit together, including its replay fence."""
+        guild = state.guild_id
+        self._guard(guild)
+        observation.timestamp(now)
+        if state.clock is None or self.key is None:
+            raise ValueError("Uncommissioned input")
+        if (
+            state.clock.wall != now
+            or (water and state.last_update != now)
+            or sum(item.domain == "water" for item in items) != int(water)
+        ):
+            raise ValueError("Inconsistent contribution")
+        with self._connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            if token is not None and not ledger.admit(db, guild, token, now):
+                return False
+            before = ledger.move(db, guild, state.clock, watering=water)
+            amount = 0.0
+            for item in items:
+                if item.seen != now or item.start > now or now - item.start >= 86400:
+                    raise ValueError("Invalid contribution interval")
+                credited = ledger.credit(db, guild, item)
+                if item.domain == "water":
+                    amount = credited
+            if water:
+                ledger.weight(state.moisture)
+                previous = db.execute(
+                    "SELECT moisture FROM plant_state WHERE guild_id=?", (guild,)
+                ).fetchone()
+                if (
+                    not previous
+                    or hydration.water(
+                        hydration.decay(previous[0], state.clock.elapsed - before.sample), amount
+                    )
+                    != state.moisture
+                ):
+                    raise ValueError("Stale moisture")
+                if not db.execute(
+                    "UPDATE plant_state SET moisture=?,last_update=? WHERE guild_id=? "
+                    "AND last_update<=? AND generation=? AND step_count=?",
+                    (state.moisture, now, guild, now, state.structure.generation, state.structure.step_count),
+                ).rowcount:
+                    raise history.HistoryError("Stale watering")
+                db.execute(
+                    "INSERT INTO daily_activity VALUES(?,?,1) ON CONFLICT(guild_id,day_bucket) "
+                    "DO UPDATE SET count=count+1",
+                    (guild, structure.day_bucket(now)),
+                )
+            if thread:
+                tid, author, inc = thread
+                ledger.integer(tid, 1)
+                db.execute(
+                    "INSERT INTO thread_activity VALUES(?,?,?,?,?,?) "
+                    "ON CONFLICT(guild_id,thread_id,author_id) DO UPDATE SET "
+                    "message_count=message_count+excluded.message_count,last_seen=excluded.last_seen",
+                    (guild, tid, author, int(inc), now, now),
+                )
+        return True
+
+    def receipts(self) -> dict[int, ledger.Receipt]:
+        return {
+            row[0]: ledger.Receipt(*row[1:])
+            for row in self._connection.execute("SELECT * FROM delivery")
+            if row[0] not in self._blocked
+        }
+
+    def route(self, state: GuildState, receipt: ledger.Receipt) -> None:
+        """Only routing columns. Never write back the snapshot used to render."""
+        guild = state.guild_id
+        self._guard(guild)
+        receipt.validate()
+        validate_route(state)
+        with self._connection as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "UPDATE plant_state SET channel_id=?,message_id=?,channel_unreachable_since=? "
+                "WHERE guild_id=?",
+                (state.channel_id, state.message_id, state.channel_unreachable_since, guild),
+            ).rowcount:
+                raise history.HistoryError("Missing destination")
+            if self.key:
+                db.execute(
+                    "INSERT OR REPLACE INTO delivery VALUES(?,?,?,?,?,?,?)",
+                    (
+                        guild,
+                        receipt.status,
+                        receipt.image,
+                        receipt.content,
+                        receipt.panel,
+                        receipt.alt,
+                        receipt.confirmed,
+                    ),
+                )
 
     def load_all(self) -> dict[int, GuildState]:
         """Load every guild's state into a dict keyed by guild id, all or nothing.
@@ -390,9 +647,18 @@ class Storage:
         a concurrent writer has made the snapshot stale. No partial success.
         """
         db = self._connection
+        if ledger.exists(db):
+            raise history.HistoryError("Firstlight capture is closed after commissioning")
         with db:
             db.execute("BEGIN")
             states, unreadable = self.load_all_states()
+            for guild in unreadable:
+                raw = db.execute("SELECT structure FROM plant_state WHERE guild_id=?", (guild,)).fetchone()
+                try:
+                    decode_structure(raw[0])
+                except UnreadableBodyError:
+                    continue
+                raise history.HistoryError("Invalid metadata on readable body")
             batch = []
             for guild, state in states.items():
                 if not history.check_origin(db, guild, state.structure):
@@ -404,16 +670,31 @@ class Storage:
             self.require_history(states)
         return len(batch), len(unreadable)
 
+    def _consume_step(self, state: GuildState, sample: float) -> None:
+        """One observed hour on the guild timeline, also for the unchanged dead body."""
+        if state.clock is None:
+            raise history.HistoryError("Missing timeline")
+        previous = ledger.move(self._connection, state.guild_id, state.clock, steps=1)
+        if (
+            state.moisture != hydration.decay(sample, state.clock.elapsed - previous.sample)
+            or state.last_update != state.clock.wall
+        ):
+            raise history.HistoryError("Inconsistent observed sample")
+
     def save(self, state: GuildState) -> None:
         """Insert a state or update non-biological fields. Never replace a life here.
 
         An imported non-founder is uncommissioned until offline capture. A true
         founder and its germination event appear in the same commit.
         """
+        self._guard(state.guild_id)
+        validate_state(state)
+        structure.validate(state.structure)
         db = self._connection
         body = state.structure
         row = db.execute(
-            "SELECT structure FROM plant_state WHERE guild_id=?", (state.guild_id,)
+            "SELECT structure,last_update,dead_ticks,moisture FROM plant_state WHERE guild_id=?",
+            (state.guild_id,),
         ).fetchone()
         if row is not None and decode_structure(row[0]) != body:
             raise history.HistoryError("A changed body requires a tick or succession")
@@ -424,68 +705,123 @@ class Storage:
                     "SELECT 1 FROM plant_state WHERE guild_id=? AND structure=?", (state.guild_id, row[0])
                 ).fetchone():
                     raise history.HistoryError("Body changed before the metadata update")
+                if state.last_update < row[1]:
+                    raise history.HistoryError("Stale sample")
+                if self.key:
+                    if state.clock is None or state.dead_ticks != row[2] + 1:
+                        raise history.HistoryError("Expected dead wait")
+                    self._consume_step(state, row[3])
                 self._write_state(state, row[0])
                 return
             if db.execute("SELECT 1 FROM plant_state WHERE guild_id=?", (state.guild_id,)).fetchone():
                 raise history.HistoryError("Plant created concurrently")
+            if self.key:
+                if body != structure.germinate(body.seed) or state.clock != observation.Clock(
+                    state.last_update
+                ):
+                    raise history.HistoryError("Expected fresh founder")
+                db.execute("INSERT INTO observation VALUES(?,?,0,0,0)", (state.guild_id, state.last_update))
             if body == structure.germinate(body.seed):
                 history.record(db, state.guild_id, body, state.last_update, "germination")
             self._write_state(state)
 
     def save_tick(
-        self, state: GuildState, year: int, moisture: float, wood_lost: int,
-        previous: structure.Structure | None = None, observed_at: float | None = None,
+        self,
+        state: GuildState,
+        year: int,
+        moisture: float,
+        wood_lost: int,
+        previous: structure.Structure | None = None,
+        observed_at: float | None = None,
     ) -> None:
         """Store exactly one new step, its biological edges and year record atomically.
 
-        The bot holds the only advancing lock and supplies its immutable input,
-        avoiding a second JSON decode. Standalone callers can omit that input.
-        The on-disk generation, seed and step guard against stale retries.
+        Compare with the actual predecessor before taking the writer lock.
         """
         db = self._connection
         guild, after = state.guild_id, state.structure
+        self._guard(guild)
+        validate_state(state)
+        structure.validate(after)
         at = state.last_update if observed_at is None else observed_at
+        observation.timestamp(at)
+        ledger.integer(year, 1)
+        ledger.integer(wood_lost)
+        ledger.weight(moisture)
+        row = db.execute(
+            "SELECT structure,last_update,moisture FROM plant_state WHERE guild_id=?", (guild,)
+        ).fetchone()
+        if row is None:
+            raise history.HistoryError("Missing plant")
+        verified = self._verified.get(guild)
+        if verified and verified[0] is previous and hashlib.sha256(row[0].encode()).digest() == verified[1]:
+            prior = verified[0]
+        else:
+            prior = decode_structure(row[0])
+        if after == prior:
+            return
+        if (
+            (previous is not None and previous != prior)
+            or after.step_count != prior.step_count + 1
+            or state.last_update < row[1]
+            or structure.is_dead(prior)
+            or year > 9999
+            or structure.dead_node_count(after) - structure.dead_node_count(prior) != wood_lost
+        ):
+            raise history.HistoryError("Stale or nonconsecutive tick")
+        structure.validate_step(prior, after)
+        previous = prior
         encoded = json.dumps(structure.serialize(after), allow_nan=False)
         with db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT generation,seed,step_count FROM plant_state WHERE guild_id=?", (guild,)
-            ).fetchone()
-            if row is None or tuple(row[:2]) != (after.generation, after.seed):
-                raise history.HistoryError("Tick does not belong to this generation")
-            if previous is None or row[2] == after.step_count:
-                raw = db.execute("SELECT structure FROM plant_state WHERE guild_id=?", (guild,)).fetchone()[0]
-                previous = decode_structure(raw)
-                if previous == after:
-                    return
-            if (tuple(row) != (previous.generation, previous.seed, previous.step_count)
-                    or after.step_count != previous.step_count + 1):
-                raise history.HistoryError("Stale or nonconsecutive tick")
-            if (not 0 <= moisture <= 1 or wood_lost < 0
-                    or structure.dead_node_count(after) - structure.dead_node_count(previous) != wood_lost):
-                raise history.HistoryError("Invalid tick readings")
+            if not db.execute(
+                "SELECT 1 FROM plant_state WHERE guild_id=? AND structure=? AND last_update=? AND moisture=?",
+                (guild, *row),
+            ).fetchone():
+                raise history.HistoryError("Concurrent change")
+            if self.key:
+                if state.clock is None or year != structure.calendar_year(at) or moisture != state.moisture:
+                    raise history.HistoryError("Inconsistent tick")
+                self._consume_step(state, row[2])
             self._add_year_tick(guild, year, moisture, wood_lost)
             self._write_state(state, encoded)
             for kind in history.transitions(previous, after, wood_lost):
-                history.record(db, guild, after, at, kind,
-                               wood_lost if kind == "tissue_loss" else None)
+                history.record(db, guild, after, at, kind, wood_lost if kind == "tissue_loss" else None)
+
+        if self.key:
+            self._verified[guild] = after, hashlib.sha256(encoded.encode()).digest()
 
     def rebirth(self, state: GuildState, observed_at: float | None = None) -> None:
         """Commit a final portrait, succession, child and all four resets as a unit."""
         db = self._connection
         guild, child = state.guild_id, state.structure
         at = state.last_update if observed_at is None else observed_at
+        self._guard(guild)
+        structure.validate(child)
+        observation.timestamp(at)
         snapshot = history.source(db, guild, at)
+        if state.last_update < snapshot.updated:
+            raise history.HistoryError("Stale succession")
         parent = decode_structure(snapshot.raw)
         if not structure.is_dead(parent) or child != structure.germinate_successor(parent):
             raise history.HistoryError("Expected the dead plant's own successor")
         if not history.check_origin(db, guild, parent):
             raise history.HistoryError("Capture the predecessor before succession")
-        portrait = history.prepare(snapshot, parent, at, "final")
+        portrait = (
+            history.prepare(snapshot, parent, at, "final", state.moisture)
+            if self.key
+            else (history.prepare(snapshot, parent, at, "final"))
+        )
         with db:
             db.execute("BEGIN IMMEDIATE")
             if history.source(db, guild, at) != snapshot:
                 raise history.HistoryError("Predecessor changed during rendering")
+            if self.key:
+                validate_state(state)
+                if state.clock is None or snapshot.dead_ticks != 2 or state.dead_ticks:
+                    raise history.HistoryError("Expected end of dead wait")
+                self._consume_step(state, snapshot.sample)
+                db.execute("DELETE FROM contribution WHERE guild_id=? AND domain='voice'", (guild,))
             portrait.insert(db)
             history.record(db, guild, parent, at, "succession")
             self._write_state(state)
@@ -493,8 +829,11 @@ class Storage:
             for table in ("author_presence", "reactor_presence", "voice_presence", "yearly_ring"):
                 db.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild,))
 
+        self._verified.pop(guild, None)
+
     def _write_state(self, state: GuildState, encoded: str | None = None) -> None:
         """Upsert one guild's row inside the current transaction, without committing."""
+        self._guard(state.guild_id)
         self._connection.execute(
             """
             INSERT INTO plant_state (
@@ -541,6 +880,13 @@ class Storage:
         to megabytes, so writing the whole row here would make the bot's hottest path
         its most expensive one. Growth goes through :meth:`save_tick`.
         """
+        self._guard(state.guild_id)
+        if self.key:
+            raise history.HistoryError("Use an atomic input or tick")
+        validate_state(state)
+        if self._connection.execute("SELECT 1 FROM plant_state WHERE guild_id=? AND last_update>?",
+                                    (state.guild_id,state.last_update)).fetchone():
+            raise history.HistoryError("Stale watering")
         self._connection.execute(
             "UPDATE plant_state SET moisture = :moisture, last_update = :last_update "
             "WHERE guild_id = :guild_id",
@@ -552,7 +898,7 @@ class Storage:
         )
         self._connection.commit()
 
-    def load_all_author_presence(self) -> dict[int, dict[int, tuple[float, float]]]:
+    def load_all_author_presence(self) -> dict[int, dict[Person, tuple[float, float]]]:
         """Load every guild's recorded author-presence weights, keyed by guild then author.
 
         Values are raw, undecayed ``(weight, last_seen)`` pairs — the caller
@@ -562,46 +908,24 @@ class Storage:
         rows = self._connection.execute(
             "SELECT guild_id, author_id, weight, last_seen FROM author_presence"
         ).fetchall()
-        result: dict[int, dict[int, tuple[float, float]]] = {}
+        result: dict[int, dict[Person, tuple[float, float]]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             result.setdefault(row["guild_id"], {})[row["author_id"]] = (
                 row["weight"],
                 row["last_seen"],
             )
         return result
 
-    def upsert_author_presence(
-        self, guild_id: int, author_id: int, weight: float, last_seen: float
-    ) -> None:
-        """Insert or update one author's presence weight and commit immediately.
-
-        Called on every watering (like :meth:`save_moisture`), so this touches
-        exactly one row rather than the guild's whole state.
-        """
-        self._connection.execute(
-            """
-            INSERT INTO author_presence (guild_id, author_id, weight, last_seen)
-            VALUES (:guild_id, :author_id, :weight, :last_seen)
-            ON CONFLICT(guild_id, author_id) DO UPDATE SET
-                weight    = excluded.weight,
-                last_seen = excluded.last_seen
-            """,
-            {
-                "guild_id": guild_id,
-                "author_id": author_id,
-                "weight": weight,
-                "last_seen": last_seen,
-            },
-        )
-        self._connection.commit()
-
-    def delete_author_presence(self, guild_id: int, author_ids: list[int]) -> None:
+    def delete_author_presence(self, guild_id: int, author_ids: list[Person]) -> None:
         """Delete specific authors' presence rows — their weight has decayed to nothing.
 
         Run once per metabolic tick to keep the table bounded to genuinely
         still-relevant recent voices, rather than growing with every person who
         has ever posted once.
         """
+        self._guard(guild_id)
         if not author_ids:
             return
         self._connection.executemany(
@@ -610,7 +934,7 @@ class Storage:
         )
         self._connection.commit()
 
-    def load_all_reactor_presence(self) -> dict[int, dict[int, tuple[float, float]]]:
+    def load_all_reactor_presence(self) -> dict[int, dict[Person, tuple[float, float]]]:
         """Load every guild's recorded reactor-presence weights, keyed by guild then reactor.
 
         Mirrors :meth:`load_all_author_presence` exactly, over reactors instead of
@@ -619,44 +943,22 @@ class Storage:
         rows = self._connection.execute(
             "SELECT guild_id, reactor_id, weight, last_seen FROM reactor_presence"
         ).fetchall()
-        result: dict[int, dict[int, tuple[float, float]]] = {}
+        result: dict[int, dict[Person, tuple[float, float]]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             result.setdefault(row["guild_id"], {})[row["reactor_id"]] = (
                 row["weight"],
                 row["last_seen"],
             )
         return result
 
-    def upsert_reactor_presence(
-        self, guild_id: int, reactor_id: int, weight: float, last_seen: float
-    ) -> None:
-        """Insert or update one reactor's presence weight and commit immediately.
-
-        Called on every genuine (non-self) reaction, mirroring
-        :meth:`upsert_author_presence`.
-        """
-        self._connection.execute(
-            """
-            INSERT INTO reactor_presence (guild_id, reactor_id, weight, last_seen)
-            VALUES (:guild_id, :reactor_id, :weight, :last_seen)
-            ON CONFLICT(guild_id, reactor_id) DO UPDATE SET
-                weight    = excluded.weight,
-                last_seen = excluded.last_seen
-            """,
-            {
-                "guild_id": guild_id,
-                "reactor_id": reactor_id,
-                "weight": weight,
-                "last_seen": last_seen,
-            },
-        )
-        self._connection.commit()
-
-    def delete_reactor_presence(self, guild_id: int, reactor_ids: list[int]) -> None:
+    def delete_reactor_presence(self, guild_id: int, reactor_ids: list[Person]) -> None:
         """Delete specific reactors' presence rows — their weight has decayed to nothing.
 
         Mirrors :meth:`delete_author_presence`, run once per metabolic tick.
         """
+        self._guard(guild_id)
         if not reactor_ids:
             return
         self._connection.executemany(
@@ -665,7 +967,7 @@ class Storage:
         )
         self._connection.commit()
 
-    def load_all_voice_presence(self) -> dict[int, dict[int, tuple[float, float]]]:
+    def load_all_voice_presence(self) -> dict[int, dict[Person, tuple[float, float]]]:
         """Load every guild's recorded voice-presence weights, keyed by guild then user.
 
         Mirrors :meth:`load_all_author_presence` exactly, over people who have
@@ -675,45 +977,22 @@ class Storage:
         rows = self._connection.execute(
             "SELECT guild_id, user_id, weight, last_seen FROM voice_presence"
         ).fetchall()
-        result: dict[int, dict[int, tuple[float, float]]] = {}
+        result: dict[int, dict[Person, tuple[float, float]]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             result.setdefault(row["guild_id"], {})[row["user_id"]] = (
                 row["weight"],
                 row["last_seen"],
             )
         return result
 
-    def upsert_voice_presence(
-        self, guild_id: int, user_id: int, weight: float, last_seen: float
-    ) -> None:
-        """Insert or update one person's voice-presence weight and commit immediately.
-
-        Called once per earned voice credit (see
-        :data:`structure.VOICE_CREDIT_SECONDS`), which is a far rarer event than
-        a message — this table's hot path is quiet by construction.
-        """
-        self._connection.execute(
-            """
-            INSERT INTO voice_presence (guild_id, user_id, weight, last_seen)
-            VALUES (:guild_id, :user_id, :weight, :last_seen)
-            ON CONFLICT(guild_id, user_id) DO UPDATE SET
-                weight    = excluded.weight,
-                last_seen = excluded.last_seen
-            """,
-            {
-                "guild_id": guild_id,
-                "user_id": user_id,
-                "weight": weight,
-                "last_seen": last_seen,
-            },
-        )
-        self._connection.commit()
-
-    def delete_voice_presence(self, guild_id: int, user_ids: list[int]) -> None:
+    def delete_voice_presence(self, guild_id: int, user_ids: list[Person]) -> None:
         """Delete specific people's voice-presence rows — their weight has decayed away.
 
         Mirrors :meth:`delete_author_presence`, run once per metabolic tick.
         """
+        self._guard(guild_id)
         if not user_ids:
             return
         self._connection.executemany(
@@ -734,15 +1013,20 @@ class Storage:
         ).fetchall()
         result: dict[int, dict[int, int]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             result.setdefault(row["guild_id"], {})[row["day_bucket"]] = row["count"]
         return result
 
     def increment_daily_activity(self, guild_id: int, day_bucket: int) -> None:
         """Count one more message toward a guild's calendar-day total and commit.
 
-        Called on every watering (like :meth:`upsert_author_presence`), so this
+        Used when constructing legacy fixtures. This
         touches exactly one row rather than the guild's whole state.
         """
+        self._guard(guild_id)
+        if self.key:
+            raise history.HistoryError("Use an atomic input or tick")
         self._connection.execute(
             """
             INSERT INTO daily_activity (guild_id, day_bucket, count)
@@ -761,13 +1045,14 @@ class Storage:
         the table stays bounded to the rolling window rather than growing for as
         long as the guild has had a plant.
         """
+        self._guard(guild_id)
         self._connection.execute(
             "DELETE FROM daily_activity WHERE guild_id = ? AND day_bucket < ?",
             (guild_id, oldest_kept_bucket),
         )
         self._connection.commit()
 
-    def load_all_thread_activity(self) -> dict[int, dict[int, dict[int, tuple[int, float, float]]]]:
+    def load_all_thread_activity(self) -> dict[int, dict[int, dict[Person, tuple[int, float, float]]]]:
         """Load every guild's recorded thread activity, keyed by guild, then thread, then author.
 
         Values are ``(message_count, first_seen, last_seen)`` triples — see the
@@ -778,8 +1063,10 @@ class Storage:
             "SELECT guild_id, thread_id, author_id, message_count, first_seen, last_seen "
             "FROM thread_activity"
         ).fetchall()
-        result: dict[int, dict[int, dict[int, tuple[int, float, float]]]] = {}
+        result: dict[int, dict[int, dict[Person, tuple[int, float, float]]]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             guild_threads = result.setdefault(row["guild_id"], {})
             guild_threads.setdefault(row["thread_id"], {})[row["author_id"]] = (
                 row["message_count"],
@@ -787,43 +1074,6 @@ class Storage:
                 row["last_seen"],
             )
         return result
-
-    def upsert_thread_activity(
-        self, guild_id: int, thread_id: int, author_id: int, now: float, increment: bool
-    ) -> None:
-        """Record one author's activity in one thread and commit immediately.
-
-        ``increment`` is ``True`` for an actual message (advances
-        ``message_count`` by one, mirroring :meth:`increment_daily_activity`)
-        and ``False`` for a thread's creation instant (see ``bot.py``'s
-        ``on_thread_create``): the owner is registered with zero messages so
-        far, anchoring ``first_seen`` at the thread's actual birth rather than
-        its first tracked message, without yet counting toward
-        :data:`structure.THREAD_MIN_MESSAGES_PER_PARTICIPANT` on its own.
-        ``last_seen`` always advances to ``now``, and an existing row's
-        ``first_seen`` is never overwritten — a row is only ever created once,
-        at whichever of the two events reaches this author first.
-        """
-        self._connection.execute(
-            """
-            INSERT INTO thread_activity (
-                guild_id, thread_id, author_id, message_count, first_seen, last_seen
-            )
-            VALUES (:guild_id, :thread_id, :author_id, :initial_count, :now, :now)
-            ON CONFLICT(guild_id, thread_id, author_id) DO UPDATE SET
-                message_count = message_count + :increment_amount,
-                last_seen     = :now
-            """,
-            {
-                "guild_id": guild_id,
-                "thread_id": thread_id,
-                "author_id": author_id,
-                "initial_count": 1 if increment else 0,
-                "increment_amount": 1 if increment else 0,
-                "now": now,
-            },
-        )
-        self._connection.commit()
 
     def prune_thread_activity(self, guild_id: int, oldest_kept: float) -> None:
         """Delete a guild's thread rows whose thread has had no message since ``oldest_kept``.
@@ -834,6 +1084,7 @@ class Storage:
         (mirroring :meth:`prune_daily_activity`) so the table stays bounded to
         genuinely still-relevant recent threads.
         """
+        self._guard(guild_id)
         self._connection.execute(
             """
             DELETE FROM thread_activity
@@ -862,6 +1113,8 @@ class Storage:
         ).fetchall()
         result: dict[int, dict[int, structure.YearRecord]] = {}
         for row in rows:
+            if row["guild_id"] in self._blocked:
+                continue
             result.setdefault(row["guild_id"], {})[row["year"]] = structure.YearRecord(
                 year=row["year"],
                 ticks=row["ticks"],
@@ -883,11 +1136,15 @@ class Storage:
         simply has no row, and :func:`structure.rings` reads that as "not
         observed" rather than as a bad year.
         """
+        self._guard(guild_id)
+        if self.key:
+            raise history.HistoryError("Use an atomic input or tick")
         self._add_year_tick(guild_id, year, moisture, wood_lost)
         self._connection.commit()
 
     def _add_year_tick(self, guild_id: int, year: int, moisture: float, wood_lost: int) -> None:
         """Run :meth:`record_year_tick`'s upsert inside the current transaction, without committing."""
+        self._guard(guild_id)
         self._connection.execute(
             """
             INSERT INTO yearly_ring (guild_id, year, ticks, moisture_sum, wood_lost)
