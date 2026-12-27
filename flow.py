@@ -1,0 +1,213 @@
+"""Reconstructible presentation work. Nothing here owns or advances a plant."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import struct
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from dataclasses import astuple
+
+import PIL
+
+import render
+import structure
+
+VERSION = ("clearwater/1", PIL.__version__, render.WIDTH, render.HEIGHT)
+MAX_CACHE = 32
+MAX_BYTES = 8 * 1024 * 1024
+MAX_ENTRY = 1024 * 1024
+TTL = 900
+RENDERS = 2
+PENDING = 8
+DELIVERIES = 3
+QUEUE = 64
+VERIFY_INTERVAL = 86400
+
+
+def digest(value: object) -> bytes:
+    return hashlib.sha256(
+        json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+    ).digest()
+
+
+_NODE = struct.Struct(">qqddddqq5s")
+
+
+def _body(plant: structure.Structure) -> bytes:
+    """Stream complete model fields, without another copy of a multi-MB JSON tree."""
+    passenger = plant.epiphyte
+    header = (
+        plant.seed,
+        plant.step_count,
+        plant.generation,
+        plant.parent_seed,
+        plant.lineage_blooms,
+        astuple(plant.stats),
+        len(plant.nodes),
+        passenger.host_node_id if passenger else None,
+    )
+    checksum = hashlib.sha256(digest(header))
+    for n in plant.nodes:
+        if (
+            type(n.x) is float
+            and type(n.y) is float
+            and type(n.angle) is float
+            and type(n.axis_angle) is float
+        ):
+            checksum.update(
+                b"F"
+                + _NODE.pack(
+                    n.id,
+                    -1 if n.parent_id is None else n.parent_id,
+                    n.x,
+                    n.y,
+                    n.angle,
+                    n.axis_angle,
+                    n.birth_step,
+                    n.order,
+                    n.state.value.encode("ascii"),
+                )
+            )
+        else:
+            # Preserve exact integer-valued legacy coordinates, even outside binary64 precision.
+            checksum.update(
+                b"J"
+                + digest(
+                    (n.id, n.parent_id, n.x, n.y, n.angle, n.axis_angle, n.birth_step, n.order, n.state.value)
+                )
+            )
+    if passenger:
+        checksum.update(_body(passenger.structure))
+    return checksum.digest()
+
+
+def fingerprint(
+    plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
+) -> bytes:
+    if rings:
+        return digest((VERSION, "rings/1", plant.seed, [astuple(r) for r in rings]))
+    if structure.is_germ(plant):
+        return digest((VERSION, "firstlight/1", plant.seed, water))
+    return digest((VERSION, "nord/1", _body(plant).hex(), water, structure.root_spread(voice), wind))
+
+
+def paint(
+    plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
+) -> bytes:
+    if rings:
+        return render.render_rings(rings, plant.seed).getvalue()
+    return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind).getvalue()
+
+
+class RenderCache:
+    def __init__(self) -> None:
+        self.entries: OrderedDict[bytes, tuple[float, bytes]] = OrderedDict()
+        self.pending: dict[bytes, asyncio.Task[bytes]] = {}
+        self.capacity = asyncio.Semaphore(PENDING)
+        self.workers = asyncio.Semaphore(RENDERS)
+        self.hits = self.misses = self.shared = self.size = self.peak = 0
+        self.closed = False
+
+    def _finished(self, task: asyncio.Task[bytes]) -> None:
+        if not task.cancelled():
+            task.exception()  # the last viewer might already have gone away
+
+    async def get(self, key: bytes, fn: Callable[[], bytes]) -> bytes:
+        while not self.closed:
+            cached = self.entries.get(key)
+            if cached:
+                if time.monotonic() - cached[0] < TTL:
+                    self.hits += 1
+                    self.entries.move_to_end(key)
+                    return cached[1]
+                self.size -= len(self.entries.pop(key)[1])
+            if key in self.pending:
+                self.shared += 1
+                return await asyncio.shield(self.pending[key])
+            await self.capacity.acquire()
+            if key in self.pending or key in self.entries or self.closed:
+                self.capacity.release()
+                continue
+            self.misses += 1
+            task = asyncio.create_task(self._render(key, fn))
+            self.pending[key] = task
+            self.peak = max(self.peak, len(self.pending))
+            task.add_done_callback(self._finished)
+            return await asyncio.shield(task)
+        raise asyncio.CancelledError
+
+    async def _render(self, key: bytes, fn: Callable[[], bytes]) -> bytes:
+        try:
+            async with self.workers:
+                png = await asyncio.to_thread(fn)
+            if not self.closed and len(png) <= min(MAX_ENTRY, MAX_BYTES) and MAX_CACHE:
+                self.entries[key] = time.monotonic(), png
+                self.size += len(png)
+                while len(self.entries) > MAX_CACHE or self.size > MAX_BYTES:
+                    self.size -= len(self.entries.popitem(last=False)[1][1])
+            return png
+        finally:
+            self.pending.pop(key, None)
+            self.capacity.release()
+
+    def stop(self) -> None:
+        self.closed = True
+        self.size = 0
+        self.entries.clear()
+        for task in self.pending.values():
+            task.cancel()
+
+
+class Outbox:
+    """FIFO guild ids only. One active delivery and at most one dirty bit per guild."""
+
+    def __init__(self, send: Callable[[int], Awaitable[None]]) -> None:
+        self.send = send
+        self.queue: OrderedDict[int, None] = OrderedDict()
+        self.active: set[int] = set()
+        self.tasks: set[asyncio.Task[None]] = set()
+        self.peak = 0
+        self.closed = False
+
+    def offer(self, guild: int) -> bool:
+        if self.closed:
+            return False
+        if guild in self.queue:
+            return True
+        if len(self.queue) >= QUEUE or guild in self.active:
+            return False
+        self.queue[guild] = None
+        self.peak = max(self.peak, len(self.queue))
+        if len(self.tasks) < DELIVERIES:
+            task = asyncio.create_task(self._drain())
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+        return True
+
+    async def _drain(self) -> None:
+        try:
+            while self.queue and not self.closed:
+                guild, _ = self.queue.popitem(last=False)
+                self.active.add(guild)
+                try:
+                    await self.send(guild)
+                finally:
+                    self.active.remove(guild)
+        finally:
+            task = asyncio.current_task()
+            if task:
+                self.tasks.discard(task)
+
+    async def join(self) -> None:
+        while self.tasks:
+            await asyncio.gather(*self.tasks)
+
+    def stop(self) -> None:
+        self.closed = True
+        self.queue.clear()
+        for task in self.tasks:
+            task.cancel()
