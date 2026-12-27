@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import random
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from jadeweave.anatomy import Arm, Layer, Section, radius, sections
 from jadeweave.material import SAMPLE, Colour, mix, ramp
@@ -46,10 +46,11 @@ _JADE = ramp(
 _MIST = ramp((0, (10, 22, 44)), (56, (21, 56, 85)), (150, (75, 153, 187)), (255, (200, 232, 231)))
 _ASH = ramp(
     (0, (15, 28, 47)),
-    (59, (59, 77, 91)),
-    (110, (126, 130, 143)),
-    (172, (176, 172, 166)),
-    (255, (220, 215, 193)),
+    (51, (73, 71, 94)),
+    (98, (141, 128, 132)),
+    (146, (206, 181, 161)),
+    (197, (223, 204, 179)),
+    (255, (238, 222, 194)),
 )
 
 
@@ -90,7 +91,10 @@ def _paint(
     top = math.floor(min(q.y - q.radius for q in cross) * SAMPLE) - reach - 5
     w = math.ceil(max(q.x + q.radius for q in cross) * SAMPLE) + reach + 6 - left
     h = math.ceil(max(q.y + q.radius for q in cross) * SAMPLE) + reach + 6 - top
-    field = Image.new("L", (w, h))
+    # A two-pixel twig has room for only one light-facing rib. Subsample
+    # its scalar relief locally so fractional shifts do not break that rib.
+    fine = 2 if wide <= 3.2 and max(w, h) > 40 else 1
+    field = Image.new("L", (w * fine, h * fine))
     draw = ImageDraw.Draw(field)
     if base:
         cross = _foot(cross[0]) + cross
@@ -112,7 +116,15 @@ def _paint(
         else:
             r = q.radius
         pleat = 0.32 * math.sin(phase + distance / 58) + 0.14 * math.sin(distance / 28)
-        ridges.append((q.x * SAMPLE - left, q.y * SAMPLE - top, q.nx * r * SAMPLE, q.ny * r * SAMPLE, pleat))
+        ridges.append(
+            (
+                (q.x * SAMPLE - left) * fine,
+                (q.y * SAMPLE - top) * fine,
+                q.nx * r * SAMPLE * fine,
+                q.ny * r * SAMPLE * fine,
+                pleat,
+            )
+        )
 
     def contour(u: float) -> list[tuple[float, float]]:
         # Shift the ridges within each contour. The endpoints stay fixed.
@@ -121,13 +133,15 @@ def _paint(
 
     # Back the strip with its centre. Very sharp reversals can cancel
     # polygons under the even/odd fill rule, but never erase this lane.
-    draw.line([(v[0], v[1]) for v in ridges], round(light * 82), width=SAMPLE)
+    draw.line([(v[0], v[1]) for v in ridges], round(light * 82), width=SAMPLE * fine)
     last = contour(1.0)[::-1]
     for u, level in _BARK if wide > 3.2 else _TWIG:
         draw.polygon(contour(u) + last, round(light * level))
-    if wide > 1.25:
+    if fine > 1:
+        field = field.resize((w, h), Image.Resampling.BICUBIC)
+    elif wide > 1.25:
         field = field.filter(ImageFilter.GaussianBlur(min(1.65, wide * 0.26)))
-    if wide > 3 and distance > 14:
+    if wide > 3.2 and distance > 14:
         # Longitudinal fibres turn with the ridges. They catch the
         # ambient colour in narrow arcs, not beyond the limb.
         draw = ImageDraw.Draw(field)
@@ -141,6 +155,16 @@ def _paint(
     channels = [v for band in zip(*pigment, strict=True) for v in band]
     alpha = [min(243, i * 7) for i in range(256)]
     patch = field.point(channels + alpha, "RGBA")
+    if lateral and wide > 1.5 and distance > 3 and pigment is not _ASH:
+        # A local sleeve lets the bark of the supporting limb show
+        # through a young lateral. Never fade a scar into its parent.
+        joint = round(cross[0].x * SAMPLE) - left, round(cross[0].y * SAMPLE) - top
+        sleeve = Image.new("L", (w, h), 255)
+        mask = ImageDraw.Draw(sleeve)
+        size = min(wide * 1.65, distance * 0.5) * SAMPLE
+        for i in range(12, 0, -1):
+            mask.circle(joint, size * i / 12, 91 + i * 13)
+        patch.putalpha(ImageChops.multiply(patch.getchannel("A"), sleeve))
     image.paste(patch, (left, top), patch)
 
 

@@ -296,6 +296,27 @@ class Section:
     radius: float
 
 
+def _tangent(line: list[Point], i: int, width: float) -> Point:
+    # A subpixel wobble in the centreline must not produce a multi-pixel
+    # jump in the two banks of a broad limb. Estimate the direction over
+    # a short, tapered stencil. Never relocate the centre itself.
+    last = len(line) - 1
+    dx, dy = _unit(line[max(0, i - 1)], line[min(i + 1, last)])
+    reach = min(7.0, 1.1 + width)
+    for k in range(2, min(last, 7) + 1):
+        a, b = line[max(0, i - k)], line[min(last, i + k)]
+        distance = math.dist(a, b)
+        if distance >= 2 * reach:
+            break
+        x, y = _unit(a, b)
+        weight = 1 - distance / (2 * reach)
+        if dx * x + dy * y >= 0:
+            dx += x * weight
+            dy += y * weight
+    d = math.hypot(dx, dy)
+    return (dx / d, dy / d) if d > 1e-8 else (0.0, -1.0)
+
+
 def sections(arm: Arm) -> list[Section]:
     """Resolve local tapers over an edge run, including long and collapsed spans."""
     layer, ids = arm.layer, arm.ids
@@ -322,18 +343,15 @@ def sections(arm: Arm) -> list[Section]:
         widths.extend(initial + (end - initial) * k / len(curve) for k in range(1, len(curve) + 1))
     # Resolve the tip in screen space, independent of sampling density.
     distance = layer.distal[ids[-1]]
-    minimum = 0.11 if body.ends[ids[-1]] == 1 else 1.0
     result = []
     for j in range(len(centres) - 1, -1, -1):
-        a = centres[max(0, j - 1)]
         b = centres[min(j + 1, len(centres) - 1)]
         px, py = centres[j]
         distance = max(forks.get(j, 0.0), distance + math.hypot(b[0] - px, b[1] - py))
-        dx, dy = _unit(a, b)
-        if dx == dy == 0:
-            dx, dy = 0.0, -1.0
         r = widths[j]
         taper = 1 - math.exp(-distance / (4.6 * r + 5.0))
-        result.append(Section(px, py, -dy, dx, max(0.45, r * (minimum + (1 - minimum) * taper**0.72))))
+        radius_here = max(0.45, r * (0.11 + 0.89 * taper**0.72))
+        dx, dy = _tangent(centres, j, radius_here)
+        result.append(Section(px, py, -dy, dx, radius_here))
     result.reverse()
     return result

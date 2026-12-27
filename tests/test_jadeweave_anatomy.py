@@ -196,3 +196,17 @@ def test_a_scar_keeps_the_cross_section_and_camera_scale():
     junction = a.sections(limb)[-1]
     other = a.sections(scar)[0]
     assert (junction.x, junction.y, junction.radius) == pytest.approx((other.x, other.y, other.radius))
+
+
+def test_a_short_dying_fork_keeps_its_taper_across_the_material_boundary():
+    p = chain([(0, 0), (0, 10), (0, 10.1), (0, 10.2), (0.1, 10.2)], dead_at=2)
+    side = replace(p.nodes[-1], parent_id=2, order=1)
+    p = replace(p, nodes=(*p.nodes[:-1], side))
+    s.validate(p)
+    (layer,) = projected(p)
+    live, dead, _ = a.branches(layer)
+    junction = a.sections(live)[-1]
+    other = a.sections(dead)[0]
+    assert layer.body.ends[1] == 2
+    assert junction.radius < 0.7 * a.radius(layer, 2)
+    assert junction.radius == pytest.approx(other.radius, abs=0.01)

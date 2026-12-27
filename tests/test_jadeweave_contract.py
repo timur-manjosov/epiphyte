@@ -29,10 +29,15 @@ def test_archive_witnesses_are_additive():
     p = _live(0x5A5A1234)
     g = s.genome_from_seed(p.seed)
     assert _pixel_digest(render.render(p, 0.8, g)) == (
-        "0a13f91669c883cd61c67cef3a644b8da7d3c47d87806e0ec0b365300a5dad75"
+        "2d1ee59222b58ba0d823468880e14d577da5968bb45223231e35bb50dd186243"
     )
     assert _pixel_digest(render.render(p, 0.1, g, 1.0, True)) == (
-        "b01b5f995dbad4819f1fb34f528ab4fb31235be628ce9c3fa6453f3cecf519f1"
+        "ceb6fad2a8a279a006a224a9d53ad6525df017ab05da7fba7c4e0e1d192be7fd"
+    )
+    g = s.genome_from_seed(SEED)
+    flowers = s.grow(s.germinate(SEED), g, 0.7, 360, 0.8, 0.5, 1)
+    assert _pixel_digest(render.render(flowers, 0.86, g)) == (
+        "5c534231e43e435d107aa637fb0bffe5a1ce93a55a3c58cf8514e18123ea5da4"
     )
 
 
