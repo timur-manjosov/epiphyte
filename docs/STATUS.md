@@ -8,8 +8,9 @@
 `eb1085108ec34551cfadd87b2f54e2f879f5818e`. The supplied clean checkout
 and `origin/main` both pointed to that merge.
 
-**Aureveil 1.1 Firstlight · READY FOR REVIEW**. The PR is prepared on
-`feat/aureveil-1-1-firstlight` against `main`, based on that exact commit.
+**Aureveil 1.1 Firstlight · READY FOR REVIEW**.
+[PR #13](https://github.com/timur-manjosov/epiphyte/pull/13) is open from
+`feat/aureveil-1-1-firstlight` to `main`, based on that exact commit.
 Technical and artistic approval, merge, commissioning and deployment remain
 with the maintainer. See [design](FIRSTLIGHT.md), [upgrade and recovery](../DEPLOY.md#firstlight-upgrade)
 and [the roadmap](ROADMAP.md). No production data was used.
