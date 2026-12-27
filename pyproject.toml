@@ -24,7 +24,13 @@ known-first-party = [
 
 [tool.mypy]
 python_version = "3.11"
-files = ["jadeweave", "ledger.py", "clearwater.py", "flow.py", "identity.py", "observation.py", "backup.py", "baseline.py", "firstlight.py", "history.py", "moisture.py", "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py"]
+files = [
+    "jadeweave", "bench/jadeweave_delivery.py", "bench/jadeweave_cost.py",
+    "scripts/jadeweave_study.py", "scripts/jadeweave_review.py",
+    "ledger.py", "clearwater.py", "flow.py", "identity.py", "observation.py",
+    "backup.py", "baseline.py", "firstlight.py", "history.py", "moisture.py",
+    "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py",
+]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
