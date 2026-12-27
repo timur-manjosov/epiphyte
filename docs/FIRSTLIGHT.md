@@ -1,5 +1,9 @@
 # Firstlight design and operating contract
 
+This records the 1.1 design. For a live writer use the [Clearwater contract](CLEARWATER.md)
+and [cumulative upgrade](../DEPLOY.md#firstlight-upgrade). The 1.1 capture alone
+is insufficient for 1.2.
+
 ## Continuity model
 
 The current authority remains one `plant_state` row per guild plus that

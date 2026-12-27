@@ -1,9 +1,12 @@
 # Deploying Epiphyte
 
+**Release hold.** The current production installation predates Firstlight.
+Do not start a new writer until the maintainer approves artistic continuity
+and deployment. These are instructions for a later maintenance window.
+
 Epiphyte runs as a single isolated container, one per project, matching the
-rest of the server's infra. This covers bringing it up; the container is
-outbound-only (it just holds a Discord gateway connection), so there is
-nothing to reverse-proxy and no ports to publish.
+rest of the server's infrastructure. The container uses outbound Gateway
+and REST connections. There are no ports to publish.
 
 ## 1. Get the code onto the server
 
@@ -22,13 +25,49 @@ EPIPHYTE_TOKEN=your-bot-token
 EOF
 ```
 
-`EPIPHYTE_GUILD_ID` is optional (only useful for instant command sync in a
-single test server) and can be added the same way if needed.
+An optional `EPIPHYTE_GUILD_ID` clears old guild-specific command copies.
+Use global registration. Keep the token out of every offline container.
+
+### Provision the activity key
+
+Once per installation, separately from the token, create a private directory
+and generate **32 random binary bytes** using a trusted local interpreter.
+The exclusive create below refuses to overwrite an existing secret. For a
+Clearwater restore install the saved key instead. Keep a recoverable encrypted
+copy separate from database backups. Run the ownership change with sufficient
+host privileges. The example assumes an ordinary Linux bind mount and UID 1000.
+
+```bash
+set -e
+umask 077
+mkdir -p secrets
+chmod 700 secrets
+python3 - <<'PYKEY'
+import os
+import secrets
+with os.fdopen(os.open("secrets/epiphyte.key", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+    stream.write(secrets.token_bytes(32))
+    stream.flush()
+    os.fsync(stream.fileno())
+PYKEY
+chown 1000:1000 secrets/epiphyte.key
+```
+
+Compose mounts this file as `/run/secrets/epiphyte_key`. Preserve the source
+permissions. For local Python under the owning account set
+`export EPIPHYTE_KEY_FILE="$PWD/secrets/epiphyte.key"`. A missing, unreadable,
+group/world-accessible, uniform, wrong-length or mismatched key stops activation.
+Test UID mapping on the actual deployment platform. Do not put key bytes in
+environment variables, command arguments, a build layer, Git or logs. Never
+generate a replacement to get past a failed startup. See [key recovery](docs/CLEARWATER.md#identity-and-retention).
 
 ## 3. Bring the container up
 
-For an existing pre-Firstlight file, complete the [upgrade](#firstlight-upgrade)
-before starting the new writer. A new empty installation needs no capture.
+For **any existing installation** complete the [upgrade](#firstlight-upgrade)
+or verify the restored Clearwater file first. Confirm the intended volume
+actually contains the expected file. An empty mount creates a fresh database.
+Only a genuinely new installation can start directly with the new key.
+It commissions the empty schema and waits for a confirmed first binding.
 
 The bot runs as a non-root user (uid 1000) inside the container, so the
 bind-mounted data directory needs to be writable by that uid:
@@ -92,55 +131,105 @@ than back up a stale copy.
 
 ## Firstlight upgrade
 
-The maintainer performs this once, after review and merge. Rehearse on an
-isolated copy first. Preserve the previous image and its configuration.
-Schedule downtime and keep ordinary backup jobs from overlapping this work.
-Allow space for a verified copy, the WAL, one more copy of each live body
-and a PNG per readable plant. The whole batch must fit in memory.
-Read the [data model and failure cases](docs/FIRSTLIGHT.md).
+### One cumulative window through Clearwater
 
-1. Build the approved revision. Stop the old writer and confirm it is stopped.
-   Keep the file and all SQLite sidecars together. Check the bind mount and UID.
-2. Run the offline tool. It takes an exclusive new backup name, makes and
-   checks a SQLite backup **before migration**, captures the population in
-   one transaction, then reopens the file for verification. The standalone
-   container has no network and receives no bot token.
-3. Check both exit codes and both counts against the rehearsal. Repeat the
-   read-only verification independently. Investigate every excluded row.
-   A quarantined plant remains isolated and cannot be replaced. If later
-   repaired, check its history and capture any missing origin before use.
+Use one writer and one matching secret. Rehearse on an isolated **copy**
+and compare counts and space with the expected population. Inventory the
+installed commit, image ID, mount, ownership and previous configuration.
+Preserve the previous image. Keep automatic restarts, backup jobs and any
+second writer out of this window. Budget space for the original, WAL,
+backups, an extra body and PNG per missing origin and the larger indexes.
+Review [Firstlight](docs/FIRSTLIGHT.md) and [Clearwater](docs/CLEARWATER.md).
+
+1. Provision and escrow the key. Compare the installed image with the
+   deployment record. Check out the approved revision for the new build.
+   Check the source database exists, stop the **old** writer and check
+   the stopped state including any non-Compose services. Preserve sidecars.
 
 ```bash
-docker build -t epiphyte-firstlight .
+set -e
+docker compose images epiphyte
+git rev-parse HEAD
+test -s data/epiphyte.db
 docker compose stop epiphyte
 docker compose ps -a
-snapshot="backup/pre-firstlight-$(date -u +%Y%m%dT%H%M%SZ).db"
-docker run --rm --network none -v "$PWD/data:/app/data" epiphyte-firstlight \
-    python /app/baseline.py epiphyte.db --backup "$snapshot"
-docker run --rm --network none -v "$PWD/data:/app/data" epiphyte-firstlight \
-    python /app/baseline.py epiphyte.db --verify
+docker build -t epiphyte-clearwater .
 ```
 
-With a prepared local interpreter, the equivalents from the repository root are
-`python baseline.py data/epiphyte.db --backup data/backup/pre-firstlight.db`
-and `python baseline.py data/epiphyte.db --verify`. Choose a fresh name per
-attempt. Trust a backup only after a successful check. An interrupted attempt
-can leave a reserved empty file. Never start the old writer between capture
-and activation.
+2. On the stopped database run the **single** cumulative tool below.
+   It reserves a new path and creates a verified SQLite backup before
+   opening the original for changes. It completes the Firstlight additive
+   schema, captures missing Nord baselines, then verifies them read-only.
+   An already captured Firstlight database follows the same path and
+   preserves each existing portrait. The next transaction converts the
+   identities, initializes zero observed time at the authentic stored
+   moisture sample, installs guards and records format 1. It checkpoints
+   the WAL and reopens for verification. No token, Gateway or REST is needed.
 
-4. Keep the verified original copy separately. If all checks pass, run
-   `docker compose build` and `docker compose up -d` at that same revision.
-   Check logs for a successful login, a scheduled tick and any quarantines.
-   In a prepared test guild inspect the existing message, its description,
-   the private snapshot and both button states. Check the first normal tick
-   and back up the activated database. The bot itself checks the recorded
-   origins before command sync or scheduling. It creates no portraits on startup.
+```bash
+set -e
+snapshot="backup/pre-clearwater-$(date -u +%Y%m%dT%H%M%SZ).db"
+offline_epiphyte() {
+    local script="$1"
+    shift
+    docker run --rm --network none \
+        -v "$PWD/data:/app/data" \
+        -v "$PWD/secrets/epiphyte.key:/run/secrets/epiphyte_key:ro" \
+        epiphyte-clearwater python "/app/$script" "$@"
+}
+offline_epiphyte clearwater.py epiphyte.db --backup "$snapshot"
+offline_epiphyte backup.py --verify "$snapshot"
+offline_epiphyte clearwater.py epiphyte.db --verify
+offline_epiphyte baseline.py epiphyte.db --verify
+```
 
-On failure keep the writer stopped. An interruption may leave the additive
-schema. A complete capture is repeatable and skips verified lives. A failed
-batch publishes no partial set. Correct the cause and retry with a new backup
-name. A damaged history needs investigation or a known-good restore. Never
-delete a row to clear the gate.
+With a prepared local interpreter and the same owning account, the equivalent
+commands from the project root are below. Choose **one** procedure.
+
+```bash
+set -e
+export EPIPHYTE_KEY_FILE="$PWD/secrets/epiphyte.key"
+snapshot="data/backup/pre-clearwater-$(date -u +%Y%m%dT%H%M%SZ).db"
+python clearwater.py data/epiphyte.db --backup "$snapshot"
+python backup.py --verify "$snapshot"
+python clearwater.py data/epiphyte.db --verify
+python baseline.py data/epiphyte.db --verify
+```
+
+3. Check all exits, original backup, healthy counts, origins, verifier,
+   guards, sample and observation rows against the rehearsal. Require
+   zero unresolved quarantines. `clearwater.py --verify` reports both
+   counts and exits nonzero on any quarantine. The separate Firstlight
+   check covers origins for readable bodies only. Verify a fresh post-upgrade
+   backup and restoration on isolated storage with the same key.
+4. Only after explicit authorization, build and start Compose at the same
+   revision as in section 3. Check login, observation scheduling, quarantine
+   and message reconciliation. Observation starts on availability and
+   readiness. The time between the old sample and this boundary earns nothing.
+   Check a real observed hour, private snapshot, both button faces, attachment
+   retention, delete recovery and channel permissions in a prepared test guild.
+   Take another verified backup after reactivation.
+
+### Interrupted jobs and release holds
+
+Preserve the first valid rollback copy. A reservation can be empty after an
+interruption. A transaction can leave an additive schema or a complete
+Firstlight intermediate. Confirm which stage is durable with the read-only
+checks. For an uncommissioned file retry the cumulative command with a
+**new** backup name. A commissioned file takes the verify-only path even
+with `--backup`, which creates no additional snapshot. Use `backup.py` for
+subsequent copies. After a busy or interrupted checkpoint isolate the file,
+ensure no other connections remain and confirm WAL recovery and a successful
+TRUNCATE checkpoint on a stopped writable copy before proceeding.
+
+Wrong key, mixed identities, conflicts, broken guards, orphan rows or a
+damaged archive require investigation. Keep the writer stopped. Restore the
+correct secret or a verified matching copy. Preserve the affected data for
+private diagnosis. Compare quarantined rows against trusted backups, including
+the original body, annual rows, observations and all predecessor witnesses.
+Do any reviewed repair on an isolated copy. If an origin or initial clock
+is missing, prefer a verified pre-upgrade original and repeat commissioning.
+Never recreate a life, drop a guard or invent history to clear a check.
 
 ## Restoring
 
@@ -160,14 +249,17 @@ done
 install -m 600 -o 1000 -g 1000 restored-copy.db data/epiphyte.db
 ```
 
-For a Firstlight copy, repeat `baseline.py epiphyte.db --verify` in the
-offline container above before resuming the matching writer. An older copy
-requires the capture procedure before Firstlight can run.
+For a Clearwater copy recover its own key and rerun both read-only checks
+above. For pre-Firstlight and Firstlight copies use the cumulative window.
+For all restores reconcile erasures requested since the snapshot and check
+the expected population before any writer is permitted. Cold delivery checks
+the stored destination again. Never infer observations over the gap.
 
 For a rollback before live traffic, restore the verified **pre-upgrade**
-copy with the previous image and configuration. An older reader can open
-the additive file, but an older writer can advance lives without recording
-events or archiving a predecessor. Once activity has resumed, first preserve
+copy with the exact previous image and configuration. Some older readers
+can open the SQLite file. Their understanding of identity, time and history
+is incomplete. Clearwater rejects writes from older bots through triggers.
+Never point an older writer at either migration stage. Once activity has resumed, first preserve
 and verify the current database, then prefer a forward repair. Reverting to
 the pre-upgrade copy discards all later activity and history. That loss
 requires an explicit maintainer decision. Never mix sidecars between files.
@@ -176,9 +268,21 @@ Protect snapshots, recovery directories and backups as private server data.
 Include both history tables in any authorized guild erasure and account for
 retained backups when restoring. Never publish real archives for review.
 
+### Retention and deletion
+
+Restrict recovery directories and backups to authorized operators. Encrypt
+off-site copies. Legacy copies, temporary files, sidecars and filesystem
+snapshots may still contain raw IDs. Give rollback copies a short explicit
+expiry, for example 30 days or earlier when required. Apply it to every
+replica, including off-site retention and old test restores. Preserve any
+required hold under separate access controls. SQLite secure deletion and
+checkpointing cannot guarantee physical erasure on storage or earlier media.
+Follow the [administrative deletion procedure](docs/CLEARWATER.md#administrative-deletion)
+and reapply deletions before a restore returns to service.
+
 ## Restarting / updating
 
-Use these routine steps only after [Firstlight commissioning](#firstlight-upgrade)
+Use these routine steps only after [Clearwater commissioning](#firstlight-upgrade)
 or for a fresh database.
 
 Take a backup first, so a bad deploy can be rolled back to the exact state it
@@ -187,7 +291,7 @@ started from:
 ```bash
 docker compose exec -T epiphyte python /app/backup.py \
     epiphyte.db backup/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).db
-git pull
+# Select and verify the approved revision before rebuilding.
 docker compose build
 docker compose up -d
 ```
