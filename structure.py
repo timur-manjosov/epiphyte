@@ -984,8 +984,8 @@ def credit_presence(
 
 
 def decay_presence(
-    entries: Mapping[int, tuple[float, float]], now: float, prune_floor: float
-) -> tuple[list[float], list[int]]:
+    entries: Mapping[int | bytes, tuple[float, float]], now: float, prune_floor: float
+) -> tuple[list[float], list[int | bytes]]:
     """Decay every recorded presence to ``now`` and split off the negligible ones.
 
     Parameters
@@ -1000,7 +1000,7 @@ def decay_presence(
 
     Returns
     -------
-    tuple[list[float], list[int]]
+    tuple[list[float], list[int | bytes]]
         The decayed weights of everyone at or above the floor, in ``entries``
         order, ready for :func:`author_breadth`; and the ids of everyone below it,
         whose rows the caller may delete.
@@ -1010,7 +1010,7 @@ def decay_presence(
     O(n) in the number of entries.
     """
     live: list[float] = []
-    stale: list[int] = []
+    stale: list[int | bytes] = []
     for person_id, (weight, last_seen) in entries.items():
         decayed = moisture.decay(weight, now - last_seen, AUTHOR_PRESENCE_HALF_LIFE_SECONDS)
         if decayed < prune_floor:
@@ -1094,7 +1094,7 @@ def thread_qualifies(
 
 
 def thread_census(
-    threads: Mapping[int, Mapping[int, tuple[int, float, float]]], now: float
+    threads: Mapping[int, Mapping[int | bytes, tuple[int, float, float]]], now: float
 ) -> tuple[int, list[int]]:
     """Count a guild's live qualifying threads, and name the ones gone stale.
 
@@ -1892,44 +1892,134 @@ def serialize(structure: Structure) -> SerializedStructure:
     }
 
 
+def _counter(value: int) -> None:
+    if type(value) is not int or not 0 <= value < 2**63:
+        raise ValueError("Invalid nonnegative integer")
+
+
+def _real(value: float) -> None:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("Expected finite real")
+
+
 def validate(structure: Structure) -> None:
-    """Raise ``ValueError`` unless ``structure`` satisfies the body's tree invariants.
-
-    Checks what every other function here takes for granted rather than
-    re-verifying: ``nodes[i].id == i``, the germ alone has no parent, and every
-    other node's parent precedes it, so the parent links form a tree rooted at
-    the germ. An epiphyte must sit on an existing host node and obey the same
-    rules itself. :func:`grow` maintains all of this by construction; this
-    exists for bodies that come from outside it, i.e. from storage.
-
-    Parameters
-    ----------
-    structure
-        The body to check, typically fresh from :func:`deserialize`.
-
-    Raises
-    ------
-    ValueError
-        Naming the first violated invariant (never any node data).
-
-    Notes
-    -----
-    O(n) time and O(1) extra space in the number of nodes, epiphyte included.
-    """
-    if not structure.nodes:
-        raise ValueError("body has no nodes")
+    """Check a decoded or proposed graph in linear time, without coercion."""
+    for counter in (structure.step_count, structure.seed, structure.generation, structure.lineage_blooms):
+        _counter(counter)
+    if structure.parent_seed is not None:
+        _counter(structure.parent_seed)
+    if (structure.generation == 1) != (
+        structure.parent_seed is None
+    ) or structure.lineage_blooms >= structure.generation:
+        raise ValueError("Invalid lineage")
+    stats = structure.stats
+    for counter in (stats.healthy_steps, stats.bloom_steps, stats.bloom_count):
+        _counter(counter)
+    _real(stats.bloom_intensity)
+    if (
+        type(stats.in_bloom) is not bool
+        or not 0 <= stats.bloom_intensity <= 1
+        or stats.bloom_count > stats.bloom_steps
+        or stats.bloom_steps > structure.step_count
+        or stats.healthy_steps > structure.step_count
+        or (stats.in_bloom and not stats.bloom_count)
+    ):
+        raise ValueError("Invalid life statistics")
+    if not structure.nodes or type(structure.nodes) is not tuple:
+        raise ValueError("Invalid node array")
+    tips = iter(structure.active_tips)
     for index, node in enumerate(structure.nodes):
-        if node.id != index:
-            raise ValueError(f"node at index {index} has id {node.id}")
+        for number in (node.x, node.y, node.angle, node.axis_angle):
+            _real(number)
+        for counter in (node.id, node.birth_step, node.order):
+            _counter(counter)
+        if (
+            node.id != index
+            or node.birth_step > structure.step_count
+            or not isinstance(node.state, NodeState)
+        ):
+            raise ValueError("Invalid node")
         if index == 0:
-            if node.parent_id is not None:
-                raise ValueError("germ has a parent")
-        elif node.parent_id is None or not 0 <= node.parent_id < index:
-            raise ValueError(f"node {index} has parent {node.parent_id}")
-    if structure.epiphyte is not None:
-        if not 0 <= structure.epiphyte.host_node_id < len(structure.nodes):
-            raise ValueError("epiphyte host node does not exist")
-        validate(structure.epiphyte.structure)
+            if node.parent_id is not None or node.birth_step != 0 or node.order != 0:
+                raise ValueError("Invalid root")
+        else:
+            parent = node.parent_id
+            if (
+                type(parent) is not int
+                or not 0 <= parent < index
+                or structure.nodes[parent].birth_step > node.birth_step
+                or structure.nodes[parent].state is NodeState.TIP
+            ):
+                raise ValueError("Invalid parent")
+        if node.state is NodeState.TIP:
+            tip = next(tips, None)
+            if type(tip) is not int or tip != index:
+                raise ValueError("Invalid tip index")
+    if type(structure.active_tips) is not tuple or any(True for _ in tips):
+        raise ValueError("Invalid tip cache")
+    passenger = structure.epiphyte
+    if passenger is not None:
+        _counter(passenger.host_node_id)
+        if (
+            passenger.host_node_id >= len(structure.nodes)
+            or passenger.structure.epiphyte is not None
+            or passenger.structure.seed != _epiphyte_seed(structure.seed)
+            or passenger.structure.step_count > structure.step_count
+        ):
+            raise ValueError("Invalid epiphyte")
+        validate(passenger.structure)
+
+
+def validate_continuation(old: Structure, new: Structure) -> None:
+    """Protect already grown geometry and irreversible states, also across many steps."""
+    if (
+        (old.seed, old.generation, old.parent_seed, old.lineage_blooms)
+        != (new.seed, new.generation, new.parent_seed, new.lineage_blooms)
+        or len(new.nodes) < len(old.nodes)
+        or new.step_count < old.step_count
+        or new.stats.bloom_count < old.stats.bloom_count
+        or new.stats.bloom_steps < old.stats.bloom_steps
+    ):
+        raise ValueError("Broken biological continuity")
+    for a, b in zip(old.nodes, new.nodes, strict=False):
+        if a is b:
+            continue
+        if (
+            (a.state is NodeState.DEAD and b.state is not NodeState.DEAD)
+            or (a.state is NodeState.WOODY and b.state is NodeState.TIP)
+            or (a != b and replace(a, state=b.state) != b)
+        ):
+            raise ValueError("Existing tissue changed")
+    if old.epiphyte:
+        if not new.epiphyte or old.epiphyte.host_node_id != new.epiphyte.host_node_id:
+            raise ValueError("Lost epiphyte")
+        validate_continuation(old.epiphyte.structure, new.epiphyte.structure)
+
+
+def validate_step(old: Structure, new: Structure) -> None:
+    """Check irreversible edges specific to one step, without re-growing the tree."""
+    validate_continuation(old, new)
+    before, after = old.stats, new.stats
+    if (
+        new.step_count != old.step_count + 1
+        or after.bloom_count != before.bloom_count + int(after.in_bloom and not before.in_bloom)
+        or after.bloom_steps != before.bloom_steps + int(after.in_bloom)
+        or not -BLOOM_COST <= after.healthy_steps - before.healthy_steps <= 1
+    ):
+        raise ValueError("Invalid milestone transition")
+    for node in new.nodes[len(old.nodes) :]:
+        if (
+            node.birth_step != old.step_count
+            or node.parent_id is None
+            or node.parent_id >= len(old.nodes)
+            or old.nodes[node.parent_id].state is not NodeState.TIP
+        ):
+            raise ValueError("Invalid new growth")
+    if new.epiphyte:
+        if old.epiphyte:
+            validate_step(old.epiphyte.structure, new.epiphyte.structure)
+        elif new.epiphyte.structure.step_count != 0:
+            raise ValueError("Invalid settlement")
 
 
 def deserialize(data: Mapping[str, Any]) -> Structure:
@@ -1938,6 +2028,8 @@ def deserialize(data: Mapping[str, Any]) -> Structure:
     Fields added by a later phase default to their fresh values, so a plant stored
     before those phases loads as one that has simply not reached them yet.
     """
+    if "active_tips" in data or not isinstance(data["nodes"], list):
+        raise ValueError("Expected node list and derived tips")
     stats = data.get("stats", {})
     epiphyte = data.get("epiphyte")
     nodes = tuple(

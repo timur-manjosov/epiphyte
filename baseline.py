@@ -31,6 +31,9 @@ def verify(path: Path) -> tuple[int, int]:
     backup.verify(path)
     with closing(sqlite3.connect(backup.read_only_uri(path), uri=True)) as db:
         db.execute("BEGIN")
+        tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"plant_state", "life_event", "plant_portrait"} <= tables:
+            raise history.HistoryError("Missing Firstlight schema")
         checked = quarantined = 0
         for guild, raw in db.execute("SELECT guild_id, structure FROM plant_state"):
             try:
