@@ -316,14 +316,14 @@ _RENDER_DIGESTS = {
 
 
 def test_rendered_pixels_are_pinned() -> None:
-    """The picture of a pinned body is itself pinned, across render's inputs."""
+    """Nord archive and annual ring pixels are pinned at the original revision."""
     seed = 0x5A5A_1234
     plant = _live(seed)
     genome = structure.genome_from_seed(seed)
     rings = (structure.Ring(2025, 0.7, False), structure.Ring(2026, 0.2, True))
     rendered = {
-        "moist": render.render(plant, 0.8, genome),
-        "dry_roots_wind": render.render(plant, 0.1, genome, 1.0, True),
+        "moist": render.render_legacy(plant, 0.8, genome),
+        "dry_roots_wind": render.render_legacy(plant, 0.1, genome, 1.0, True),
         "rings": render.render_rings(rings, seed),
     }
     assert {name: _pixel_digest(png) for name, png in rendered.items()} == _RENDER_DIGESTS

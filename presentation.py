@@ -62,6 +62,7 @@ from enum import Enum
 import moisture
 import structure
 import voice
+from jadeweave import leaves
 
 #: Seconds in a day — a growth step is a constant real duration (see ``CLAUDE.md``,
 #: "Zeitmodell"), so a step count converts honestly into days for display.
@@ -768,32 +769,28 @@ def compose_instruments(
 #: Discord's limit for an attachment's description (its alt text), in characters.
 ALT_TEXT_LIMIT = 1024
 
-#: How the body looks at each size class, as the start of a plain sentence.
+# Size and condition do not imply a crown. Even a mature living plant can
+# lose all its growing tips. Describe the foliage separately when present.
 _ALT_BODY: dict[voice.Chapter, str] = {
-    voice.Chapter.SEEDLING: "A tiny sprout just breaking the soil",
-    voice.Chapter.SPROUT: "A small sprout with its first few leaves",
-    voice.Chapter.YOUNG: "A young plant with a handful of slender stems",
-    voice.Chapter.ESTABLISHED: "A branching shrub",
-    voice.Chapter.MATURE: "A full-grown tree with a spreading crown",
-    voice.Chapter.OLD: "An old tree with a broad, dense crown",
-    voice.Chapter.ANCIENT: "An ancient tree with a vast crown",
+    voice.Chapter.SEEDLING: "A tiny seedling",
+    voice.Chapter.SPROUT: "A small sprout",
+    voice.Chapter.YOUNG: "A young plant",
+    voice.Chapter.ESTABLISHED: "An established plant",
+    voice.Chapter.MATURE: "A mature plant",
+    voice.Chapter.OLD: "An old plant",
+    voice.Chapter.ANCIENT: "An ancient plant",
 }
 
-#: How the foliage looks in each condition, completing that sentence.
 _ALT_CONDITION: dict[voice.Mood, str] = {
     voice.Mood.SEEDLING: "fresh and green",
-    voice.Mood.REBORN: "fresh and green, growing where an earlier plant died",
-    voice.Mood.LUSH: "in deep, full green leaf",
-    voice.Mood.STEADY: "in healthy green leaf",
-    voice.Mood.DRY: "its leaves thinning and dull",
-    voice.Mood.WITHERED: "its leaves sparse and faded",
-    voice.Mood.PARCHED: "parched brown, its tips drooping",
-    voice.Mood.DEAD: "bare and grey, with no living leaf left",
+    voice.Mood.REBORN: "fresh and green",
+    voice.Mood.LUSH: "bright jade green",
+    voice.Mood.STEADY: "green with fine ridges",
+    voice.Mood.DRY: "muted green and dry",
+    voice.Mood.WITHERED: "faded and dry",
+    voice.Mood.PARCHED: "parched and dull",
+    voice.Mood.DEAD: "entirely grey dead wood",
 }
-
-
-#: A sprout's condition when it has germinated into a dry server.
-_ALT_DRY_SPROUT = "pale and dry, waiting for water"
 
 
 def alt_text(
@@ -806,10 +803,9 @@ def alt_text(
     The image is the one thing on the living message that carries no text of
     its own; the plant's words say how it feels, not what it looks like. This
     is the plain-register description of what the picture shows, built only
-    from what is visible at a glance: the size class and condition (the same
-    coarse :class:`voice.VoiceState` the words use, so it changes exactly when
-    they do and stays tick-stable), dead wood, blossoms, seed heads, the
-    epiphyte, or — on the one day a year it is shown — the cross-section.
+    from the coarse size class and condition, the presence of actual leaf
+    fans and reproductive organs, scars and the guest. The cross-section
+    replaces the whole description on the day it is shown.
 
     Deliberately left out, for the same reasons :mod:`voice` never mentions
     them: the root system (Phase 17's dimension is meant to stay unannounced,
@@ -843,17 +839,33 @@ def alt_text(
         moisture.Stage.WITHERED,
         moisture.Stage.DRY,
     ):
-        # The voice lets a sprout speak as a sprout whatever the moisture (see
-        # voice.read_state), but the picture does show it dry, and alt text
-        # describes the picture.
-        condition = _ALT_DRY_SPROUT
-    sentences = [f"{_ALT_BODY[state.chapter]}, {condition}."]
-    if state.mood is not voice.Mood.DEAD and structure.dead_node_count(plant) > 0:
-        sentences.append("Some of its branches are bare, grey dead wood.")
+        condition = "pale and dry"
+    sentences = [f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue."]
+    if state.mood is not voice.Mood.DEAD:
+        if structure.dead_node_count(plant):
+            sentences.append("Some of its tissue is grey dead wood.")
+        if not plant.active_tips:
+            sentences.append("The living stem has no growing tips.")
+        elif leaves.count(structure.genome_from_seed(plant.seed), moisture_value):
+            sentences.append("Translucent, folded leaves open at the growing tips.")
+        else:
+            sentences.append("The stems are leafless.")
     if state.blooming:
-        sentences.append("It is covered in blossoms." if state.vivid_bloom else "A few blossoms are open.")
+        flowers = sum(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
+        if flowers:
+            sentences.append(
+                "A flower with a pale centre is open." if flowers == 1 else "Open flowers have pale centres."
+            )
     if state.seeded:
-        sentences.append("Pale seed heads hang at its tips.")
-    if state.hosting:
-        sentences.append("A second, smaller plant grows on one of its branches.")
+        heads = sum(leaves.fruit(plant, i) for i in plant.active_tips)
+        if heads:
+            sentences.append(
+                "A tip holds a pale seed head." if heads == 1 else "Pale seed heads sit at the tips."
+            )
+    if plant.epiphyte:
+        guest = plant.epiphyte.structure
+        if structure.is_dead(guest):
+            sentences.append("A second, smaller plant on it is dead.")
+        else:
+            sentences.append("A second, smaller plant clings to it.")
     return " ".join(sentences)[:ALT_TEXT_LIMIT]

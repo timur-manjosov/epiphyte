@@ -6,17 +6,20 @@ import asyncio
 import hashlib
 import json
 import struct
+import sys
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import astuple
 
 import PIL
+from PIL import features
 
 import render
 import structure
 
 VERSION = ("clearwater/1", PIL.__version__, render.WIDTH, render.HEIGHT)
+GROWN_RUNTIME = (sys.implementation.name, tuple(sys.version_info), features.version_codec("zlib"))
 MAX_CACHE = 32
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ENTRY = 1024 * 1024
@@ -88,17 +91,21 @@ def _body(plant: structure.Structure) -> bytes:
 def fingerprint(
     plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
 ) -> bytes:
-    if rings:
-        return digest((VERSION, "rings/1", plant.seed, [astuple(r) for r in rings]))
-    if structure.is_germ(plant):
-        return digest((VERSION, "firstlight/1", plant.seed, water))
-    return digest((VERSION, "nord/1", _body(plant).hex(), water, structure.root_spread(voice), wind))
+    """Preserve seed and ring receipts. A grown body includes both genome seeds."""
+    domain = render.projection(plant, rings)
+    if domain == render.RINGS:
+        return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
+    if domain == render.FIRSTLIGHT:
+        return digest((VERSION, domain, plant.seed, water))
+    return digest(
+        (VERSION, domain, GROWN_RUNTIME, _body(plant).hex(), water, structure.root_spread(voice), wind)
+    )
 
 
 def paint(
     plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
 ) -> bytes:
-    if rings:
+    if render.projection(plant, rings) == render.RINGS:
         return render.render_rings(rings, plant.seed).getvalue()
     return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind).getvalue()
 

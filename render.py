@@ -3,8 +3,12 @@
 This module only draws. It performs no growth or dieback computation — it receives
 an already-grown :class:`structure.Structure`, the plant's current vitality
 (moisture) and its :class:`structure.Genome`, and draws the lone living germ with Firstlight.
-The Nord renderer described below remains the path for grown bodies and historical
-portraits. Kept separate so the pure logic stays free of any Pillow dependency.
+Grown bodies use the disposable Jadeweave scene. Rings supersede both portraits
+on the annual cross-section day. All three are read-only.
+
+The Nord renderer below is retained for explicit historical capture and
+comparisons. Its soil band, palette and older drawing rules are specific to
+that archive contract. The following notes describe Nord.
 
 The *body* is fixed — the stems and their thickness come straight from the
 structure — while the *vitality* modulates the look over that body: living tips
@@ -20,10 +24,9 @@ tree old enough to have taken on an epiphyte carries that second little plant,
 drawn as the independent structure it is, on the limb it settled on.
 
 A bloom's own ``structure.stats.bloom_intensity`` (see ``structure.py``, Phase
-15) additionally scales how abundant and how saturated its blossoms are: at
-full intensity every living tip flowers at full colour, same as before Phase
-15; at the floor only a sparse handful do, pale and washed toward white. This
-module never computes that value — it only reads the number the already-grown
+15) scales blossom abundance and size. At full intensity every living tip
+flowers. At the floor a stable subset may bear smaller flowers. Moisture
+tints the inherited hue. The renderer reads the number the already-grown
 structure already carries, same as it reads ``is_blooming`` or ``has_seeded``.
 
 Stem thickness follows the pipe model: a node's width is derived from how many
@@ -71,6 +74,8 @@ from collections.abc import Callable
 from PIL import Image, ImageDraw
 
 import firstlight
+import jadeweave
+from jadeweave import portrait
 from structure import (
     Genome,
     NodeState,
@@ -264,6 +269,17 @@ def _parch(color: Color, vitality: float) -> Color:
     return _lerp_color(color, PARCHED, dryness * PARCH_STRENGTH)
 
 
+RINGS = "rings/1"
+FIRSTLIGHT = "firstlight/1"
+
+
+def projection(plant: Structure, rings: tuple[Ring, ...] = ()) -> str:
+    """The same public projection domain for cache identity and actual painting."""
+    if rings:
+        return RINGS
+    return FIRSTLIGHT if is_germ(plant) else jadeweave.VERSION
+
+
 def render(
     structure: Structure,
     moisture: float,
@@ -272,9 +288,10 @@ def render(
     wind: bool = False,
 ) -> io.BytesIO:
     """Return the public portrait, rewound for attachment."""
-    if is_germ(structure):
+    if projection(structure) == FIRSTLIGHT:
         return firstlight.portrait(structure.seed, moisture)
-    return render_legacy(structure, moisture, genome, voice_activity, wind)
+    dye = _parch(_bloom_color(genome), moisture)
+    return portrait.portrait(structure, moisture, genome, voice_activity, wind, dye)
 
 
 def render_legacy(

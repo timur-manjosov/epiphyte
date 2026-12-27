@@ -171,8 +171,10 @@ def comparisons(folder: Path, seed: int) -> None:
     frames = []
     for _ in range(3):
         n = len(p.nodes)
+        # This is the historical 1.1 contact sheet, including its Nord endpoint.
+        frame = decode(portrait(p, 1, legacy=not structure.is_germ(p)))
         frames.append(
-            (decode(portrait(p, 1)), f"Step {p.step_count}    /    {n} {'nodes' if n > 1 else 'node'}")
+            (frame, f"Step {p.step_count}    /    {n} {'nodes' if n > 1 else 'node'}")
         )
         p = structure.grow(p, g, 1, 1)
     contact(
