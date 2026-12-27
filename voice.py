@@ -191,9 +191,9 @@ _STAGE_MOODS: dict[moisture.Stage, Mood] = {
 #: as a stutter, so no phrasing here recurs verbatim in the passage it sits over.
 _TITLES: dict[Mood, tuple[str, ...]] = {
     Mood.SEEDLING: (
-        "🌱 Newly through the soil",
+        "🌱 Quietly here",
         "🌱 Barely here yet",
-        "🌱 A first green thread",
+        "🌱 A first hint of green",
         "🌱 New, and pointed at the light",
         "🌱 The very start of me",
         "🌱 Beginning",
@@ -275,29 +275,29 @@ _TITLES: dict[Mood, tuple[str, ...]] = {
 #: What the plant says about its condition, per mood — the first half of a passage.
 _MOODS: dict[Mood, tuple[str, ...]] = {
     Mood.SEEDLING: (
-        "I have just broken the soil. Everything above me is new.",
-        "I am almost nothing yet — a thread with an intention.",
+        "There is a great deal of room above me. I have hardly begun.",
+        "I am almost nothing yet — a little green with an intention.",
         "First light. I have little to do with it so far, but I am aiming.",
-        "I am new here. Say something and I will grow toward it.",
+        "I am new here. I wonder which way I will grow.",
         "There is one of me and it is very small. That is how all of them start.",
         "I have no wood, no history and no scars. Only a direction.",
         "I am beginning. It will be a long time before I look like anything.",
-        "Just up. Still mostly seed, honestly.",
+        "Still mostly seed, honestly.",
         "I am the smallest thing in this room, and I intend to stay in it.",
         "Green, unshaded and entirely untested. Give me some months.",
         "I have started. That is the whole of my news.",
         "Nothing has happened to me yet. I am looking forward to it.",
     ),
     Mood.REBORN: (
-        "I am not the one that stood here. I came out of its seed, and I am small again.",
-        "Something died here and I grew from what it left. That is the usual arrangement.",
+        "I am not the one that stood here. I come from its seed, and I am small again.",
+        "Something died here and I come from what it left. That is the usual arrangement.",
         "I have my parent's shape and none of its size. Both of those will change.",
         "New, but not from nothing. The one before me is in my grain.",
         "The grey wood is gone and I am what came after. I remember none of it.",
         "I am the next one. I start where the last one started, not where it ended.",
         "A line does not end at a death. It only gets very short for a while.",
         "I inherited a shape and a patch of soil. Everything else I have to grow myself.",
-        "I carry a seed that was made here, and nothing else from before.",
+        "My seed was made here. That is all I know of the one before.",
         "I am younger than the silence that killed the last one. I hope it is over.",
         "There was a plant here before me. I am its child and I know nothing about it.",
         "Small again, starting again, and a little different from the one before.",
@@ -512,12 +512,12 @@ _HOSTING: tuple[str, ...] = (
 #: The plant's first words, spoken once when a server's founding plant germinates.
 #: Selected from the fresh seed alone: there is no lived state to read yet.
 _GERMINATION: tuple[str, ...] = (
-    "🌱 Something has just broken the soil here.",
-    "🌱 I am in the ground now, and I am very small.",
-    "🌱 A seed has opened. Nothing about it is decided yet.",
+    "🌱 A little seed has found a place here.",
+    "🌱 I am here now, and I am very small.",
+    "🌱 A seed is waiting. Nothing about it is decided yet.",
     "🌱 I have started here. It will be a while before I look like anything.",
-    "🌱 There is a green thread in the soil that was not there a moment ago.",
-    "🌱 I have taken root. From here it is only a matter of being talked near.",
+    "🌱 There is a little green here that was missing a moment ago.",
+    "🌱 I have a whole room to listen to. I have time.",
     "🌱 First light, first day. I am aimed upward and nothing else.",
     "🌱 A small beginning, in your soil, from a seed no other room has.",
 )

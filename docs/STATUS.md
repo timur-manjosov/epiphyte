@@ -2,32 +2,227 @@
 
 ## Current development stage
 
-**Genesis · READY FOR REVIEW** on `docs/ascension-genesis` against `main`.
-Step 0 prepares the [constitution](../AGENTS.md), [roadmap](ROADMAP.md) and this
-evidence record. Maintainer review and merge are pending. No runtime, test, fixture,
-asset, dependency, schema, deployment or biological change. No migration required.
-Existing capabilities below are the starting point. No Ascension update has begun.
+**Genesis · MERGED**. Local Git history verifies PR #12 in merge commit
+`85070ccca585152af330c7c134cd4a876a70c016`. Its parents are
+`352385b7248b008c336819234e3f471f3f68ee60` and
+`eb1085108ec34551cfadd87b2f54e2f879f5818e`. The supplied clean checkout
+and `origin/main` both pointed to that merge.
 
-## Repository baseline
+**Aureveil 1.1 Firstlight · READY FOR REVIEW**.
+[PR #13](https://github.com/timur-manjosov/epiphyte/pull/13) is open from
+`feat/aureveil-1-1-firstlight` to `main`, based on that exact commit.
+Technical and artistic approval, merge, commissioning and deployment remain
+with the maintainer. See [design](FIRSTLIGHT.md), [upgrade and recovery](../DEPLOY.md#firstlight-upgrade)
+and [the roadmap](ROADMAP.md). No production data was used.
 
-**MEASURED IN THIS RUN** · 2026-12-27 UTC (Cloud host clock).
-Clean supplied branch `work` at `352385b7248b008c336819234e3f471f3f68ee60`
-(2026-10-21). Remote main matched at handoff preparation. No prior repository
-AGENTS or override found. Recent local history includes the shutdown fixes and
-review notes through `1bb506b`.
+## Firstlight changes
 
-Linux Cloud workspace, Intel Xeon Platinum 8573C, cgroup quota of four CPU equivalents
-and 16 GiB memory. Prepared `.venv` with CPython 3.11.18, SQLite 3.53.1, discord.py
-2.7.1, Pillow 12.3.0, APScheduler 3.11.3, pytest 9.1.1, Hypothesis 6.170.5 and mypy
-2.4.0. Installed runtime versions matched all pins in [requirements.lock](../requirements.lock).
-The [Dockerfile](../Dockerfile) targets python:3.11-slim. This was a local interpreter
-run using synthetic bodies, temporary SQLite files, fixtures and Discord mocks.
+* Historical continuity came first. Two additive SQLite tables hold
+  versioned Nord portraits and sparse life events. Existing readable lives
+  need a backup, offline capture and verification. Startup checks the lineage
+  and portrait digests before activating the population. A new database
+  starts empty. Unreadable bodies remain quarantined. No recovered wind,
+  retroactive deaths or earlier Discord images are claimed.
+* `plant_state` stays authoritative. A live step, annual entry and events
+  commit together. The final body, PNG, succession, new germination, state
+  swap and four resets also commit together. The predecessor is rendered
+  before the write transaction and checked again inside it. A failure
+  preserves the previous life. A cancelled transition waits for its worker.
+  A delayed sample keeps its own time. Counters publish after commit.
+  Personal activity ledgers and delivery IDs stay out of both new tables.
+* A lone live tip receives the closed seed portrait, even after 10,000 dry
+  steps. Nine visual traits map directly to the unchanged genome. Two
+  tapered folds share a closed envelope. Four gold paths have a positive
+  minimum radial gap. Emission increases continuously as `1.6m/(.6+m)`,
+  where m is effective moisture in [0,1]. Geometry is fixed for that seed.
+  No growth, moisture, mutation or serialization rule changed.
+* The living message and private snapshot use the same attachment path.
+  Short descriptions, first words and the setup disclosure reflect the new
+  picture and retention. Three commands, default intents, early defer,
+  snapshot readings, cadence, rings and all grown-body renders remain.
+* The specific Firstlight mandate supersedes the older Nord-only guidance
+  for the closed germ. The offline mandate limits Discord checks to the
+  installed adapter and mocks. The older testing notes now reflect actual
+  suite coverage. No additional runtime dependency or public endpoint.
+
+## Firstlight visual review
+
+The maintainer's profile and banner were inspected in the brief. Their
+centred gold outlines, translucent jade, warm core, blue mist, negative space
+and water reflections informed the code. No reference file was embedded
+or redistributed. Public redistribution permission and original file
+copies were unavailable. See [the seed](../assets/reviews/firstlight/seed.png),
+[comparison](../assets/reviews/firstlight/comparison.png),
+[transition](../assets/reviews/firstlight/growth.png) and
+[thumbnails](../assets/reviews/firstlight/small.png).
+
+A one-shell study revealed more core. Overlapping translucent folds kept
+the dry portrait legible and added depth. A radial cutoff corrected visible
+rectangular light edges. Stronger taper and a larger halo kept two extreme
+profiles clear of the inner ring. Inspected the full contact sheet, six
+heroes, six successor pairs, threshold and extreme cases, small previews,
+two earlier studies and the simulated transition. Seed 1 has one node at
+steps 0 and 1 and two at step 2 under constant moisture 1.00. The style
+cut is abrupt. At 48 by 60 px the silhouette and core survive while fine
+threads and some orbit lines merge. Pigment-only mutations and 0.75 vs
+1.00 are subtle. Human review remains essential.
+
+The gallery generator supplies 72 full-size PNGs with a labeled contact
+sheet, CSV and supplemental comparisons. Two runs produced identical
+matrix manifests, including all 72 hashes. Files range from 256,207 to
+285,041 bytes with median 274,051. At most 0.44% of any matrix image has
+Pillow luminance at least 250. All six full-size heroes are verbatim cells.
+The fixed pixel test and independent process tests cover this Linux,
+CPython and Pillow combination only. Recheck after upgrades.
+
+## Firstlight verification
+
+**Measured on the Cloud host, 2026-12-27 UTC.** AMD EPYC 9V74, four CPU
+equivalents and 16 GiB cgroup memory. Prepared virtual environment, CPython
+3.11.18, SQLite 3.53.1, discord.py 2.7.1, APScheduler 3.11.3, Pillow 12.3.0,
+aiohttp 3.14.3, pytest 9.1.1, Hypothesis 6.170.5, mypy 2.4.0, Ruff 0.17.8.
+The runtime matches [requirements.lock](../requirements.lock). Commands ran
+from the repository root with the token unset.
+
+```sh
+source .venv/bin/activate
+unset EPIPHYTE_TOKEN
+python -m pytest -q -ra
+python -m pytest -q -ra tests/test_firstlight.py tests/test_history.py tests/test_bot.py::test_firstlight_on_the_existing_message_and_private_snapshot
+python -m mypy
+python -m mypy bench/seed_cost.py scripts/firstlight_review.py bench/continuity.py
+ruff check .
+env -u EPIPHYTE_TOKEN python -c "import bot"
+python scripts/firstlight_review.py /workspace/review/visual
+cmp ../review/visual/matrix.csv ../review/gallery/matrix.csv
+git diff 85070cc --check
+```
+
+**1,369 passed, 0 failed, 0 skipped in 73.88 s**. All 34 additions also
+passed separately in 11.33 s. One `audioop` deprecation warning comes from
+discord.py. Mypy passed for all 11 configured files and the three extra
+scripts. The extra check originally exposed an untyped mock count in the
+existing harness. Its result now explicitly converts to int. Ruff and
+token-free import passed. No rules were removed.
+
+The only re-recorded fixture is the schema snapshot, extended by two tables.
+Body keys, life and old pixel digests remain intact. Seed pixels have their
+own new reference. Startup, shutdown, restart, quarantine, ring and adapter
+fixtures now commission old rows. Atomicity tests use real extension, loss,
+death and related heirs. Failure tests also check publication after a failed
+or cancelled write. The serializer is checked independently of metadata saves.
+
+Repeated CLI capture, backup, read-only verification and restore on temporary
+copies of Phase 7, current and corrupt fixtures preserved the original body
+strings. Counts of readable / excluded lives were 2 / 0, 4 / 0 and 1 / 4.
+A repeat added zero portraits in all three cases. Tests include simulated
+render and SQL failures, a stale WAL snapshot, damaged history, process
+restart, concurrent watering, cancelled commits and Discord edit failures.
+No live Discord, production capture, external API documentation check,
+container launch or PID 1 deployment drill was performed.
+
+The local review scripts `python ../check_capture.py`, `python ../audit_gallery.py`
+and `python ../check_docs.py` accompany the evidence. Pandoc parsed seven
+Markdown files with warnings treated as errors. All 83 local links and images
+resolved, all 21 roadmap names matched and the deployment examples passed
+`bash -n`. The roadmap itself is unchanged.
+
+## Firstlight measurements
+
+Current comparisons used the same prepared host, separate processes and
+synthetic inputs. No parallel suite ran during the timed comparisons.
+The [new probe](../bench/seed_cost.py) reproduces the initial local probe.
+Both use six seeds and six moisture levels, one discarded pass and 72 timed
+calls. p95 is the 69th sorted time. Peak RSS changes are Linux process
+high-water differences from immediately before the loop.
+
+| 480 by 600 RGB | Median ms | p95 ms | Max ms | PNG bytes min / median / max | Peak delta KiB |
+| --- | ---: | ---: | ---: | --- | ---: |
+| 85070cc germ | 21.27 | 27.98 | 36.07 | 2,518 / 2,830 / 3,579 | 9,752 |
+| Retained Nord germ | 21.84 | 27.83 | 50.50 | 2,518 / 2,830 / 3,579 | 9,104 |
+| Firstlight | 179.75 | 218.11 | 248.64 | 252,089 / 267,083.5 / 287,680 | 10,352 |
+
+The detail masks and full sky cost CPU and a much larger attachment.
+The measured p95 is below the 250 ms target. It excludes network time.
+The 15-call one-node mock on the new adapter gave Nord vs Firstlight
+ack p50/p95 of 0.21/0.40 vs 0.22/0.42 ms. Completion was 25.16/34.97
+vs 181.89/203.89 ms. The callback bypasses cooldown.
+
+| [Harness](../bench/bench.py) | 85070cc | Firstlight |
+| --- | ---: | ---: |
+| Mean render ms at 236 / 1,449 nodes | 38.51 / 43.88 | 39.69 / 37.21 |
+| Mean render ms at 4,112 / 11,926 nodes | 62.24 / 163.50 | 63.12 / 149.96 |
+| Mean render ms at 37,762 / 71,472 nodes | 533.20 / 920.93 | 525.67 / 892.72 |
+| 16-guild tick ms | 672.1 | 2,064.2 |
+| Tick statement counter / commits / mocked calls | 32 / 16 / 16 | 48 / 16 / 16 |
+| One watering statements / commits | 3 / 3 | 3 / 3 |
+| Grown /plant ack p50 / p95 ms | 0.19 / 0.40 | 0.23 / 0.59 |
+| Grown /plant completion p50 / p95 ms | 176.26 / 228.55 | 169.11 / 202.64 |
+| Harness peak RSS MiB | 171.1 | 171.1 |
+
+The counter includes 16 explicit transaction starts. A supplementary
+three-pair run held the new persistence path fixed and exchanged only
+renderers. Nine germs stayed closed. Tick medians were 735.7 ms with Nord
+and 2,344.4 ms with Firstlight. Sequential renders explain most of the
+increase. The alternating lag comparison at 37,762 nodes gave 7.17 ms
+median p95 for both over seven pairs. Five renders per size, two for the
+largest two, cannot establish a grown-body speedup. Disk and load vary.
+
+[Continuity measurements](../bench/continuity.py) are medians of three
+fresh processes per size. Capture includes verified backup, schema, one
+plant, still-air PNG and independent verification. Delta is compact file
+growth. RSS is the increase in the process high-water mark. Succession uses
+a synthetic all-dead version of that body, including a new final portrait.
+Its last column is net growth *after* replacement and vacuum, when the
+large current body has moved to history.
+
+| Nodes | Capture ms | File delta bytes | RSS delta KiB | Succession ms | Net extra bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 45.37 | 24,576 | 8,064 | — | — |
+| 236 | 48.32 | 110,592 | 8,064 | 34.10 | 45,056 |
+| 4,112 | 128.03 | 819,200 | 7,744 | 72.04 | 40,960 |
+| 11,926 | 288.44 | 2,363,392 | 12,784 | 175.22 | 36,864 |
+| 37,762 | 1,028.63 | 7,864,320 | 35,868 | 601.49 | 8,192 |
+
+Per run, 1,000 isolated event inserts inside a rolled-back transaction
+gave median-of-medians 1.572 µs and median p95 2.824 µs excluding commit.
+Budget space for the **whole** prior body, annual data, PNG, WAL and backup.
+A small net change at succession is no limit on long-term archival growth.
+
+```sh
+env -u EPIPHYTE_TOKEN python bench/bench.py /workspace/review/before
+PYTHONPATH=. python ../seed_cost.py render > ../review/seed-before.json
+# After the renderer change
+PYTHONPATH=. python ../seed_cost.py render > ../review/seed-after.json
+python bench/seed_cost.py render_legacy > ../review/seed-legacy.json
+env -u EPIPHYTE_TOKEN python bench/bench.py /workspace/review/final
+git show 85070cc:render.py > ../render_old.py
+python bench/compare_loop_lag.py /workspace/render_old.py 7
+for round in 1 2 3; do
+    for target in 1 137 4014 11888 37762; do python bench/continuity.py "$target"; done
+done
+```
+
+The two local probes above use the same loop now available as
+`python bench/seed_cost.py render`. The supplied review bundle includes
+the local probes, supplementary callback and tick comparisons, CLI
+rehearsal and raw measurements. Use a fresh external output directory.
+
+## Next authorized task
+
+The next planned step is **1.2 Clearwater** after maintainer review and
+verified merge of Firstlight. Rehearse capture, restoration, quarantine
+and capacity before enabling any real installation. Inspect attachments
+and readings on Discord in a prepared test environment. Delivery still
+shares the serial tick. Observation gaps and restart behavior remain
+Clearwater concerns. Later grown artwork belongs to Jadeweave.
+Clearwater has not started.
 
 ## Roadmap progress
 
 | Update | Name | State |
 | --- | --- | --- |
-| 1.1 | Firstlight | PLANNED |
+| 1.1 | Firstlight | READY FOR REVIEW |
 | 1.2 | Clearwater | PLANNED |
 | 1.3 | Jadeweave | PLANNED |
 | 1.4 | Lumenflow | PLANNED |
@@ -49,7 +244,28 @@ run using synthetic bodies, temporary SQLite files, fixtures and Discord mocks.
 | 3.6 | Afterglow | PLANNED |
 | 3.7 | Perennial | PLANNED |
 
-## Existing architecture
+## Historical Genesis evidence
+
+The following record describes the pre-Firstlight repository. All references
+to the run, outstanding work and planned fixes below refer to Genesis.
+Current changes, the supplied references and Ruff results are documented above.
+
+### Repository baseline
+
+**MEASURED IN THIS RUN** · 2026-12-27 UTC (Cloud host clock).
+Clean supplied branch `work` at `352385b7248b008c336819234e3f471f3f68ee60`
+(2026-10-21). Remote main matched at handoff preparation. No prior repository
+AGENTS or override found. Recent local history includes the shutdown fixes and
+review notes through `1bb506b`.
+
+Linux Cloud workspace, Intel Xeon Platinum 8573C, cgroup quota of four CPU equivalents
+and 16 GiB memory. Prepared `.venv` with CPython 3.11.18, SQLite 3.53.1, discord.py
+2.7.1, Pillow 12.3.0, APScheduler 3.11.3, pytest 9.1.1, Hypothesis 6.170.5 and mypy
+2.4.0. Installed runtime versions matched all pins in [requirements.lock](../requirements.lock).
+The [Dockerfile](../Dockerfile) targets python:3.11-slim. This was a local interpreter
+run using synthetic bodies, temporary SQLite files, fixtures and Discord mocks.
+
+### Existing architecture
 
 **VERIFIED IN SOURCE** · Line references refer to the baseline commit.
 
@@ -64,7 +280,7 @@ run using synthetic bodies, temporary SQLite files, fixtures and Discord mocks.
 | Projection | [render.py](../render.py) 264–313, 553, 748. Pillow draws the current sprout or scaled body over earth, plus a separate ring view. [voice.py](../voice.py) 121, 586–624 selects stable prose via BLAKE2b on coarse state and category. [presentation.py](../presentation.py) 572, 727, 799 builds panels, readings and alt text. The bot edits a living message and offers a private snapshot with a readings toggle. |
 | Recovery | [backup.py](../backup.py) 99–198 uses SQLite online backup, integrity checking and atomic replacement. See [restore procedure](../DEPLOY.md) and [fixture coverage](../tests/test_backup.py). Actual backup scheduling and live recovery are unverified. |
 
-## Verified baseline
+### Verified baseline
 
 **MEASURED IN THIS RUN** · Repository root after `source .venv/bin/activate`.
 
@@ -93,7 +309,7 @@ references. `git diff --cached --check` passed. Only the three approved document
 setup outside the prepared offline environment). No live Discord, production database,
 platform review, deployment or new visual comparison. Test and benchmark renders were in memory.
 
-## Performance baseline
+### Performance baseline
 
 **MEASURED IN THIS RUN** · [Harness](../bench/bench.py) 53–106, 145–325.
 Three successful runs, with temporary absolute output labels. A overlapped suite work.
@@ -144,7 +360,7 @@ and [refactor report](refactor-report.md) used Python 3.11.15 on Ryzen 7 PRO 884
 They record a 508 ms tick over 16 guilds and a 579 ms render at 71,472 nodes.
 Different machines and workloads preclude attributing differences to code changes.
 
-## Open engineering questions
+### Open engineering questions
 
 **VERIFIED IN SOURCE** unless marked otherwise. These are follow-ups within future
 tasks, with no fixes authorized by Genesis.
@@ -172,7 +388,7 @@ tasks, with no fixes authorized by Genesis.
 python -c 'import structure as s; g=s.genome_from_seed(42); p=s.grow(s.grow(s.germinate(42),g,0.7,100),g,0,6); q=s.grow(s.deserialize(s.serialize(p)),g,1,1000); print(len(p.nodes),s.dead_node_count(p),len(p.active_tips),len(q.active_tips),p.nodes==q.nodes)'
 ```
 
-### Documentation decisions and limits
+#### Documentation decisions and limits
 
 [CLAUDE.md](../CLAUDE.md) records the existing Nord aesthetic and earlier phase layout.
 The approved visual direction applies progressively from Firstlight. Preserve the old
@@ -189,14 +405,6 @@ individuals.png, biography.png, bloom.png, epiphyte.png and lineage.png). No new
 profile or banner originals were supplied. No visual match has been assessed.
 Obtain maintainer-approved references for direct comparison. Real state capture
 belongs to the maintainer. External platform requirements remain unchecked.
-
-## Next authorized task
-
-**1.1 Firstlight — The new seed and the beginning of the visual transformation.**
-
-**BLOCKED until Genesis has been reviewed and merged by the maintainer.** Verify that
-merge and the implementation mandate first. Begin with historical continuity on
-synthetic states before touching the seed renderer. Keep growth rules fixed.
 
 ## Handoff protocol
 

@@ -2,8 +2,9 @@
 
 This module only draws. It performs no growth or dieback computation — it receives
 an already-grown :class:`structure.Structure`, the plant's current vitality
-(moisture) and its :class:`structure.Genome`, and paints them in the Nord colour
-scheme. Kept separate so the pure logic stays free of any Pillow dependency.
+(moisture) and its :class:`structure.Genome`, and draws the lone living germ with Firstlight.
+The Nord renderer described below remains the path for grown bodies and historical
+portraits. Kept separate so the pure logic stays free of any Pillow dependency.
 
 The *body* is fixed — the stems and their thickness come straight from the
 structure — while the *vitality* modulates the look over that body: living tips
@@ -69,6 +70,7 @@ from collections.abc import Callable
 
 from PIL import Image, ImageDraw
 
+import firstlight
 from structure import (
     Genome,
     NodeState,
@@ -77,6 +79,7 @@ from structure import (
     epiphyte_genome,
     has_seeded,
     is_blooming,
+    is_germ,
     ring_layout,
     root_spread,
 )
@@ -262,6 +265,19 @@ def _parch(color: Color, vitality: float) -> Color:
 
 
 def render(
+    structure: Structure,
+    moisture: float,
+    genome: Genome,
+    voice_activity: float = 0.0,
+    wind: bool = False,
+) -> io.BytesIO:
+    """Return the public portrait, rewound for attachment."""
+    if is_germ(structure):
+        return firstlight.portrait(structure.seed, moisture)
+    return render_legacy(structure, moisture, genome, voice_activity, wind)
+
+
+def render_legacy(
     structure: Structure,
     moisture: float,
     genome: Genome,

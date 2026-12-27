@@ -1498,13 +1498,14 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
     client._author_presence[guild_id] = {999: (5.0, now)}  # the dying generation's own voice
 
     guild_storage = client._guild_storage(guild_id)
+    guild_storage.capture_baseline(now)
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def blocking_rebirth(state: storage.GuildState) -> None:
+    def blocking_rebirth(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)  # simulate the in-flight rebirth write taking a moment
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = blocking_rebirth
 
@@ -1990,6 +1991,7 @@ def test_first_use_prompt_warns_before_anything_is_planted(monkeypatch) -> None:
     asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
 
     prompt = interaction.response.send_message.call_args.args[0]
+    assert "portraits" in prompt and "life events" in prompt
     assert "**Attach Files**" in prompt
     assert prompt.rstrip().endswith(f"Plant it in {channel.mention}?")
 
@@ -2009,3 +2011,44 @@ def test_the_client_never_pings_anyone() -> None:
     mentions = bot.EpiphyteClient().allowed_mentions
     assert mentions is not None
     assert not (mentions.everyone or mentions.users or mentions.roles or mentions.replied_user)
+
+
+def test_firstlight_on_the_existing_message_and_private_snapshot(monkeypatch) -> None:
+    """Compare real file objects and both faces with Discord traffic mocked."""
+    assert {c.name for c in bot.client.tree.get_commands()} == {"plant", "help", "epiphyte-channel"}
+    client = bot.EpiphyteClient()
+    assert not (client.intents.members or client.intents.presences or client.intents.message_content)
+    monkeypatch.setattr(bot, "client", client)
+    now = 1_782_864_000.0
+    monkeypatch.setattr(time, "time", lambda: now)
+    state = dataclasses.replace(_make_state(message_id=500), moisture=0.75, last_update=now)
+    client._states[1] = state
+    channel = _make_channel()
+    edit = AsyncMock()
+    channel.get_partial_message.return_value.edit = edit
+    client._text_channel = AsyncMock(return_value=channel)
+    asyncio.run(client.refresh_channel_message(1))
+    channel.get_partial_message.assert_called_once_with(500)
+    edit.assert_awaited_once()
+    channel.send.assert_not_called()
+    (public,) = edit.call_args.kwargs["attachments"]
+
+    interaction = _make_interaction()
+    asyncio.run(bot.plant.callback(interaction))
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    sent = interaction.followup.send.call_args.kwargs
+    assert sent["ephemeral"] is True
+    private = sent["file"]
+    assert private.filename == public.filename == bot.PLANT_IMAGE_FILENAME
+    assert private.description == public.description == presentation.alt_text(state.structure, 0.75)
+    assert "closed jade seed" in private.description
+    assert private.fp.read() == public.fp.read() == render.firstlight.portrait(1, 0.75).getvalue()
+    assert client._states[1] == state
+
+    client._states[1] = dataclasses.replace(state, moisture=0)
+    toggle = _make_interaction()
+    asyncio.run(sent["view"].toggle.callback(toggle))
+    readings = toggle.response.edit_message.call_args.kwargs["embed"]
+    assert next(f.value for f in readings.fields if f.name == "Moisture") == "75%"
+    assert readings.thumbnail.url == f"attachment://{private.filename}"
+    assert client._states[1].structure == state.structure

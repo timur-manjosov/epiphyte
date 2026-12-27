@@ -765,6 +765,11 @@ def germinate(
     )
 
 
+def is_germ(structure: Structure) -> bool:
+    """The original live tip alone. Dead tissue persists, so growth cannot undo this boundary."""
+    return len(structure.nodes) == 1 and structure.nodes[0].state is NodeState.TIP
+
+
 def is_dead(structure: Structure) -> bool:
     """True if every node is dead — the whole plant, inner wood and all, has died."""
     return all(node.state is NodeState.DEAD for node in structure.nodes)

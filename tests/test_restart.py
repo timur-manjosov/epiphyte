@@ -7,7 +7,7 @@
   exactly what the second one loads.
 * The database this version leaves behind is then read by the *previous*
   version's own ``storage.py`` (checked out from git at ``01ac108``), which is
-  the rollback guarantee: rolling the image back needs no migration.
+  evidence of file compatibility only. An older writer cannot preserve Firstlight history.
 
 Discord is never contacted: ``client.start`` is replaced by a stand-in that does
 what a connected bot would do with the time — tick and water — and then waits
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from test_persistence import _restore
+from test_persistence import _captured
 
 ROOT = Path(__file__).resolve().parents[1]
 #: The production version this pass started from, and the rollback target.
@@ -112,7 +112,7 @@ def _one_lifetime(db: str, cwd: Path, active: bool = True) -> None:
 
 @pytest.mark.parametrize("fixture", ["legacy_phase7.sql", "current_01ac108.sql"])
 def test_old_data_survives_two_lifetimes_unchanged(fixture: str, tmp_path) -> None:
-    db = _restore(fixture, tmp_path)
+    db = _captured(fixture, tmp_path)
     _one_lifetime(db, tmp_path)
     after_first = _dump(ROOT, db)
     assert "1001" in after_first["states"]
@@ -150,6 +150,6 @@ def test_the_previous_version_reads_what_this_version_writes(fixture: str, tmp_p
     """Rollback needs no migration: 01ac108's own loader reads this version's file
     and sees exactly what this version sees."""
     previous = _previous_version(tmp_path)
-    db = _restore(fixture, tmp_path)
+    db = _captured(fixture, tmp_path)
     _one_lifetime(db, tmp_path)
     assert _dump(previous, db) == _dump(ROOT, db)

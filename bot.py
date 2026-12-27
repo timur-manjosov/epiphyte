@@ -784,6 +784,23 @@ class PlantSnapshotView(discord.ui.View):
         await interaction.response.edit_message(embed=self.embed, view=self)
 
 
+async def _finish_write(write: Callable[[], None]) -> bool:
+    """Hold the caller's lock through a worker commit, even if its waiter is cancelled.
+
+    Return pending cancellation so the caller can publish the successful
+    commit and then propagate cancellation. A failed write always raises.
+    """
+    task = asyncio.create_task(asyncio.to_thread(write))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    return cancelled
+
+
 class EpiphyteClient(discord.Client):
     """Discord client with its own command tree (slash commands only).
 
@@ -984,9 +1001,16 @@ class EpiphyteClient(discord.Client):
         allowed to abort the whole startup (see :attr:`_quarantined`); it is
         logged once here, by guild id and failure kind only.
         """
+        store = storage.Storage(path)
+        try:
+            states, quarantined = store.load_all_states()
+            store.require_history(states)
+        except BaseException:
+            store.close()
+            raise
         self._storage_path = path
-        self._storage = storage.Storage(path)
-        self._states, self._quarantined = self._storage.load_all_states()
+        self._storage = store
+        self._states, self._quarantined = states, quarantined
         for guild_id, failure in self._quarantined.items():
             _log.error(
                 "Stored plant for guild %s could not be loaded (%s); quarantined, row left untouched.",
@@ -1369,34 +1393,25 @@ class EpiphyteClient(discord.Client):
         ``/epiphyte-channel`` on a guild's first use — the rebind case in
         :meth:`set_channel` never reaches here.
 
-        Guards against two confirmations racing for the same guild: if two
-        people each open ``/epiphyte-channel`` before either confirms, both get
-        their own view, and both may later be confirmed. The existence check
-        below and the cache write inside :meth:`_store` have no ``await``
-        between them, so no other task can run in between — asyncio only
-        switches tasks at an ``await`` point, and there isn't one here. The
-        first confirmation to actually execute this method therefore always
-        makes the guild non-``None`` before a second one can check, so the
-        loser sees the plant already there and returns ``False`` instead of
-        overwriting it with a fresh seed and generation 1. Returns ``True`` if
-        this call germinated the plant, ``False`` if the guild already had one
-        or its stored plant is quarantined (see :meth:`is_quarantined`).
+        Serialize competing confirmations and publish only a committed founder.
+        A failed insert leaves the guild free to retry.
         """
-        if self._states.get(guild_id) is not None or self.is_quarantined(guild_id):
-            return False
-        seed = random.getrandbits(63)
-        await self._store(
-            storage.GuildState(
-                guild_id=guild_id,
-                structure=structure.germinate(seed),
-                moisture=moisture.MIN_MOISTURE,
-                last_update=now,
-                channel_id=channel_id,
-                message_id=None,
-                dead_ticks=0,
+        async with self._message_lock(guild_id):
+            if guild_id in self._states or self.is_quarantined(guild_id):
+                return False
+            founder = storage.GuildState(
+                guild_id, structure.germinate(random.getrandbits(63)),
+                moisture.MIN_MOISTURE, now, channel_id, None,
             )
-        )
-        return True
+            store = self._guild_storage(guild_id)
+            cancelled = False
+            if store is not None:
+                async with self._guild_db_lock(guild_id):
+                    cancelled = await _finish_write(lambda: store.save(founder))
+            self._states[guild_id] = founder
+            if cancelled:
+                raise asyncio.CancelledError
+            return True
 
     async def set_channel(self, guild_id: int, channel_id: int) -> None:
         """Rebind an already-germinated guild's plant to a (possibly new) channel.
@@ -1868,9 +1883,10 @@ class EpiphyteClient(discord.Client):
                 dead_ticks=0,
             )
             guild_storage = self._guild_storage(guild_id)
+            cancelled = False
             if guild_storage is not None:
                 async with self._guild_db_lock(guild_id):
-                    await asyncio.to_thread(guild_storage.rebirth, reborn)
+                    cancelled = await _finish_write(lambda: guild_storage.rebirth(reborn, now))
             watered = self._states[guild_id]
             if watered is not latest:
                 # The only writer that can replace this guild's state while the
@@ -1883,6 +1899,8 @@ class EpiphyteClient(discord.Client):
                 reborn = replace(reborn, moisture=watered.moisture, last_update=watered.last_update)
             self._states[guild_id] = reborn
             self._forget_generation(guild_id)
+            if cancelled:
+                raise asyncio.CancelledError
 
     def _fold_year(self, guild_id: int, year: int, moisture_value: float, wood_lost: int) -> None:
         """Fold one tick into its calendar year's in-memory record.
@@ -1909,54 +1927,47 @@ class EpiphyteClient(discord.Client):
         )
 
     async def _store_tick(
-        self, state: storage.GuildState, now: float, moisture_value: float, wood_lost: int
+        self, guild: int, before: structure.Structure, grown: structure.Structure | None,
+        now: float, moisture_value: float, wood_lost: int,
     ) -> None:
-        """Store one grown tick: the new state and its year record, as one event.
+        """Publish the new body and year only once their events have committed.
 
-        Both in-memory updates happen before the first ``await``; on disk they
-        are one transaction (:meth:`storage.Storage.save_tick`), so a crash can
-        lose the tick in flight but can never count it into its year without
-        its growth step, or keep the growth without the count. The year record
-        is still one accumulating upsert, so a restart or a year boundary can
-        neither double-count a tick nor invent one.
-
-        If the write fails, the year's in-memory record is put back to what the
-        disk still has, so the two never disagree about how many ticks a year
-        holds. The grown state itself stays in memory, as with every other
-        failed save: its next successful write stores the whole row and so
-        catches the disk up, which a year count, being accumulated, could not.
+        A missing grown body means a dead-phase countdown with no growth or
+        annual entry. Keep its counter on disk and in memory together too.
+        A full-row delivery write may otherwise leak a failed tick. The message
+        lock excludes it. A concurrent watering only changes the sample, so
+        adopt that sample exactly as in the succession path.
         """
-        self._ensure_writable(state.guild_id)
+        self._ensure_writable(guild)
         year = structure.calendar_year(now)
-        guild_years = self._yearly.get(state.guild_id, {})
-        year_before = guild_years.get(year)
-        self._states[state.guild_id] = state
-        self._fold_year(state.guild_id, year, moisture_value, wood_lost)
-        guild_storage = self._guild_storage(state.guild_id)
-        if guild_storage is None:
-            return
-        try:
-            async with self._guild_db_lock(state.guild_id):
-                await asyncio.to_thread(
-                    guild_storage.save_tick, state, year, moisture_value, wood_lost
-                )
-        # Deliberately Exception, not BaseException. On cancellation the worker
-        # thread is not stopped: it goes on and usually commits, and memory has
-        # already counted the tick, so the two agree; rolling back here would
-        # make memory one tick *behind* the disk. If the thread fails after a
-        # cancellation instead, memory is one tick ahead, but cancellation only
-        # happens while the process is ending: memory is discarded and the disk
-        # is authoritative at the next start. A success flag set by the thread
-        # cannot help either, because it is only known after the thread
-        # finishes, by which time the event loop may already be closed.
-        # (tests/test_rebirth_failure.py, test_a_cancelled_tick_write_...)
-        except Exception:
-            current_years = self._yearly.setdefault(state.guild_id, {})
-            if year_before is None:
-                current_years.pop(year, None)
-            else:
-                current_years[year] = year_before
-            raise
+        async with self._message_lock(guild):
+            latest = self._states[guild]
+            if latest.structure is not before:
+                raise RuntimeError("Plant changed during a tick")
+            state = replace(
+                latest, structure=before if grown is None else grown,
+                moisture=moisture.decay(latest.moisture, now - latest.last_update),
+                last_update=max(now, latest.last_update),
+                dead_ticks=latest.dead_ticks + 1 if grown is None else 0,
+            )
+            store = self._guild_storage(guild)
+            cancelled = False
+            if store is not None:
+                async with self._guild_db_lock(guild):
+                    if grown is None:
+                        cancelled = await _finish_write(lambda: store.save(state))
+                    else:
+                        cancelled = await _finish_write(
+                            lambda: store.save_tick(state, year, moisture_value, wood_lost, before, now)
+                        )
+            watered = self._states[guild]
+            if watered is not latest:
+                state = replace(state, moisture=watered.moisture, last_update=watered.last_update)
+            self._states[guild] = state
+            if grown is not None:
+                self._fold_year(guild, year, moisture_value, wood_lost)
+            if cancelled:
+                raise asyncio.CancelledError
 
     # --- the record of finished years (the cross-section) ----------------------
 
@@ -2093,7 +2104,7 @@ class EpiphyteClient(discord.Client):
                 await self._store_rebirth(guild_id, structure.germinate_successor(state.structure), now)
                 await self._reclaim_after_reseed()
             else:
-                await self._store(replace(state, moisture=current, last_update=now, dead_ticks=dead_ticks))
+                await self._store_tick(guild_id, state.structure, None, now, current, 0)
             return
 
         genome = structure.genome_from_seed(state.structure.seed)
@@ -2116,24 +2127,9 @@ class EpiphyteClient(discord.Client):
         # structure.rings()). Nothing read back from the year record ever
         # reaches growth.
         wood_lost = structure.dead_node_count(grown) - structure.dead_node_count(state.structure)
-        # Re-read rather than reuse the `state` snapshot from the top of this
-        # method: the lookups and prunes above each await real I/O, and a
-        # message's watering (water_plant, atomic in its own right — see
-        # _store's docstring) can land in that window. Storing `current` — the
-        # decay computed from the pre-watering snapshot — on top of that would
-        # silently discard the watering. Decaying the *latest* moisture to
-        # `now` instead folds it in when one landed, and is identical to
-        # `current` when none did. The structure this tick grew still stands:
-        # growth's pace was correctly decided by the moisture this tick began
-        # with, not one a race happened to advance mid-computation.
-        latest = self._states[guild_id]
-        fresh_moisture = moisture.decay(latest.moisture, now - latest.last_update)
-        await self._store_tick(
-            replace(latest, structure=grown, moisture=fresh_moisture, last_update=now, dead_ticks=0),
-            now,
-            current,
-            wood_lost,
-        )
+        # _store_tick re-reads the latest sample after all awaited lookups.
+        # Growth and the annual record use the tick's original moisture.
+        await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost)
 
     async def on_message(self, message: discord.Message) -> None:
         """Water the plant when a message arrives anywhere in a guild with a plant.
@@ -2916,7 +2912,8 @@ async def epiphyte_channel(
             "🌱 This server doesn't have a plant yet. Starting one here creates "
             "**one permanent plant tied to this server's id** — every message sent "
             "anywhere in the server waters it, and it grows into a shape drawn from "
-            "its own history over time.\n\n"
+            "its own history over time. The bot keeps earlier plants, their portraits, "
+            "yearly rings and major life events with this server.\n\n"
             "Kicking the bot and re-inviting it later does **not** reset it: the "
             "state lives independently of the bot's membership, so the plant just "
             "picks up where it left off. There is deliberately no delete or reset "

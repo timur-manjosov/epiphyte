@@ -21,7 +21,7 @@ import bot
 import moisture
 import storage
 import structure
-from test_persistence import _restore
+from test_persistence import _captured
 
 DEAD = 1003  # the fixture's dead plant
 #: A Unix time inside 2026, after every timestamp in the fixture.
@@ -31,7 +31,7 @@ NOW = 1_790_000_000.0
 def _boot(tmp_path) -> tuple[bot.EpiphyteClient, str]:
     """A client on the 01ac108 fixture whose dead plant is one tick from rebirth,
     with a crowd and a ring of its own on disk and in memory."""
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     seed = storage.Storage(path)
     dead = seed.load_all()[DEAD]
     seed.save(dataclasses.replace(dead, dead_ticks=bot.DEAD_PHASE_TICKS - 1, last_update=NOW - 60.0))
@@ -72,7 +72,7 @@ def test_a_failed_rebirth_changes_nothing_and_the_next_tick_retries(tmp_path) ->
         assert guild_storage is not None
         real_rebirth = guild_storage.rebirth
 
-        def locked(_state: storage.GuildState) -> None:
+        def locked(_state: storage.GuildState, _at: float) -> None:
             raise sqlite3.OperationalError("database is locked")
 
         guild_storage.rebirth = locked  # type: ignore[method-assign]
@@ -118,10 +118,10 @@ def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_de
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def slow(state: storage.GuildState) -> None:
+    def slow(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = slow  # type: ignore[method-assign]
     watered_at = NOW + 1.0
@@ -165,15 +165,19 @@ def test_a_failed_tick_write_does_not_count_the_tick_in_memory(tmp_path) -> None
             raise sqlite3.OperationalError("database or disk is full")
 
         guild_storage.save_tick = full  # type: ignore[method-assign]
+        original = client._states[living]
         before = dict(client._yearly.get(living, {}))
         with pytest.raises(sqlite3.OperationalError):
             asyncio.run(client.advance_life(living, time.time()))
         assert client._yearly.get(living, {}) == before
+        assert client._states[living] == original
+        asyncio.run(client._store(client._states[living]))
     finally:
         _close(client)
     store = storage.Storage(path)
     try:
         assert store.load_all_yearly_rings().get(living, {}) == before
+        assert store.load_all()[living] == original
     finally:
         store.close()
 
@@ -188,12 +192,12 @@ def _water_during_write(
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
-    def slow(state: storage.GuildState) -> None:
+    def slow(state: storage.GuildState, at: float) -> None:
         entered.set()
         release.wait(5)
         if fail:
             raise sqlite3.OperationalError("database is locked")
-        real_rebirth(state)
+        real_rebirth(state, at)
 
     guild_storage.rebirth = slow  # type: ignore[method-assign]
 
@@ -272,11 +276,8 @@ def test_a_watering_survives_the_clock_stepping_back_during_the_write(tmp_path) 
 def test_a_cancelled_tick_write_that_still_commits_keeps_memory_and_disk_agreeing(tmp_path) -> None:
     """Second review, R6: cancellation is not a failure.
 
-    Cancelling the task that awaits ``asyncio.to_thread(save_tick)`` does not stop
-    the worker thread; it goes on and commits. Memory has already counted the
-    tick, so memory and disk agree. Rolling memory back on cancellation, as on an
-    ordinary exception, would make them disagree the other way round, which is why
-    ``_store_tick`` deliberately does not.
+    A cancelled waiter must keep the database lock until its worker finishes
+    and publish the committed body, ring and journal before propagating cancellation.
     """
     client, path = _boot(tmp_path)
     living = 1001
@@ -300,11 +301,12 @@ def test_a_cancelled_tick_write_that_still_commits_keeps_memory_and_disk_agreein
         while not entered.is_set():
             await asyncio.sleep(0.005)
         tick.cancel()
+        await asyncio.sleep(0)
+        assert client._guild_db_lock(living).locked()
+        release.set()
         with pytest.raises(asyncio.CancelledError):
             await tick
-        release.set()
-        while not committed.is_set():  # the thread finishes on its own
-            await asyncio.sleep(0.005)
+        assert committed.is_set()
 
     try:
         before = client._yearly.get(living, {}).get(year)

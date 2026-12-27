@@ -26,9 +26,11 @@ The core discipline is a clean split between **pure logic** and **I/O**.
 | `voice.py` | **Pure logic** — everything the plant says about itself: the coarse voice state it is read from, the pools of phrasings, and the seeded deterministic choice between them. | nothing but the stdlib |
 | `presentation.py` | **Pure logic** — the frame around the plant: which life event it is having, and that event's accent colour, field structure, image placement and footer. Returns a `Panel`, never a `discord.Embed`. | nothing but the stdlib |
 | `render.py` | **I/O** — draws a structure into a PNG, with vitality modulating foliage, colour and posture, and any blossoms, seed heads or epiphyte on top. | Pillow |
-| `storage.py` | **I/O** — SQLite persistence of per-guild state. | stdlib `sqlite3` |
+| `firstlight.py` | **I/O** — renders the closed germ in the new palette. | Pillow |
+| `storage.py`, `history.py` | **I/O** — guild state, historical portraits and sparse events. | SQLite and the portrait renderer |
+| `baseline.py`, `backup.py` | **Operations** — controlled capture, backup and verification. | SQLite and Pillow for capture |
 | `bot.py` | **Thin adapter** — Discord client, slash commands, events, and the metabolic tick that grows and re-renders each plant; wires the above together. | discord.py, APScheduler |
-| `tests/` | pytest suite for the **pure logic only**. | pytest |
+| `tests/` | Pure logic, pixels, temporary databases, restarts and offline Discord interactions. | pytest, Hypothesis and runtime pins |
 
 ### Pure logic ⟷ I/O — the heart of the design
 
@@ -46,8 +48,8 @@ The core discipline is a clean split between **pure logic** and **I/O**.
   state with no words for it.
 - **`bot.py` is a thin adapter**: it receives events, calls the pure logic, and
   sends the result to Discord. It holds no meaningful computation of its own.
-- **`render.py`** and **`storage.py`** isolate the two kinds of I/O (drawing and
-  persistence) so the pure logic never touches either.
+- Keep Pillow and database operations outside the pure logic. See
+  [Firstlight](docs/FIRSTLIGHT.md) for the rendering and storage boundaries.
 
 The payoff: the interesting parts are testable with pytest without ever starting
 Discord.
@@ -73,20 +75,22 @@ Discord.
 - **Style:** PEP 8, full type hints, and docstrings for every module, class and
   public function. Keep functions small and focused on one responsibility.
 - **Don't reformat or rewrite** untouched code you aren't changing.
-- **Colours** follow the [Nord](https://www.nordtheme.com/) palette; reuse the
-  constants in `render.py` rather than introducing new colours.
+- Preserve the [Nord](https://www.nordtheme.com/) palette for grown bodies
+  and historical captures. The closed seed uses Firstlight's jade and gold.
 
 ## Running the tests
 
-Tests cover the **pure logic only**, never the Discord integration.
+Run the suite offline. Use synthetic data and mocked Discord calls.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-pytest                  # run the pure-logic tests
-python -c "import bot"   # token-free smoke test: the module must import cleanly
+python -m pytest -q -ra
+python -m mypy
+ruff check .  # install Ruff separately
+env -u EPIPHYTE_TOKEN python -c "import bot"
 ```
 
 Please keep the suite green, and add tests for any new pure logic you write.
