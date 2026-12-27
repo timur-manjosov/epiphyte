@@ -23,6 +23,7 @@ MAX_PITCH = 148.0
 SPAN_X, SPAN_Y = 420.0, 448.0
 CENTRE = (240.0, 276.0)
 TOLERANCE = 0.45
+TERMINAL = -2  # -1 means children, but none in the same material run
 
 
 @dataclass(slots=True)
@@ -59,7 +60,7 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None) -> Body:
     x = [ox + _offset(node.x, base.x) for node in nodes]
     y = [oy + _offset(node.y, base.y) for node in nodes]
     ends = [0] * n
-    continuation = [-1] * n
+    continuation = [TERMINAL] * n
     keep = bytearray(n)
     keep[0] = 1
     if plant.epiphyte:
@@ -74,6 +75,8 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None) -> Body:
         if ends[parent]:
             keep[parent] = 1
         ends[parent] += ends[i]
+        if continuation[parent] == TERMINAL:
+            continuation[parent] = -1
         stem = nodes[parent]
         if (node.state is NodeState.DEAD) != (stem.state is NodeState.DEAD):
             keep[i] = keep[parent] = 1
@@ -98,7 +101,11 @@ def analyse(plant: Structure, genome: Genome) -> list[Body]:
 
 def blade_length(genome: Genome, pitch: float) -> float:
     """Maximum length of a wet blade at this camera scale, in final pixels."""
-    return min(180.0, (47 + 1.24 * pitch) * genome.leaf_size)
+    # Slightly compress the upper end of the inherited size range. Even
+    # the densest fans retain negative space. Small guest blades keep
+    # their full biological size reduction.
+    size = genome.leaf_size / (1 + 0.40 * max(0.0, genome.leaf_size - 0.8))
+    return (78 + 1.09 * pitch) * size
 
 
 def _fit(bodies: list[Body]) -> float:
@@ -119,6 +126,7 @@ class Layer:
     y: list[float]
     pitch: float
     length: float
+    distal: list[float]
 
     def at(self, i: int) -> Point:
         """Position in output pixels, y down."""
@@ -129,7 +137,6 @@ def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
     """Fit the whole skeleton with a common, monotone drought and wind map."""
     scale = _fit(bodies)
     upper = max(max(b.y) for b in bodies) * scale
-    sag = min(MAX_SAG, 0.21 * upper) * (1 - water)
     left = right = top = bottom = 0.0
     layers = []
     for body in bodies:
@@ -139,19 +146,24 @@ def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
         y = [-v * scale for v in body.y]
         left, right = min(left, min(x)), max(right, max(x))
         top, bottom = min(top, min(y)), max(bottom, max(y))
-        tips = body.plant.active_tips
+        # Reserve the same breathing room after a terminal dies. A change
+        # of state must not zoom or recrop an old skeleton.
+        tips = [i for i, nxt in enumerate(body.continuation) if nxt == TERMINAL]
         if tips:
             reach = length * 1.1
             left = min(left, min(x[t] for t in tips) - reach)
             right = max(right, max(x[t] for t in tips) + reach)
             top = min(top, min(y[t] for t in tips) - reach)
             bottom = max(bottom, max(y[t] for t in tips) + 0.65 * reach)
-        layers.append(Layer(body, x, y, pitch, length))
+        layers.append(Layer(body, x, y, pitch, length, [0.0] * len(x)))
     factor = min(1.0, SPAN_X / max(1.0, right - left), SPAN_Y / max(1.0, bottom - top))
+    sag = min(MAX_SAG, 0.21 * upper * factor) * (1 - water)
     cx = CENTRE[0] - factor * (left + right) * 0.5
     cy = CENTRE[1] - factor * (top + bottom) * 0.5
     # Settle the very first bare axis closer to the centre as leaves fall.
-    cy += min(0.0, (CENTRE[1] + upper * factor / 2 - cy)) * max(0.0, 1 - water * 3)
+    bare = not any(b.plant.active_tips for b in bodies)
+    settle = 1.0 if bare else max(0.0, 1 - water * 3)
+    cy += min(0.0, CENTRE[1] + upper * factor / 2 - cy) * settle
     sway = (MAX_SWAY if bodies[0].plant.seed % 2 == 0 else -MAX_SWAY) if wind else 0.0
     for layer in layers:
         layer.pitch *= factor
@@ -159,8 +171,17 @@ def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
         for i, v in enumerate(layer.y):
             h = max(0.0, -v / upper) if upper > 1e-9 else 0.0
             layer.x[i] = cx + layer.x[i] * factor + sway * h * h
-            layer.y[i] = cy + factor * (v + sag * h**1.25)
+            layer.y[i] = cy + factor * v + sag * h**1.25
+        # Distance to the farthest terminal. A tiny continuation beside
+        # a long lateral or a scar cannot pinch the supporting fork.
+        for node in reversed(layer.body.plant.nodes):
+            j = node.parent_id
+            if j is not None:
+                i = node.id
+                length = math.hypot(layer.x[i] - layer.x[j], layer.y[i] - layer.y[j])
+                layer.distal[j] = max(layer.distal[j], layer.distal[i] + length)
     return layers
+
 
 @dataclass(frozen=True, slots=True)
 class Arm:
@@ -229,9 +250,9 @@ def _unit(a: Point, b: Point) -> Point:
 
 def _bisector(a: Point, b: Point) -> Point:
     x, y = a[0] + b[0], a[1] + b[1]
-    norm = math.hypot(x, y)
-    if norm < 1.0:  # stop at tight reversals instead of forming a loop
-        return 0.0, 0.0
+    # Shorten continuously to zero at a reversal. When just one direction
+    # exists, rounding a unit length below one must not erase the handle.
+    norm = max(1.0, math.hypot(x, y))
     return x / norm, y / norm
 
 
@@ -248,9 +269,9 @@ def span(a: Point, b: Point, before: Point, after: Point, bend: float) -> list[P
     direction = (dx / d, dy / d)
     tx, ty = _bisector(before, direction)
     ux, uy = _bisector(direction, after)
-    handle = min(d * 0.29, 12.0)
+    handle = min(d * 0.30, 21.0)
     # A gentle inherited S on long, otherwise ruler-straight internodes.
-    bow = min(0.10 * d, 11) * bend
+    bow = min(max(d - 42, 0) * 0.15, 17) * bend
     cx, cy = a[0] + handle * tx - bow * direction[1], a[1] + handle * ty + bow * direction[0]
     ex, ey = b[0] - handle * ux + bow * direction[1], b[1] - handle * uy - bow * direction[0]
     samples = max(2, math.ceil(d / 4))
@@ -286,6 +307,7 @@ def sections(arm: Arm) -> list[Section]:
     before = _unit(layer.at(start), points[0]) if start is not None else (0.0, 0.0)
     centres = [points[0]]
     widths = [radius(layer, body.ends[ids[1]])]
+    forks: dict[int, float] = {}
     bend = (body.genome.angle_jitter - 6.5) / 2.5
     for j in range(1, len(ids)):
         a, b = points[j - 1], points[j]
@@ -293,26 +315,25 @@ def sections(arm: Arm) -> list[Section]:
         curve = span(a, b, before, after, bend)
         before = _unit(a, b)
         centres.extend(curve)
+        if body.protected[ids[j]]:
+            forks[len(centres) - 1] = layer.distal[ids[j]]
         end = radius(layer, body.ends[ids[j]])
         initial = widths[-1]
         widths.extend(initial + (end - initial) * k / len(curve) for k in range(1, len(curve) + 1))
     # Resolve the tip in screen space, independent of sampling density.
-    distance = 0.0
-    terminal = nodes[ids[-1]].state
-    minimum = 0.20 if terminal is NodeState.TIP else 0.11
-    if body.ends[ids[-1]] > 1:
-        minimum = 1.0
+    distance = layer.distal[ids[-1]]
+    minimum = 0.11 if body.ends[ids[-1]] == 1 else 1.0
     result = []
     for j in range(len(centres) - 1, -1, -1):
         a = centres[max(0, j - 1)]
         b = centres[min(j + 1, len(centres) - 1)]
         px, py = centres[j]
-        distance += math.hypot(b[0] - px, b[1] - py)
+        distance = max(forks.get(j, 0.0), distance + math.hypot(b[0] - px, b[1] - py))
         dx, dy = _unit(a, b)
         if dx == dy == 0:
             dx, dy = 0.0, -1.0
         r = widths[j]
-        taper = min(1.0, distance / (5.5 * r + 5.0))
+        taper = 1 - math.exp(-distance / (4.6 * r + 5.0))
         result.append(Section(px, py, -dy, dx, max(0.45, r * (minimum + (1 - minimum) * taper**0.72))))
     result.reverse()
     return result

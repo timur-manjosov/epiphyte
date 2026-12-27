@@ -16,7 +16,13 @@ from jadeweave import anatomy as a
 def chain(points, seed=7, *, dead_at=None):
     nodes = tuple(
         s.Node(
-            i, i - 1 if i else None, x, y, 90.0, i, 0,
+            i,
+            i - 1 if i else None,
+            x,
+            y,
+            90.0,
+            i,
+            0,
             s.NodeState.DEAD if dead_at is not None and i >= dead_at else s.NodeState.WOODY,
         )
         for i, (x, y) in enumerate(points)
@@ -35,7 +41,7 @@ def test_support_includes_dead_and_woody_ends_and_every_fork_is_kept():
     original = s.grow(s.germinate(42), g, 0.7, 100)
     plant = s.grow(original, g, 0, 6)
     assert not plant.active_tips and not s.is_dead(plant)
-    layer, = projected(plant)
+    (layer,) = projected(plant)
     assert layer.body.ends == projected(original)[0].body.ends
     parents = {n.parent_id for n in plant.nodes}
     assert layer.body.ends[0] == sum(n.id not in parents for n in plant.nodes)
@@ -76,9 +82,7 @@ def test_radial_bounds_and_local_depth_are_stable_as_the_tree_grows():
     plant = s.grow(s.germinate(105), genome, 1, 150)
     grown = s.grow(plant, genome, 1, 10)
     before, after = (projected(p)[0] for p in (plant, grown))
-    old, new = [
-        {arm.ids[:2]: arm.depth for arm in a.branches(layer)} for layer in (before, after)
-    ]
+    old, new = [{arm.ids[:2]: arm.depth for arm in a.branches(layer)} for layer in (before, after)]
     assert len(set(old.values())) > 2 and old.items() <= new.items()
     assert all(-1 <= v <= 1 for v in new.values())
     for layer in (before, after):
@@ -126,16 +130,19 @@ def test_bounded_cubic_interpolates_exactly_and_never_leaves_its_chord_slab():
                     assert all(p[0] <= q[0] for p, q in pairwise(curve))
 
 
-@pytest.mark.parametrize("points", [
-    [(0, 0), (0, 0), (0, 0)],
-    [(0, 1), (3, 4), (0, 1), (3, 4.0000001)],
-    [(i, 1e-24) for i in range(5)],
-    [(10**80 + i, 10**80) for i in range(10)],
-    [(x, y) for x in (-sys.float_info.max, sys.float_info.max) for y in (0, -sys.float_info.max)],
-])
+@pytest.mark.parametrize(
+    "points",
+    [
+        [(0, 0), (0, 0), (0, 0)],
+        [(0, 1), (3, 4), (0, 1), (3, 4.0000001)],
+        [(i, 1e-24) for i in range(5)],
+        [(10**80 + i, 10**80) for i in range(10)],
+        [(x, y) for x in (-sys.float_info.max, sys.float_info.max) for y in (0, -sys.float_info.max)],
+    ],
+)
 def test_collapsed_reversed_flat_and_legacy_sections(points):
-    layer, = projected(chain(points))
-    arm, = a.branches(layer)
+    (layer,) = projected(chain(points))
+    (arm,) = a.branches(layer)
     if type(points[0][0]) is int and points[0][0] > 2**53:
         assert layer.at(0) != layer.at(1)
     for section in a.sections(arm):
@@ -150,7 +157,42 @@ real = st.floats(allow_nan=False, allow_infinity=False)
 @given(st.lists(st.tuples(real, real), min_size=2, max_size=25), st.floats(0.0, 1.0), st.booleans())
 @settings(max_examples=150, deadline=None)
 def test_projection_stays_finite_and_framed(points, moisture, wind):
-    layer, = projected(chain(points), moisture, wind)
+    (layer,) = projected(chain(points), moisture, wind)
     assert 0 <= layer.pitch <= a.MAX_PITCH * 1.00001
     assert all(24 <= x <= 456 for x in layer.x)
     assert all(48 <= y <= 505 for y in layer.y)
+
+
+def test_a_short_continuation_does_not_pinch_a_long_lateral():
+    # The upper two arms meet at the end of the short stem.
+    p = chain([(0, 0), (0, 10), (0, 10.01), (0, 10.01)])
+    side = replace(p.nodes[-1], parent_id=1, order=1, x=64, y=40)
+    p = replace(p, nodes=(*p.nodes[:-1], side))
+    s.validate(p)
+    (layer,) = projected(p)
+    stem, side_arm = a.branches(layer)
+    assert layer.distal[1] == pytest.approx(math.dist(layer.at(1), layer.at(3)))
+    assert layer.distal[1] > 100 * math.dist(layer.at(1), layer.at(2))
+    joint = next(q for q in a.sections(stem) if (q.x, q.y) == layer.at(1))
+    assert joint.radius > 0.94 * a.radius(layer, 2)
+    assert (joint.x, joint.y) == layer.at(side_arm.ids[0])
+
+
+def test_a_missing_tangent_is_continuous_across_float_rounding():
+    # In an earlier study a near-unit direction rounded below one and the
+    # cubic lost its first handle, flipping the apparently stationary foot.
+    end = (2.43, -142.1)
+    adjacent = (end[0], math.nextafter(end[1], 0))
+    c, d = [a.span((0, 0), t, (0, 0), (0, 0), -1) for t in (end, adjacent)]
+    assert max(map(math.dist, c, d)) < 1e-10
+
+
+def test_a_scar_keeps_the_cross_section_and_camera_scale():
+    path = [(0, i) for i in range(10)]
+    (live,) = projected(chain(path))
+    (scarred,) = projected(chain(path, dead_at=6))
+    assert (live.x, live.y, live.distal) == (scarred.x, scarred.y, scarred.distal)
+    limb, scar = a.branches(scarred)
+    junction = a.sections(limb)[-1]
+    other = a.sections(scar)[0]
+    assert (junction.x, junction.y, junction.radius) == pytest.approx((other.x, other.y, other.radius))
