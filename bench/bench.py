@@ -165,7 +165,7 @@ def _client_with(db_path: str, node_counts: tuple[int, ...]) -> tuple[bot.Epiphy
 def _api_calls(channel: MagicMock) -> int:
     """Discord calls made on the mocked channel so far."""
     message = channel.get_partial_message.return_value
-    return message.edit.await_count + message.delete.await_count + channel.send.await_count
+    return int(message.edit.await_count + message.delete.await_count + channel.send.await_count)
 
 
 def tick_and_message(workdir: str) -> dict[str, Any]:

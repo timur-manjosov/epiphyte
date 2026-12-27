@@ -3,8 +3,8 @@
 One row per guild holds the plant's whole persistent state: its seed, its
 serialised body, its age and generation, its moisture with the timestamp that
 moisture was sampled at, how many ticks it has lain dead, the channel its
-living message is displayed in, and the id of that message. All
-database access is isolated here; the pure logic never touches it. SQLite ships
+living message is displayed in, and the id of that message. The companion
+:mod:`history` handles portrait and event rows inside this module's transactions. SQLite ships
 with the Python standard library, so this adds no dependency.
 
 The body is stored as JSON produced by :func:`structure.serialize` (carrying the
@@ -62,8 +62,8 @@ particular plant*, which is this life's own to earn. Roots make that the most
 literal of the three — a successor cannot inherit its predecessor's root system,
 and having germinated as a single sprout it has no trunk to flare in any case.
 
-A seventh table, ``yearly_ring``, is the only one here that keeps anything for
-longer than weeks, and it exists because nothing else does. Every table above is
+A seventh table, ``yearly_ring``, keeps the current generation's annual record.
+Its rows join the archived body at succession. Every table above is
 a *recent* reading — the presence tables decay within weeks, ``daily_activity``
 is pruned to :data:`structure.RHYTHM_WINDOW_DAYS`, ``thread_activity`` to
 :data:`structure.THREAD_RECENCY_SECONDS`, and ``plant_state`` holds a current
@@ -78,7 +78,7 @@ tables and unlike the two counter tables: rings are wood this particular trunk
 laid down, and no cross-section can contain a year in which this body did not
 exist. See :func:`structure.rings`.
 
-A last, single-row table, ``guild_command_cleanup``, holds nothing about any
+A single-row table, ``guild_command_cleanup``, holds nothing about any
 plant at all: one flag recording whether the guilds this process was already
 connected to on some past startup have had their permanent, guild-specific
 slash-command copy stripped. It exists because an earlier deploy gave every

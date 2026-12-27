@@ -207,14 +207,15 @@ def test_load_then_save_preserves_every_guild(fixture: str, tmp_path) -> None:
 def test_current_bodies_are_rewritten_byte_for_byte(tmp_path) -> None:
     """A body saved by the current code is exactly the body that was loaded.
 
-    The strongest form of the rollback guarantee: the previous version wrote
-    these bytes, so the previous version reads what this version writes back.
+    Check the serializer itself too. A metadata save can reuse the original
+    JSON, and a pre-history reader understands only the live body.
     """
     path = _restore("current_01ac108.sql", tmp_path)
     before = _stored_bodies(path)
     store = storage.Storage(path)
     try:
         for state in store.load_all().values():
+            assert json.dumps(structure.serialize(state.structure)) == before[state.guild_id]
             store.save(state)
     finally:
         store.close()
