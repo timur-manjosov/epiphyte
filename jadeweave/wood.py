@@ -101,7 +101,10 @@ def _paint(
             distance += math.hypot(q.x - cross[i - 1].x, q.y - cross[i - 1].y)
         if base:
             gain = 0.65 + 0.35 * min(1.0, distance / (wide * 4))
-            r = q.radius * gain * (1 + spread * 0.28 * max(0, 1 - distance / 51))
+            # A hint affects only the cap. A full spread reaches into
+            # the lower stem and widens it by about six pixels.
+            reach_up = wide + 38 * spread
+            r = q.radius * gain * (1 + spread * 0.28 * max(0, 1 - distance / reach_up))
         elif lateral:
             # Slip the base of a new branch into the parent bark.
             seam = max(0.18, min(0.7, 1.25 / q.radius))
