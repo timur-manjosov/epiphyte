@@ -8,8 +8,17 @@ utility bot; it is a small art project with an honest side effect — the plant
 shows, unflatteringly, how alive a server actually is.
 
 <p align="center">
-  <img src="assets/growth.gif" alt="A plant accumulating from a sprout into a branching tree" width="320">
+  <img src="assets/reviews/firstlight/seed.png" alt="A closed jade seed suspended in gold rings over dark water" width="320">
 </p>
+
+**Firstlight** gives each seed a shape of its own. As water reaches it, light
+gathers behind the translucent folds. Even at full moisture it can stay closed.
+Only the first new tissue switches the picture to the existing Nord tree.
+[See the actual transition](assets/reviews/firstlight/growth.png) or the
+[earlier Nord growth study](assets/growth.gif).
+
+**Upgrading an existing database?** Follow the
+[offline capture procedure](DEPLOY.md#firstlight-upgrade) before starting this version.
 
 ## The thesis
 
@@ -122,9 +131,15 @@ and grows there, with its own seed and a dwarfed genome. It cannot be hurried.
 ![An old spreading tree carrying a small blue-green epiphyte, and a close-up of that epiphyte on its branch](assets/epiphyte.png)
 
 And when neglect is total, the inner wood dies too. The plant dies, lingers a
-while as a bare grey skeleton, then a new seed sprouts in its place — a mutation
+while as a bare grey skeleton, then a new seed takes its place — a mutation
 of the one before, recognisably related and unmistakably its own individual. A
 plant that lived long enough to set seed hands on a richer line.
+
+The bot keeps a record of each life from Firstlight onward. At succession the
+previous body, annual records and a final still portrait stay together in
+SQLite. A small journal records biological transitions. Neither the journal
+nor the portraits include personal activity ledgers. This history stays
+private. Removing and inviting the bot again preserves the plant and its past.
 
 ![A plant thriving, then dead and grey, then its grown successor resembling it](assets/lineage.png)
 
@@ -134,7 +149,7 @@ The plant describes its own condition in the **first person** — thirst, drough
 the wood a dry spell cost it, the flowering it can finally afford. It never
 mentions channels, messages, servers or bots; it has no idea it is software.
 
-> "I have just broken the soil. Everything above me is new."
+> "There is a great deal of room above me. I have hardly begun."
 
 > "I am not the one that stood here. I came out of its seed, and I am small again."
 
@@ -236,6 +251,9 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20ap
 
 ### 3. Install and run
 
+These steps assume a fresh directory. For an existing file, stop its writer
+and complete [Firstlight commissioning](DEPLOY.md#firstlight-upgrade) first.
+
 ```bash
 git clone https://github.com/timur-manjosov/epiphyte.git
 cd epiphyte
@@ -302,13 +320,18 @@ moisture decay and the anti-farming curve (`moisture.py`); genome, growth,
 dieback, lifecycle, milestones, author breadth, temporal rhythm, thread depth,
 voice activity, the yearly rings and the wind (`structure.py`); everything the
 plant says about itself (`voice.py`); and the shape and colour of the message it
-says it in (`presentation.py`). Rendering (`render.py`) is isolated Pillow I/O
-and persistence (`storage.py`) isolated SQLite I/O.
+says it in (`presentation.py`). The [Firstlight design](docs/FIRSTLIGHT.md) describes the
+Pillow paths in `render.py` and `firstlight.py` and the SQLite contracts in
+`storage.py` and `history.py`. The suite covers real temporary databases, decoded
+pixels, offline Discord interactions and process restarts.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                   # the pure-logic tests
-python -c "import bot"   # token-free smoke test: the module imports cleanly
+python -m pytest -q -ra
+python -m mypy
+ruff check .  # install Ruff separately
+env -u EPIPHYTE_TOKEN python -c "import bot"
+python scripts/firstlight_review.py /tmp/firstlight-review  # choose a new directory
 ```
 
 Both the voice and the frame have standing design documents in
@@ -332,8 +355,9 @@ for the exact steps.
 Python, [discord.py](https://github.com/Rapptz/discord.py) (slash commands only,
 `discord.Client` + a `CommandTree`), [Pillow](https://python-pillow.org/) for
 rendering, [APScheduler](https://github.com/agronholm/apscheduler) for the
-metabolic tick, and SQLite from the standard library. Colours follow the
-[Nord](https://www.nordtheme.com/) palette.
+metabolic tick, and SQLite from the standard library. Firstlight uses twilight blue, jade
+and gold for the closed seed. Grown plants and annual cross-sections retain
+the [Nord](https://www.nordtheme.com/) palette.
 
 ## License
 
