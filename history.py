@@ -14,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 
 import moisture
+import observation
 import structure
 
 
@@ -176,7 +177,9 @@ def _check_inputs(plant: structure.Structure) -> None:
         _check_inputs(plant.epiphyte.structure)
 
 
-def prepare(snapshot: Source, plant: structure.Structure, at: float, kind: str) -> Portrait:
+def prepare(
+    snapshot: Source, plant: structure.Structure, at: float, kind: str, observed_moisture: float | None = None
+) -> Portrait:
     """Generate an offline still-air Nord portrait, preserving the original sample separately."""
     import PIL
     from PIL import Image
@@ -184,23 +187,41 @@ def prepare(snapshot: Source, plant: structure.Structure, at: float, kind: str) 
     import render
 
     _check_inputs(plant)
-    effective = moisture.decay(snapshot.sample, at - snapshot.updated)
+    effective = (
+        moisture.decay(snapshot.sample, at - snapshot.updated)
+        if observed_moisture is None
+        else observed_moisture
+    )
     genome = structure.genome_from_seed(plant.seed)
     png = render.render_legacy(plant, effective, genome, snapshot.voice, False).getvalue()
     with Image.open(io.BytesIO(png)) as image:
         if image.format != "PNG" or image.size != (render.WIDTH, render.HEIGHT):
             raise HistoryError("Invalid portrait")
         image.load()
-    params = json.dumps({
-        "origin": "offline_capture" if kind == "baseline" else "succession_capture",
-        "renderer": "nord/85070cc", "pillow": PIL.__version__,
-        "genome": "structure.genome_from_seed/85070cc", "size": [render.WIDTH, render.HEIGHT],
-        "step": plant.step_count, "seed": plant.seed,
-        "captured_at": at, "sample": snapshot.sample, "last_update": snapshot.updated,
-        "moisture": effective, "dead_ticks": snapshot.dead_ticks, "years": snapshot.years,
-        "voice_activity": snapshot.voice, "wind": False, "observed_wind": None,
-        "death_time": None,
-    }, sort_keys=True, allow_nan=False)
+    params = json.dumps(
+        {
+            "origin": "offline_capture" if kind == "baseline" else "succession_capture",
+            "renderer": "nord/85070cc",
+            "pillow": PIL.__version__,
+            "genome": "structure.genome_from_seed/85070cc",
+            "size": [render.WIDTH, render.HEIGHT],
+            "step": plant.step_count,
+            "seed": plant.seed,
+            "captured_at": at,
+            "sample": snapshot.sample,
+            "last_update": snapshot.updated,
+            "moisture": effective,
+            "dead_ticks": snapshot.dead_ticks,
+            "years": snapshot.years,
+            "voice_activity": snapshot.voice,
+            "wind": False,
+            "observed_wind": None,
+            "death_time": None,
+            **({"clock": "observed/v1"} if observed_moisture is not None else {}),
+        },
+        sort_keys=True,
+        allow_nan=False,
+    )
     key = snapshot.guild, plant.generation, kind
     return Portrait(*key, snapshot.raw, params, png, _digest(*key, snapshot.raw, params, png))
 
@@ -219,18 +240,67 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
     ).fetchall()
     portraits = db.execute(
         "SELECT generation, kind, version, structure, parameters, png, digest "
-        "FROM plant_portrait WHERE guild_id=? ORDER BY generation", (guild,),
+        "FROM plant_portrait WHERE guild_id=? ORDER BY generation",
+        (guild,),
     )
+    bodies = {generation: plant}
+    baseline: structure.Structure | None = None
     archived: dict[tuple[int, str], tuple[int, int, float]] = {}
     for gen, kind, version, raw, params, png, digest in portraits:
         if version != 1 or digest != _digest(guild, gen, kind, raw, params, png):
             raise HistoryError("Damaged historical portrait")
         data = json.loads(params)
+        saved = structure.deserialize(json.loads(raw))
+        structure.validate(saved)
+        if (
+            (saved.generation, saved.seed, saved.step_count) != (gen, data["seed"], data["step"])
+            or data["renderer"] != "nord/85070cc"
+            or not data["pillow"]
+            or not png.startswith(b"\x89PNG\r\n\x1a\n")
+        ):
+            raise HistoryError("Portrait identity mismatch")
+        if kind == "final":
+            if gen in bodies or not structure.is_dead(saved):
+                raise HistoryError("Invalid predecessor")
+            bodies[gen] = saved
+        elif baseline is not None:
+            raise HistoryError("Multiple baselines")
+        else:
+            baseline = saved
         archived[gen, kind] = data["seed"], data["step"], data["captured_at"]
     if not origins and not archived:
         if db.execute("SELECT 1 FROM life_event WHERE guild_id=? LIMIT 1", (guild,)).fetchone():
             raise HistoryError("Biological events without an origin")
         return False
+    if baseline:
+        structure.validate_continuation(baseline, bodies[baseline.generation])
+    for gen, step, kind, event_seed, observed, lost, version in db.execute(
+        "SELECT generation,step,kind,seed,observed_at,lost,version FROM life_event WHERE guild_id=?",
+        (guild,),
+    ):
+        observation.timestamp(observed)
+        if (
+            version != 1
+            or gen not in bodies
+            or event_seed != bodies[gen].seed
+            or type(step) is not int
+            or not 0 <= step <= bodies[gen].step_count
+            or kind
+            not in {
+                "baseline",
+                "germination",
+                "succession",
+                "flowering",
+                "seed_formation",
+                "settlement",
+                "first_growth",
+                "tissue_loss",
+                "death",
+            }
+            or (kind == "tissue_loss" and (type(lost) is not int or lost < 1))
+            or (kind == "death" and not structure.is_dead(bodies[gen]))
+        ):
+            raise HistoryError("Invalid life event")
     expected = origins[0][0] if origins else 0
     current: int | None = None
     predecessor: int | None = None
@@ -243,6 +313,10 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
         if event == "succession":
             if current != event_seed or archived.pop((gen, "final"), None) != (event_seed, step, at):
                 raise HistoryError("Missing predecessor")
+            child = bodies.get(gen + 1)
+            if child is None:
+                raise HistoryError("Missing descendant")
+            structure.validate_continuation(structure.germinate_successor(bodies[gen]), child)
             predecessor = current
             current = None
             expected += 1

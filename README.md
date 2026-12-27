@@ -2,7 +2,7 @@
 
 **A Discord bot that grows one living plant from your server's activity.**
 
-Every message anywhere in the server waters it. Silence lets it wither. A long
+Human messages in visible channels water it. Observed quiet lets it wither. A long
 enough drought kills branches for good, and the scars stay. Epiphyte is not a
 utility bot; it is a small art project with an honest side effect — the plant
 shows, unflatteringly, how alive a server actually is.
@@ -18,7 +18,7 @@ Only the first new tissue switches the picture to the existing Nord tree.
 [earlier Nord growth study](assets/growth.gif).
 
 **Upgrading an existing database?** Follow the
-[offline capture procedure](DEPLOY.md#firstlight-upgrade) before starting this version.
+[offline Firstlight and Clearwater upgrade](DEPLOY.md#firstlight-upgrade) before starting this version.
 
 ## The thesis
 
@@ -51,8 +51,8 @@ These are not defaults awaiting a config flag. They are the design.
 - **No leaderboard, ever.** The plant is a mirror, not a scoreboard. It says
   nothing about who talked most.
 - **No privileged gateway intents.** `discord.Intents.default()` is the whole
-  ask — no Message Content, no Server Members, no Presence. The bot knows *that*
-  a message arrived, never what it said.
+  ask. The bot ignores message content, even when Discord includes it.
+  Server Members, Presence and Message Content intents stay off.
 - **Nothing farmable by one person.** Every signal below either caps a single
   account's contribution or requires several people at once. That constraint is
   a precondition for admitting a signal at all, not a patch applied afterwards.
@@ -68,12 +68,12 @@ gates all of it.
 
 | What the server does | What it grows | Why it can't be farmed |
 |---|---|---|
-| **Messages** anywhere in the server | Moisture, and the growth it gates | Repeat watering by one person decays within a window — one account's total per window is bounded no matter how much it posts |
+| **Eligible messages and replies** in visible channels | Moisture, and the growth it gates | Repeat watering by one person decays within a window — one account's total per window is bounded no matter how much it posts |
 | **How many different people** talk | Crown breadth — a wider, bushier canopy | A voice only registers after it has held presence across several real days; fresh accounts today count for nothing |
 | **How evenly** they talk over 8 weeks | Growth form — calm and symmetric, or gnarled | Measured as evenness across days, which is scale-invariant: volume buys nothing, only genuine spread |
 | **Reactions**, sampled once as a bloom opens | Bloom vividness — sparse pale flowers, or colour everywhere | Self-reactions count zero; a clique trading reactions only ever counts as its own headcount |
 | **Threads** that become real conversations | Branching depth — more deeply nested structure | A thread needs ≥2 people, each posting more than once, spread over ≥30 minutes |
-| **Shared voice time** | A root system and a thickening trunk foot | Time only runs while ≥2 people are *audibly* in one channel — one person alone generates exactly nothing, for any number of hours |
+| **Shared voice time** | A root system and a thickening trunk foot | At least two eligible people share a channel, neither muted nor deafened |
 
 A few of these deserve more than a table row.
 
@@ -88,14 +88,29 @@ count against them permanently. Depth moves from neutral upward only; a server
 with no threads renders exactly as it always did.
 
 **The roots are meant to stay hidden.** Everything else happens in writing,
-where anyone scrolling can see it. Time spent talking together in voice is the
+where anyone scrolling can see it. Time spent together in voice is the
 half of a server's life nobody sees, so it grows the half of a plant nobody
 sees. Nothing appears at all below a real threshold of sustained shared time,
 and then it emerges slowly. Sitting muted, deafened, or parked in the AFK
 channel counts precisely as much as not being connected. **Epiphyte never joins
 a voice channel and never receives, records or listens to any audio** — there is
 no code in it that could. It sees voice state, the same thing your own client
-shows you.
+shows you. This measures shared presence. It cannot establish who spoke.
+
+**Clearwater** uses ordinary Discord metadata. It skips bot accounts,
+webhooks, system posts and uncertain reactions. A human account can still be
+automated. A server with private channels can supply only a partial picture.
+Reactions require a known member and a different known message author. A
+repeat by the same person on the same message counts once while its replay
+record survives, regardless of emoji.
+
+Activity records use keyed pseudonyms specific to a server and signal.
+They remain personal data. Contribution windows survive restarts for their
+24-hour term. Raw person IDs stay out of the activity tables. Recent
+presence and thread records expire within 56 days of the last contribution
+plus the maintenance interval during operation. See the [privacy and
+retention rules](docs/CLEARWATER.md#identity-and-retention) for backups,
+exceptions and deletion.
 
 Same rules, different seeds — four mature plants, each an individual:
 
@@ -107,7 +122,7 @@ Vitality and body are separate things, and that separation is the whole point.
 
 - **Leaves and posture follow the moment.** They flush on living tips when
   moisture is high, fall when it drops, and the plant droops when parched.
-- **Growth and death do not.** On a steady hourly heartbeat the bot grows the
+- **Growth and death do not.** Each observed hour lets the bot advance the
   plant one step, gated by moisture — so a full tree is the reward of *weeks* of
   sustained activity, never one busy evening. What grows, stays.
 - **A prolonged drought kills wood.** Branches die back from the tips inward and
@@ -172,7 +187,7 @@ Nobody debugging a channel binding should have to decode poetry.
 The living message carries a **full-size picture, the plant's own words, and a
 colour read off its condition.** No moisture percentage, no stage, no age, no
 node count. That message is the one surface nobody opted into — it sits in a
-channel people are using for something else and redraws itself every hour — and a
+channel people are using for something else and updates as needed — and a
 number beside a picture is the one thing guaranteed to be read instead of it.
 
 The colour is still a readout, and still its own per event: leaf green when
@@ -204,14 +219,14 @@ and the channel message never has a button at all.
 Both of these are deliberately *not* in the table above, and neither changes how
 the plant grows by a single node.
 
-**Once a year, the rings.** For one day when a calendar year turns, the plant
+**Once a year, the rings.** For the first 24 recorded steps of a new UTC year, the plant
 stops showing itself and shows a cross-section of its own trunk: one ring per
 finished year, read from the centre outward. A year lived well is a wide dark
 band; a quiet stretch is thin and pale; a year a drought cost it wood is a grey
 scar ring — the same drought that left the grey branches on the ordinary
 picture, seen from the other angle. The year in progress is never drawn, because
 a ring is finished wood. This is not a seventh dimension; it is the same history
-the plant already lived, read backward for a day. A new generation starts its
+the plant already lived, read backward for a time. A new generation starts its
 rings over, since no trunk can contain a year in which it did not exist.
 
 **A little wind.** While somebody in the server is typing, the crown leans a few
@@ -225,7 +240,7 @@ part of it.
 
 ## Quickstart
 
-You need Python 3.11+ and a Discord bot token. From an empty server this takes
+You need Python 3.11+, a Discord bot token and a private key file. From an empty server this takes
 well under ten minutes.
 
 ### 1. Create the bot and get a token
@@ -252,7 +267,7 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20ap
 ### 3. Install and run
 
 These steps assume a fresh directory. For an existing file, stop its writer
-and complete [Firstlight commissioning](DEPLOY.md#firstlight-upgrade) first.
+and complete [Firstlight and Clearwater commissioning](DEPLOY.md#firstlight-upgrade) first.
 
 ```bash
 git clone https://github.com/timur-manjosov/epiphyte.git
@@ -260,11 +275,14 @@ cd epiphyte
 
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 
+# Fresh installation only. Preserve and back up this private file separately.
+umask 077
+mkdir -p secrets
+python -c 'from pathlib import Path; import secrets; Path("secrets/epiphyte.key").open("xb").write(secrets.token_bytes(32))'
+export EPIPHYTE_KEY_FILE="$PWD/secrets/epiphyte.key"
 export EPIPHYTE_TOKEN="your-bot-token"
-# Optional: makes slash commands appear instantly in one test server
-export EPIPHYTE_GUILD_ID="your-server-id"
 
 python bot.py
 ```
@@ -277,7 +295,7 @@ directory, so each server's plant survives restarts.
 1. **`/epiphyte-channel #channel`** — choose where the plant lives. The bot
    posts its living message there straight away. Until this is set, messages are
    ignored.
-2. **Chat anywhere in the server.** Every message quietly waters the plant; it
+2. **Chat in a visible channel.** Eligible messages quietly water the plant. It
    grows and withers in that one message on its own, over days, with nobody
    watching.
 3. **`/plant`** *(optional)* — a private snapshot right now, with a button for
@@ -286,12 +304,13 @@ directory, so each server's plant survives restarts.
 
 ## Configuration
 
-Entirely environment variables. No secret ever lives in the code or repository.
+Keep the key and token outside version control. The key must be 32 random binary bytes, readable only by the owner.
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `EPIPHYTE_TOKEN` | yes | The Discord bot token. |
-| `EPIPHYTE_GUILD_ID` | no | A test server id. If set, slash commands appear there instantly; otherwise they register globally and can take up to an hour to propagate. |
+| `EPIPHYTE_KEY_FILE` | file required | Path to the private key. Defaults to `/run/secrets/epiphyte_key` in Compose. |
+| `EPIPHYTE_GUILD_ID` | no | Clear old guild-only command copies on this server. Registration is global. |
 
 ## Commands
 
@@ -301,17 +320,19 @@ Entirely environment variables. No secret ever lives in the code or repository.
 | `/plant` | Show a private snapshot now, with a button that turns it over to every reading behind it, and re-anchor the living message if it has scrolled away. Never grows the plant — the heartbeat does that. |
 | `/help` | A private, paginated explanation, in five pages: what Epiphyte is, what it reads, its commands, what arrives on its own, and what is permanent. |
 
-## Two clocks
+## What happens during downtime
 
-Worth knowing if you self-host, because it determines what downtime costs you:
+The plant loses half its moisture in 24 **observed** hours. One observed
+hour earns a biological step. On disconnect, loss of all visible channels,
+shutdown or an unexplained gap, observation pauses. Restart resumes from the
+last durable observation with a new start time. The bot never simulates the
+missing hours. Calendar time still dates history, expires recent signals and
+determines the year of a step.
 
-- **Moisture decays lazily** from a stored timestamp, computed exactly from
-  elapsed real time whenever it is read. It survives downtime perfectly — a
-  quiet week away still shows, whether or not the bot was up for it.
-- **Growth advances in discrete steps** on the hourly heartbeat, gated by
-  moisture. It only happens while the bot is running.
-
-So a bot that was offline does not fake a healthy plant. It just didn't grow.
+A slow Discord edit can leave a picture behind the living plant. Delivery
+retries separately. Unchanged pictures can stay attached across text changes.
+A private view reads one instant and cannot advance time, water the plant or
+change its history. See the [time model](docs/CLEARWATER.md#observation-and-time).
 
 ## Development
 

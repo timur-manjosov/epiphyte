@@ -20,7 +20,7 @@ import bot
 import moisture
 import storage
 import structure
-from test_persistence import _captured
+from test_persistence import _captured, beat, commission
 
 
 class _FailOn:
@@ -150,7 +150,7 @@ def test_a_tick_stores_body_and_year_together(tmp_path) -> None:
 
 def _client(path: str) -> bot.EpiphyteClient:
     client = bot.EpiphyteClient()
-    client._open_storage(path)
+    client._open_storage(commission(path))
     return client
 
 
@@ -169,7 +169,7 @@ def test_the_bots_rebirth_wipes_memory_and_disk_together(tmp_path) -> None:
     client._author_presence[1003] = {9_000_077: (0.5, 0.0)}
     client._yearly[1003] = {2026: structure.YearRecord(2026, 10, 5.0, 3)}
     try:
-        asyncio.run(client.advance_life(1003, dead.last_update + 60.0))
+        asyncio.run(beat(client, 1003, dead.last_update + 60.0))
         successor = client._states[1003]
         assert successor.structure.generation == dead.structure.generation + 1
         assert 1003 not in client._author_presence and 1003 not in client._yearly
@@ -190,7 +190,7 @@ def test_the_bots_tick_persists_body_and_year_record(tmp_path) -> None:
     state = client._states[1001]
     now = state.last_update + 3600.0
     try:
-        asyncio.run(client.advance_life(1001, now))
+        asyncio.run(beat(client, 1001, now))
         grown = client._states[1001]
         year = structure.calendar_year(now)
         in_memory = client._yearly[1001][year]

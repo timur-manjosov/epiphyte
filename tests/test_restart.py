@@ -26,7 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from test_persistence import _captured
+import identity
+from test_persistence import _commissioned
 
 ROOT = Path(__file__).resolve().parents[1]
 #: The production version this pass started from, and the rollback target.
@@ -60,6 +61,8 @@ _LIFETIME = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
 
         async def unreachable(_channel_id):
             return None
@@ -112,11 +115,12 @@ def _one_lifetime(db: str, cwd: Path, active: bool = True) -> None:
 
 @pytest.mark.parametrize("fixture", ["legacy_phase7.sql", "current_01ac108.sql"])
 def test_old_data_survives_two_lifetimes_unchanged(fixture: str, tmp_path) -> None:
-    db = _captured(fixture, tmp_path)
+    db = _commissioned(fixture, tmp_path)
     _one_lifetime(db, tmp_path)
     after_first = _dump(ROOT, db)
     assert "1001" in after_first["states"]
-    assert any(author[0] == "9000321" for author in after_first["authors"]["1001"])
+    expected = identity.pseudonym(identity.read_key(), "water", 1001, 9_000_321)
+    assert any(author[0] == str(expected) for author in after_first["authors"]["1001"])
 
     # A start and a clean stop with nothing happening in between -- a restart
     # on its own -- must leave exactly what the first lifetime left.
@@ -147,9 +151,9 @@ def _previous_version(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("fixture", ["legacy_phase7.sql", "current_01ac108.sql"])
 def test_the_previous_version_reads_what_this_version_writes(fixture: str, tmp_path) -> None:
-    """Rollback needs no migration: 01ac108's own loader reads this version's file
+    """Read compatibility only: 01ac108's own loader reads this version's file
     and sees exactly what this version sees."""
     previous = _previous_version(tmp_path)
-    db = _captured(fixture, tmp_path)
+    db = _commissioned(fixture, tmp_path)
     _one_lifetime(db, tmp_path)
     assert _dump(previous, db) == _dump(ROOT, db)

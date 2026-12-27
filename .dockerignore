@@ -14,3 +14,5 @@ data/
 .pytest_cache
 *.pyc
 .hypothesis
+secrets/
+*.key

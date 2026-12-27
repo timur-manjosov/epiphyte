@@ -8,12 +8,189 @@
 `eb1085108ec34551cfadd87b2f54e2f879f5818e`. The supplied clean checkout
 and `origin/main` both pointed to that merge.
 
-**Aureveil 1.1 Firstlight · READY FOR REVIEW**.
-[PR #13](https://github.com/timur-manjosov/epiphyte/pull/13) is open from
-`feat/aureveil-1-1-firstlight` to `main`, based on that exact commit.
-Technical and artistic approval, merge, commissioning and deployment remain
-with the maintainer. See [design](FIRSTLIGHT.md), [upgrade and recovery](../DEPLOY.md#firstlight-upgrade)
-and [the roadmap](ROADMAP.md). No production data was used.
+**Aureveil 1.1 Firstlight · MERGED**.
+[PR #13](https://github.com/timur-manjosov/epiphyte/pull/13) is in
+`3259b4e2ccb1bcd5fbf76015b3a9296bb65b6bb5`. Parents are the Genesis
+merge above and `cb6019f30948f9c2c7ec88d5bb16036752fa46fa`. The clean
+checkout and fetched `origin/main` agreed on this Firstlight merge before work.
+
+**Aureveil 1.2 Clearwater · READY FOR TECHNICAL REVIEW**.
+`feat/aureveil-1-2-clearwater` is based on that exact merge. Production
+still predates Firstlight. No production access, merge, deployment or
+production migration. Deployment remains on hold pending artistic continuity
+and maintainer approval. See the [technical contract](CLEARWATER.md),
+[cumulative upgrade and restore](../DEPLOY.md#firstlight-upgrade) and
+[roadmap](ROADMAP.md).
+
+## Clearwater changes
+
+* Keyed guild and signal pseudonyms, offline conversion of all four activity
+  keys, persistent contribution windows, finite replay protection and a
+  single transaction per admitted input. Only eligible metadata counts.
+* A minute pulse checkpoints observed seconds. Cross an observed hour before
+  admitting a newer event. Pause over unknown periods. Preserve actual
+  calendar years, cold-start sample and biological history.
+* Validate body, clock, ledger, predecessor and archive. Guard every guild
+  connection and reject former writers. Separate biological, input and
+  routing writes. Publish durable state before propagating cancellation.
+* Bound ordinary delivery and rendering independently. Keep a receipt,
+  skip unchanged output, retain files on embed-only edits, reconcile on
+  restart and handle uncertain POSTs without blind retries.
+
+## Clearwater verification
+
+Offline on AMD EPYC 9V74, four CPU equivalents, 16 GiB cgroup memory,
+Linux, CPython 3.11.18, SQLite 3.53.1, discord.py 2.7.1, Pillow 12.3.0,
+aiohttp 3.14.3 and APScheduler 3.11.3. No new runtime or test packages.
+pytest 9.1.1, Hypothesis 6.170.5, mypy 2.4.0, Ruff 0.17.8.
+
+```sh
+source .venv/bin/activate
+unset EPIPHYTE_TOKEN
+python -m pytest -q -ra
+python -m pytest -q -ra tests/test_clearwater*.py --tb=short
+python -m mypy
+python -m mypy bench/clearwater_cost.py bench/bench.py bench/continuity.py scripts/firstlight_review.py bench/seed_cost.py
+ruff check .
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
+python scripts/firstlight_review.py /workspace/clearwater/visual
+diff -qr ../review/visual ../clearwater/visual
+git diff 3259b4e --check
+```
+
+Baseline **1,369 passed in 75.54 s**. Clearwater **1,458 passed in 80.09 s**,
+zero failures or skips. The 89 new cases passed separately in 5.04 s. The sole
+warning was the existing discord.py `audioop` deprecation. Mypy passed for
+16 configured files and the five scripts above. Ruff and secret-free
+import passed. No rules were removed. Compose configuration validated on
+a disposable copy with an empty environment file. No image build or live
+Discord call. All 72 Firstlight matrix entries and the entire local review
+directory matched the previous run byte for byte. The small-scale and
+transition sheets still show the same closed silhouette and the existing
+first growth boundary. All 102 local links and images resolved, including
+16 anchors. All 13 operating shell blocks passed Bash syntax checks.
+The documented local command sequence ran on three isolated files, with
+restoration and erasure checks on additional disposable copies.
+
+Tests cover cumulative and already captured migrations, verified copies
+and restores, a new installation, refusal of old writes, rollback, invalid
+provisioning and malformed local state. Clock tests include lost visibility,
+voice, tentative tails, late input, restart across calendar years, failures
+and dead waits. Blocked painting, delayed REST, cancellation, bounded queues,
+retry, a rebind during POST, shutdown during succession and SIGTERM/SIGKILL exercise
+the ordering rules. Adapters now use commissioned fixtures, real observed
+boundaries, pseudonymous keys and narrow writes. Historical body, life,
+schema and pixel references did not change. Legacy schema checks still
+apply before commissioning.
+
+## Clearwater measurements
+
+These are new local measurements. The Firstlight section below reports
+earlier runs. The following commands use synthetic plants only. Specify a
+new output label for the general harness and use an external directory for
+the comparison module.
+
+```sh
+python bench/bench.py /workspace/clearwater/repeat
+python bench/seed_cost.py render
+python bench/continuity.py 11888
+git show 3259b4e:render.py > /workspace/clearwater/render_old.py
+python bench/compare_loop_lag.py /workspace/clearwater/render_old.py 7
+python bench/clearwater_cost.py 16
+python bench/clearwater_cost.py 100
+python bench/clearwater_cost.py 1000
+```
+
+The general harness on the merge and the final repeat use the same synthetic
+16-body distribution. Firstlight took 2,007.3 ms including 16 mock edits.
+Clearwater took 144.6 ms for life alone with 16 confirmed step requests
+and zero inline Discord calls. These two scopes differ. The additional
+paired trial below separates them by timing three rounds in each checkout
+with warmed SQLite connections, once with delivery suppressed and once
+through the last mock response. Time was staged just before a due step.
+The dry comparison excludes each first delivery. All table times are ms.
+
+| Local comparison | Firstlight merge | Clearwater |
+| --- | ---: | ---: |
+| Mixed biological round only, median | 167.16 | 133.47 |
+| Mixed round through mock delivery, median | 2,178.24 | 1,496.07 |
+| Dry follow-up round through mock delivery, median | 2,752.49 | 28.25 |
+| Dry follow-ups, uploads / edits / PNG bytes over 48 steps | 48 / 48 / 12,101,253 | 0 / 0 / 0 |
+| General harness step pass, counted SQL / commits | 48 / 16 | 80 / 16 |
+| One message, counted SQL / commits | 3 / 3 | 10 / 1 |
+| Fresh process load, ms / resident MiB | 90.7 / 26.8 | 276.9 / 31.6 |
+| 11,888-node private ack p50 / p95 | 0.21 / 0.38 | 0.18 / 0.36 |
+| Same snapshot completion p50 / p95 over 15 calls | 164.38 / 191.80 | 11.09 / 13.68 |
+| 72 cold seed paints p50 / p95 / max | 171.44 / 214.52 / 245.77 | 169.08 / 230.74 / 255.06 |
+| 37,762-node loop delay, median p50 / p95 / max of 7 pairs | 5.27 / 6.99 / 71.56 | 5.28 / 7.12 / 80.11 |
+
+SQL counts include explicit BEGIN and exclude reads, PRAGMAs and trigger
+internals. The new proxy also observes statements inside connection context
+managers. Warm private reuse needs identical inputs. The test pauses the
+Clearwater snapshot. A wet, actively evaporating plant can miss on every
+view. Cold seed size stayed at median 267,083.5 bytes. Another run gave
+175.16 / 252.53 / 360.16 ms. No claim of faster cold painting or better
+tail latency. Unchanged drawing code still competes for the GIL.
+
+| Nodes | Validate | Image key | JSON write | JSON read | Paint |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 11,926 | 13.12 | 7.37 | 47.66 | 50.57 | 169.25 |
+| 37,762 | 51.39 | 57.67 | 166.12 | 217.97 | 512.52 |
+| 71,472 | 94.11 | 59.11 | 328.43 | 489.56 | 938.14 |
+
+Means of five runs below 20,000 target nodes and two above. Full-model
+operations do not run on each message. At 11,926 nodes the separate
+Firstlight continuity harness measured 482.94 ms for backup, capture and
+verification, 436.77 ms for succession and 2,363,392 added bytes at capture.
+This isolates the historical phase. It excludes keyed commissioning.
+
+### Population and delivery
+
+The final [population harness](../bench/clearwater_cost.py) repeat used
+three due rounds after cold delivery. Real SQLite, ten synthetic old authors
+per guild, mocked Discord. At 16 guilds all pictures were real. The larger
+populations used four-byte mock paintings to isolate scheduling and database
+work. One initial POST waited while another plant advanced, then waited one
+more second. In the 16-dry trial that step took 15.51 ms and nine other
+channels finished before release. The ordinary queue peaked at 64 for the
+larger trials. The 50-caller saturation test reached eight admitted and two
+running paints. No backlog remained at shutdown.
+
+| Population | Life median | Through delivery median | Loop p50 / p95 / p99 | Peak KiB | Clean close |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 dry | 32.43 | 35.73 | 0.26 / 2.59 / 4.78 | 84,468 | 6.50 |
+| 16 wet | 37.75 | 865.05 | 0.21 / 2.31 / 4.56 | 107,928 | 4.64 |
+| 100 dry | 220.04 | 244.21 | 0.12 / 0.82 / 1.42 | 80,048 | 16.17 |
+| 1,000 dry | 1,381.81 | 1,586.58 | 0.17 / 0.83 / 1.11 | 348,416 | 140.75 |
+
+Cold dry delivery made 16 paintings and uploaded 4,033,751 bytes. The next
+48 steps needed zero paints, cache lookups, edits and uploads. The 48 wet
+steps required 48 paints, edits and uploads, 5,128,781 bytes. Thirteen bodies
+extended. Repeated private seed views took 179.01 ms cold and 1.37 ms warm
+median, with 14 hits, one miss, 251,849 cache bytes and a 0.03 ms median
+defer. SQL row changes for the three dry passes were 214 / 64 / 64 in
+31 / 16 / 16 commits. The first includes expiry of stale fixture activity.
+
+| Guilds | Upgrade incl. backup | Startup | Open guild handles | Database bytes before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 21.97 | 3.53 | 8.30 | 94,208 → 167,936 |
+| 100 | 51.94 | 12.07 | 73.72 | 163,840 → 286,720 |
+| 1,000 | 291.03 | 74.29 | 1,283.99 | 946,176 → 1,703,936 |
+
+These founders already had germination events. The upgrade measures
+conversion, zero-clock initialization and verification without an expensive
+missing-portrait batch. Each population runs in a separate process, wet
+after dry for 16. The 1 ms probe includes cold delivery. At 1,000 guilds
+peak delay reached 61.47 ms and 3,000 dry steps needed no new pictures.
+Another 1,000-guild run gave 1,458.86 ms median biological time and a
+137.32 ms close. Connection count, WAL synchronization, large archives and
+paint cost matter. These are local trials, not production capacity promises.
+
+## Earlier Firstlight record
+
+The following Firstlight sections retain the measurements and decisions
+from the 1.1 review. Use the Clearwater contract above for current behavior.
+
 
 ## Firstlight changes
 
@@ -210,20 +387,18 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-The next planned step is **1.2 Clearwater** after maintainer review and
-verified merge of Firstlight. Rehearse capture, restoration, quarantine
-and capacity before enabling any real installation. Inspect attachments
-and readings on Discord in a prepared test environment. Delivery still
-shares the serial tick. Observation gaps and restart behavior remain
-Clearwater concerns. Later grown artwork belongs to Jadeweave.
-Clearwater has not started.
+Review the code and the stopped upgrade using synthetic copies. Rehearse
+key recovery, host permissions and capacity. Confirm Discord behavior on
+a prepared test guild before eventual deployment. A future Jadeweave task
+requires a verified Clearwater merge and separate authorization. No new
+anatomical work or original reference assets are included.
 
 ## Roadmap progress
 
 | Update | Name | State |
 | --- | --- | --- |
-| 1.1 | Firstlight | READY FOR REVIEW |
-| 1.2 | Clearwater | PLANNED |
+| 1.1 | Firstlight | MERGED |
+| 1.2 | Clearwater | READY FOR REVIEW |
 | 1.3 | Jadeweave | PLANNED |
 | 1.4 | Lumenflow | PLANNED |
 | 1.5 | Aureole | PLANNED |

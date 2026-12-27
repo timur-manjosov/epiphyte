@@ -27,8 +27,9 @@ import pytest
 from aiohttp import web
 
 import bot
+import identity
 import storage
-from test_persistence import _captured
+from test_persistence import _captured, _commissioned
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,7 +48,7 @@ def _wal_is_empty(path: str) -> bool:
 def test_close_waits_for_a_slow_tick_through_the_real_metabolic_tick(tmp_path) -> None:
     """A tick that is mid-guild when shutdown begins finishes that guild's write,
     stops before the next guild, and only then is the database closed."""
-    path = _captured("current_01ac108.sql", tmp_path)
+    path = _commissioned("current_01ac108.sql", tmp_path)
     client = _client(path)
     visited: list[int] = []
     entered = asyncio.Event()
@@ -56,8 +57,7 @@ def test_close_waits_for_a_slow_tick_through_the_real_metabolic_tick(tmp_path) -
         visited.append(guild_id)
         entered.set()
         await asyncio.sleep(0.3)
-        state = client._states[guild_id]
-        await client._store(dataclasses.replace(state, moisture=0.99, last_update=now))
+        await client.set_channel(guild_id, 9900)
 
     client.advance_life = slow_advance  # type: ignore[method-assign]
     client.refresh_channel_message = AsyncMock()  # type: ignore[method-assign]
@@ -75,7 +75,7 @@ def test_close_waits_for_a_slow_tick_through_the_real_metabolic_tick(tmp_path) -
     assert _wal_is_empty(path)
     reloaded = storage.Storage(path)
     try:
-        assert reloaded.load_all()[visited[0]].moisture == pytest.approx(0.99)
+        assert reloaded.load_all()[visited[0]].channel_id == 9900
     finally:
         reloaded.close()
 
@@ -92,7 +92,7 @@ def _hanging_gateway(monkeypatch, client: bot.EpiphyteClient, seen: list[bool]) 
 
 
 def test_the_database_is_closed_before_the_gateway(monkeypatch, tmp_path) -> None:
-    path = _captured("current_01ac108.sql", tmp_path)
+    path = _commissioned("current_01ac108.sql", tmp_path)
     client = _client(path)
     asyncio.run(client._store(client._states[1001]))  # opens a guild connection
     seen: list[bool] = []
@@ -127,7 +127,7 @@ def test_the_shutdown_phases_nest_inside_one_budget() -> None:
 
 def test_a_hanging_gateway_cannot_hold_close_past_its_deadline(monkeypatch, tmp_path) -> None:
     """With the real deadline; the whole process is covered by test_shutdown_e2e."""
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     seen: list[bool] = []
     _hanging_gateway(monkeypatch, client, seen)
     started = time.monotonic()
@@ -137,7 +137,7 @@ def test_a_hanging_gateway_cannot_hold_close_past_its_deadline(monkeypatch, tmp_
 
 
 def test_close_is_idempotent(tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
 
     async def twice() -> None:
         await client.close()
@@ -147,7 +147,7 @@ def test_close_is_idempotent(tmp_path) -> None:
 
 
 def test_a_tick_stops_between_guilds_once_shutdown_begins(tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     visited: list[int] = []
 
     async def advance(guild_id: int, _now: float) -> None:
@@ -173,6 +173,8 @@ _SIGTERM_CHILD = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
         await bot.client.water_plant(1001, 9_000_123, time.time())
         print("READY", flush=True)
         while not bot.client.is_closed():  # what the gateway's connect loop does
@@ -187,7 +189,7 @@ _SIGTERM_CHILD = textwrap.dedent(
 
 
 def test_sigterm_shuts_down_cleanly_and_keeps_every_write(tmp_path) -> None:
-    db = _captured("current_01ac108.sql", tmp_path)
+    db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _SIGTERM_CHILD.format(root=str(ROOT), db=db)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -210,7 +212,8 @@ def test_sigterm_shuts_down_cleanly_and_keeps_every_write(tmp_path) -> None:
     try:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert connection.execute(
-            "SELECT count(*) FROM author_presence WHERE guild_id = 1001 AND author_id = 9000123"
+            "SELECT count(*) FROM author_presence WHERE guild_id = 1001 AND author_id = ?",
+            (identity.pseudonym(identity.read_key(), "water", 1001, 9_000_123),),
         ).fetchone() == (1,)
     finally:
         connection.close()
@@ -287,6 +290,8 @@ _STARTUP_CHILD = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
         print("READY", flush=True)
         # Still "in setup_hook" when SIGTERM lands: the next Discord call fails
         # because close() has shut the HTTP session underneath it, with what
@@ -304,7 +309,7 @@ _STARTUP_CHILD = textwrap.dedent(
 
 
 def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
-    db = _captured("current_01ac108.sql", tmp_path)
+    db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _STARTUP_CHILD.format(root=str(ROOT), db=db)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -327,15 +332,15 @@ def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
 
 
 def test_writes_after_shutdown_are_dropped_with_one_warning_per_guild(monkeypatch, tmp_path) -> None:
-    path = _captured("current_01ac108.sql", tmp_path)
+    path = _commissioned("current_01ac108.sql", tmp_path)
     client = _client(path)
     warnings: list[tuple] = []
     monkeypatch.setattr(bot._log, "warning", lambda *args, **kwargs: warnings.append(args))
     asyncio.run(client.close())
 
     for _ in range(3):
-        asyncio.run(client._store_watering(dataclasses.replace(client._states[1001], moisture=0.5)))
-    asyncio.run(client._record_daily_activity(1002, time.time()))
+        asyncio.run(client.water_plant(1001, 123, time.time()))
+    asyncio.run(client.water_plant(1002, 123, time.time()))
 
     dropped = [args for args in warnings if "dropped" in args[0]]
     assert sorted(args[1] for args in dropped) == [1001, 1002]
@@ -345,7 +350,7 @@ def test_a_tick_cut_off_by_the_grace_period_logs_its_dropped_write(monkeypatch, 
     """A tick slower than SHUTDOWN_TICK_GRACE_SECONDS cannot write after the
     database is closed: its write is dropped, the disk keeps its last committed
     state, and the loss is logged rather than silent."""
-    path = _captured("current_01ac108.sql", tmp_path)
+    path = _commissioned("current_01ac108.sql", tmp_path)
     client = _client(path)
     before = client._states[1001].moisture
     monkeypatch.setattr(bot, "SHUTDOWN_TICK_GRACE_SECONDS", 0.05)
@@ -567,13 +572,13 @@ def test_closing_the_client_under_an_in_flight_login_counts_as_shutdown_fallout(
 
 
 def test_a_clean_shutdown_may_exit_0(tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     asyncio.run(client.close())
     assert client.shutdown_failure() is None
 
 
 def test_a_busy_checkpoint_still_exits_0(monkeypatch, tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     monkeypatch.setattr(
         storage.Storage, "checkpoint", lambda self, busy_timeout: storage.CheckpointResult(True, 7, 7)
     )
@@ -583,7 +588,7 @@ def test_a_busy_checkpoint_still_exits_0(monkeypatch, tmp_path) -> None:
 
 
 def test_a_failed_checkpoint_exits_1(monkeypatch, tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
 
     def fail(self, busy_timeout):
         raise sqlite3.OperationalError("disk I/O error")
@@ -594,7 +599,7 @@ def test_a_failed_checkpoint_exits_1(monkeypatch, tmp_path) -> None:
 
 
 def test_a_connection_that_cannot_be_closed_exits_1_after_closing_the_rest(monkeypatch, tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     asyncio.run(client._store(client._states[1001]))  # opens a guild connection
     real_close = storage.Storage.close
     refusing = client._guild_storages[1001]
@@ -614,7 +619,7 @@ def test_a_connection_that_cannot_be_closed_exits_1_after_closing_the_rest(monke
 
 
 def test_a_deadline_before_the_database_was_closed_exits_1(monkeypatch, tmp_path) -> None:
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     monkeypatch.setattr(bot, "SHUTDOWN_CLOSE_SECONDS", 0.2)
 
     async def scenario() -> None:
@@ -720,7 +725,7 @@ def test_setup_hook_whose_sync_returns_after_close_leaves_no_connection_open(mon
 
 def test_closing_the_storage_twice_at_once_closes_each_connection_once(monkeypatch, tmp_path) -> None:
     """setup_hook's close of what it opened can overlap close()'s own."""
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     asyncio.run(client._store(client._states[1001]))  # opens a guild connection
     real_close = storage.Storage.close
     closed: list[storage.Storage] = []
@@ -753,7 +758,7 @@ def test_a_write_queued_behind_the_close_is_dropped_with_one_warning(monkeypatch
     one warning, no exception, no traceback. This holds because every writer
     takes the connection and the lock with no await in between (see
     _guild_db_lock); the test pins it for three kinds of writer."""
-    client = _client(_captured("current_01ac108.sql", tmp_path))
+    client = _client(_commissioned("current_01ac108.sql", tmp_path))
     asyncio.run(client._store(client._states[1001]))  # opens the guild connection
     warnings: list[tuple] = []
     errors: list[tuple] = []
@@ -761,9 +766,9 @@ def test_a_write_queued_behind_the_close_is_dropped_with_one_warning(monkeypatch
     monkeypatch.setattr(bot._log, "exception", lambda *args, **kwargs: errors.append(args))
     state = client._states[1001]
     writes = {
-        "watering": lambda: client._store_watering(dataclasses.replace(state, moisture=0.5)),
+        "watering": lambda: client.water_plant(1001, 123, time.time()),
         "full save": lambda: client._store(dataclasses.replace(state, moisture=0.5)),
-        "presence": lambda: client._water_author_presence(1001, 9_000_777, 1.0, time.time()),
+        "presence": lambda: client._receive(1001, 9_000_777, time.time(), "reaction", 1),
     }
 
     async def scenario() -> list[object]:
@@ -785,15 +790,20 @@ def test_a_write_that_took_its_connection_before_the_close_is_written_first(tmp_
     """The other side of the same invariant: a write that has its connection
     when close() begins is already queued ahead of it, so it lands on disk
     before that connection is closed."""
-    path = _captured("current_01ac108.sql", tmp_path)
+    path = _commissioned("current_01ac108.sql", tmp_path)
     client = _client(path)
     asyncio.run(client._store(client._states[1001]))  # opens the guild connection
-    state = dataclasses.replace(client._states[1001], moisture=0.4321)
-    writes = {"watering": client._store_watering, "full save": client._store}
+    client._online = True
+    client._resume(1001)
+    original = client.state(1001)
+    writes = {
+        "watering": lambda: client.water_plant(1001, 123, original.last_update),
+        "full save": lambda: client.set_channel(1001, 4321),
+    }
 
     async def scenario() -> list[object]:
         async with client._guild_db_lock(1001):  # a write in flight
-            queued = asyncio.create_task(writes[write](state))
+            queued = asyncio.create_task(writes[write]())
             await asyncio.sleep(0)  # the write takes its connection
             closing = asyncio.create_task(client.close())
             await asyncio.sleep(0.2)
@@ -802,6 +812,10 @@ def test_a_write_that_took_its_connection_before_the_close_is_written_first(tmp_
     assert asyncio.run(scenario()) == [None, None]
     reloaded = storage.Storage(path)
     try:
-        assert reloaded.load_all()[1001].moisture == pytest.approx(0.4321)
+        committed = reloaded.load_all()[1001]
+        if write == "watering":
+            assert committed.moisture == pytest.approx(original.moisture + 0.05)
+        else:
+            assert committed.channel_id == 4321
     finally:
         reloaded.close()

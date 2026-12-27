@@ -349,3 +349,43 @@ def test_one_unreadable_body_no_longer_aborts_loading_for_every_guild(tmp_path) 
         store.close()
     assert set(states) == {2001}
     assert set(unreadable) == {2002, 2003, 2004, 2005}
+
+
+def commission(path: str) -> str:
+    """Upgrade an already captured, disposable fixture."""
+    import identity
+
+    store = storage.Storage(path)
+    try:
+        store.commission(identity.read_key())
+    finally:
+        store.close()
+    return path
+
+
+def _commissioned(name: str, tmp_path: Path) -> str:
+    return commission(_captured(name, tmp_path))
+
+
+def prime(client, guild, now):
+    """Stage an observed hour just before its last second, using real checkpoint writes."""
+    from dataclasses import replace
+
+    import bot
+    import observation
+
+    state = client.state(guild)
+    clock = state.clock
+    target = (clock.ticks + 1) * 3600 - 1
+    store = client._guild_storage(guild)
+    while clock.elapsed < target:
+        seconds = min(180, target - clock.elapsed)
+        clock = clock.progress(now - 1 - (target - clock.elapsed - seconds), seconds)
+        store.checkpoint_time(guild, clock)
+    client._states[guild] = replace(state, clock=clock)
+    client._boundaries[guild] = observation.Boundary(now - 1, bot.time.monotonic() - 1)
+
+
+async def beat(client, guild, now):
+    prime(client, guild, now)
+    await client.advance_life(guild, now)

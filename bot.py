@@ -1,24 +1,10 @@
 """Epiphyte — a Discord bot that grows a single plant per server.
 
-Phase 6 (its own life): the plant now lives in the channel instead of being
-summoned on demand. A recurring metabolic tick — the plant's heartbeat — advances
-every plant one life-step and re-renders a single living message the bot keeps
-updated in place, so the plant visibly grows and withers over days without any
-command. Phase 8 closes the loop: a plant that dies of a lasting drought lingers a
-few ticks as a bare grey body, then a mutated successor germinates in the same
-message — the same message showing death and rebirth, generation after generation.
-Phase 9 adds the rare states at the far end of that life: a plant kept healthy for
-long enough comes into bloom, sets seed, and — if it grows very old on a channel
-that never lets it go — takes on an epiphyte. The tick surfaces all of it; there is
-still nothing to command.
-
-Each guild binds a channel with ``/epiphyte-channel`` — that only decides where
-the living message is shown. Once a guild has a plant, every message anywhere in
-that guild passively waters it, and silence lets its moisture decay over days.
-The tick grows one step per beat, gated by the current moisture, so a guild that
-is active anywhere drives its plant forward and a quiet one lets it stagnate.
-``/plant`` no longer grows anything: it shows an immediate personal snapshot and
-brings the living message back into view if it has scrolled away.
+One scheduler checks eligible observation intervals. Each observed hour earns
+a life-step, even when public delivery is delayed. Death, the bare phase and a
+mutated successor all share the same persistent timeline and living message.
+A first binding starts the organism. Eligible human messages anywhere visible
+in the guild water it. Private snapshots read the current projection.
 
 Growth is gated by moisture, and moisture is subject to the per-person
 diminishing returns from Phase 3, so spam cannot farm a big tree.
@@ -26,7 +12,7 @@ diminishing returns from Phase 3, so spam cannot farm a big tree.
 Phase 15 adds one more signal, reactions, but wires it in a deliberately
 different shape from breadth and rhythm: ``on_raw_reaction_add`` tops up a
 reactor's presence weight (the same anti-farmed, per-person diminishing-returns
-shape watering itself uses — see ``_water_reactor_presence``), a self-reaction
+shape watering itself uses — see ``_commit_input``), a self-reaction
 counts for nothing, and the guild's current reaction warmth
 (``_guild_reaction_warmth``, read the same way author breadth is) is handed to
 ``structure.grow`` every tick — but that value only ever gets *used* on the one
@@ -36,7 +22,7 @@ itself, and it never touches growth, branching or moisture.
 
 Phase 16 adds a fourth: threads. ``on_message`` also records activity in any
 thread it fires for, and ``on_thread_create`` records a thread's creation
-instant and owner — both standard, non-privileged events, no new intent.
+instant when the owner can be verified — both standard, non-privileged events, no new intent.
 ``_guild_thread_depth`` aggregates that per-thread activity into how many
 currently-live threads clear ``structure.thread_qualifies`` (genuinely
 multi-participant, not a burst, not a monologue) and hands the resulting
@@ -100,15 +86,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
+import hashlib
 import io
 import logging
 import math
 import os
 import random
+import secrets
 import signal
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -120,12 +109,16 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from discord import app_commands
 from discord.ext import tasks
 
+import flow
+import identity
+import ledger
 import moisture
+import observation
 import presentation
-import render
 import storage
 import structure
 import voice
+from ledger import Person
 
 _log = logging.getLogger("epiphyte")
 
@@ -134,13 +127,8 @@ TOKEN_ENV = "EPIPHYTE_TOKEN"
 #: Name of the optional environment variable holding the test guild id.
 GUILD_ENV = "EPIPHYTE_GUILD_ID"
 
-#: Real time between metabolic ticks: the plant's heartbeat. Each tick grows every
-#: plant exactly one step, so this constant *is* the real duration of one growth
-#: step — a big tree is the reward of weeks of ticks, not one busy evening. It sits
-#: far above Discord's message-edit rate limit, so re-rendering once per tick never
-#: edits too often. Deliberately left unchanged through Phase 8 and 9: a week's worth
-#: of growth should cost a week's worth of ticks, not a debugging session's worth.
-TICK_INTERVAL_SECONDS = 60 * 60  # 1 hour
+#: Observed seconds per biological step, shared by the timeline and panels.
+TICK_INTERVAL_SECONDS = observation.STEP
 
 #: How many ticks a fully dead plant lingers as a bare grey body before a
 #: successor germinates in its place — a short, visible dead phase.
@@ -326,8 +314,8 @@ class WateringWindow:
     """A person's diminishing-returns window.
 
     ``window_start`` is when the current window began; ``count`` is how many
-    times the person has watered within it. Kept in memory only — losing it on a
-    restart cannot help a flooder, since the persisted moisture keeps decaying.
+    times the person has contributed within it. Mirrored after the committed
+    event and restored on startup.
     """
 
     window_start: float
@@ -352,7 +340,7 @@ class VoiceSession:
     inaccuracy is worth.
     """
 
-    audible: set[int]
+    audible: set[Person]
     since: float
 
 
@@ -432,7 +420,7 @@ def _audible_channel_id(state: discord.VoiceState, afk_channel_id: int | None) -
         return None
     audible = structure.voice_is_audible(
         connected=True,
-        muted=state.mute or state.self_mute,
+        muted=state.mute or state.self_mute or getattr(state,"suppress",False) is True,
         deafened=state.deaf or state.self_deaf,
         in_afk_channel=afk_channel_id is not None and channel.id == afk_channel_id,
     )
@@ -539,7 +527,7 @@ def build_help_pages() -> list[discord.Embed]:
         description=(
             "One server. One plant. One measure of how alive the place is, "
             "accumulating for as long as the server lasts.\n\n"
-            "Every message sent anywhere here waters it. Silence dries it out — "
+            "Messages from people in channels I can observe water it. Silence dries it out — "
             f"about {wither_days} days of real quiet takes it from thriving down to "
             f"withered. It grows on its own roughly {tick_phrase}, but only while it "
             "has the moisture to afford the step, so a large plant is the record of "
@@ -575,9 +563,9 @@ def build_help_pages() -> list[discord.Embed]:
             "**Shared voice time** — two or more people audible in a channel "
             "together — feeds the roots and thickens the base of the trunk. Sitting "
             "alone in a voice channel is worth exactly nothing.\n\n"
-            "Epiphyte never reads what anybody writes. It cannot: it runs without "
-            "the permissions that would let it, and only ever learns that a message "
-            "happened."
+            "Epiphyte ignores message text, including text delivered by Discord. "
+            "Voice states show shared presence. I never listen to audio. "
+            "Short-lived activity records use a different pseudonym for each server and signal."
         ),
         color=HELP_EMBED_COLOR,
     )
@@ -621,7 +609,7 @@ def build_help_pages() -> list[discord.Embed]:
             "enough takes all of it, and a successor germinates in its place carrying "
             "a mutated version of the same genome — recognisably related, and not the "
             "same individual.\n\n"
-            "Once a calendar year has finished, the plant spends a single day showing "
+            "At the start of a new year, the first 24 observed steps can show "
             "a cross-section of its trunk instead of itself: one ring per completed "
             "year, read from the middle outward. Wide and dark where the server was "
             "alive, thin and pale where it was quiet, grey where a drought cost it "
@@ -640,7 +628,7 @@ def build_help_pages() -> list[discord.Embed]:
             "A server's plant lasts as long as the server does. Removing the bot and "
             "inviting it back later resets **nothing**: the state does not live in "
             "the bot's membership, so the plant picks up exactly where it left off — "
-            "several days drier, and otherwise unchanged.\n\n"
+            "with its biological clock paused while I was away.\n\n"
             "There is deliberately no delete command and no reset command. Adding one "
             "would turn kicking and re-adding the bot into a way to erase a bad "
             "month, and a record you can erase is not a record.\n\n"
@@ -811,7 +799,7 @@ class EpiphyteClient(discord.Client):
     ``message_content``), all of which stay off, so no phase so far has had to
     ask for a new intent and none of them is gated behind Discord's
     verification. Per-guild plant state is loaded from SQLite on startup and
-    written back on every change; the per-person watering windows are kept in
+    written back on every change. Committed contribution windows are mirrored in
     memory. An APScheduler job drives the metabolic tick.
     """
 
@@ -821,6 +809,7 @@ class EpiphyteClient(discord.Client):
         # channel mentions still render as links, they just never notify.
         super().__init__(
             intents=discord.Intents.default(),
+            max_messages=None,  # raw reaction and deletion handlers need no message cache
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self.tree = app_commands.CommandTree(self)
@@ -841,6 +830,23 @@ class EpiphyteClient(discord.Client):
         #: first use and cached for the rest of the process's life. See
         #: :meth:`_guild_storage`.
         self._guild_storages: dict[int, storage.Storage] = {}
+        self._lanes: dict[int, asyncio.Lock] = {}
+        self._slots = asyncio.Semaphore(flow.DELIVERIES)
+        self._cache = flow.RenderCache()
+        self._descriptions = asyncio.Semaphore(flow.PENDING)
+        self._outbox = flow.Outbox(self._deliver)
+        self._removed: dict[int, int] = {}
+        self._verify: set[int] = set()
+        self._dirty: OrderedDict[int, None] = OrderedDict()
+        self._retries: dict[int, tuple[float, int]] = {}
+        self._online = False
+        self._key: bytes | None = None
+        self._epochs: dict[int, object] = {}
+        self._timelines: dict[int, asyncio.Lock] = {}
+        self._interrupted: set[int] = set()
+        self._boundaries: dict[int, observation.Boundary] = {}
+        self._last_sweep: dict[int, float] = {}
+        self._receipts: dict[int, ledger.Receipt] = {}
         self._states: dict[int, storage.GuildState] = {}
         #: Per guild whose stored body failed to load: the kind of failure. Such
         #: a guild is in neither ``_states`` nor anything the tick touches, and
@@ -848,24 +854,24 @@ class EpiphyteClient(discord.Client):
         #: stays byte-for-byte what it was until a human looks at it. Filled once
         #: at startup, never afterwards.
         self._quarantined: dict[int, str] = {}
-        self._windows: dict[tuple[int, int], WateringWindow] = {}
+        self._windows: dict[tuple[int, Person], WateringWindow] = {}
         #: Per guild, per author: (presence weight, last_seen). Mirrors
         #: ``self._states`` so a rapid run of messages from the same author can
         #: never read stale data between one update and the next; see
-        #: ``_water_author_presence``.
-        self._author_presence: dict[int, dict[int, tuple[float, float]]] = {}
+        #: ``_commit_input``.
+        self._author_presence: dict[int, dict[Person, tuple[float, float]]] = {}
         #: Per guild, per calendar day bucket: raw message count. Feeds
         #: ``structure.temporal_rhythm`` via ``_guild_rhythm``; see
-        #: ``_record_daily_activity``.
+        #: ``_commit_input``.
         self._daily_activity: dict[int, dict[int, int]] = {}
         #: Per guild, per reactor: (presence weight, last_seen). Mirrors
         #: ``self._author_presence`` exactly, but for genuine (non-self)
-        #: reactions rather than messages; see ``_water_reactor_presence``.
-        self._reactor_presence: dict[int, dict[int, tuple[float, float]]] = {}
+        #: reactions rather than messages; see ``_commit_input``.
+        self._reactor_presence: dict[int, dict[Person, tuple[float, float]]] = {}
         #: Per-reactor diminishing-returns window, kept apart from
         #: ``self._windows`` (message watering) since reacting and posting are
         #: separate actions with their own anti-farming curves.
-        self._reaction_windows: dict[tuple[int, int], WateringWindow] = {}
+        self._reaction_windows: dict[tuple[int, Person], WateringWindow] = {}
         #: Per guild, per thread, per author: (message count, first_seen,
         #: last_seen). Feeds ``structure.thread_depth`` via
         #: ``_guild_thread_depth``; see ``_record_thread_activity``. Carries no
@@ -873,24 +879,25 @@ class EpiphyteClient(discord.Client):
         #: life is plain counts and timestamps, not a value that fades over
         #: weeks (see storage.py's module docstring). Each guild's thread count
         #: is capped at ``MAX_TRACKED_THREADS_PER_GUILD``.
-        self._thread_activity: dict[int, dict[int, dict[int, tuple[int, float, float]]]] = {}
+        self._thread_activity: dict[int, dict[int, dict[Person, tuple[int, float, float]]]] = {}
         #: Per guild, per person: (presence weight, last_seen) earned by genuine
         #: shared voice time. Mirrors ``self._author_presence`` exactly, just fed
         #: from voice credits rather than messages; feeds ``render`` (not
         #: ``structure.grow``) via ``_voice_activity``.
-        self._voice_presence: dict[int, dict[int, tuple[float, float]]] = {}
+        self._voice_presence: dict[int, dict[Person, tuple[float, float]]] = {}
         #: Per-person diminishing-returns window for voice credits, kept apart
         #: from the message and reaction windows for the same reason those two
         #: are kept apart from each other: talking, posting and reacting are
         #: separate actions, each with its own curve.
-        self._voice_windows: dict[tuple[int, int], WateringWindow] = {}
+        self._voice_windows: dict[tuple[int, Person], WateringWindow] = {}
         #: Per guild, per voice channel: who is audible there and since when; see
         #: ``VoiceSession`` and ``_settle_voice_channel``.
         self._voice_sessions: dict[int, dict[int, VoiceSession]] = {}
         #: Per (guild, person): shared voice seconds accrued but not yet worth a
         #: whole credit, carried forward so several short calls add up the same
         #: as one long one (see ``structure.voice_credits``).
-        self._voice_seconds: dict[tuple[int, int], float] = {}
+        self._fragment_at: dict[tuple[int, Person], float] = {}
+        self._voice_seconds: dict[tuple[int, Person], float] = {}
         #: Per guild: when somebody in it was last typing. One float per guild
         #: with a plant, overwritten in place — the smallest piece of state in
         #: this class and the only one that is never persisted, never decayed and
@@ -956,7 +963,11 @@ class EpiphyteClient(discord.Client):
         :meth:`_clear_guild_command_duplicates`. The metabolic tick's first beat
         is one interval away, by when the bot is ready.
         """
-        self._open_storage(storage.DEFAULT_DB_PATH)
+        async with self._db_lock:
+            cancelled = await _finish_write(lambda: self._open_storage(storage.DEFAULT_DB_PATH))
+        if cancelled:
+            await self._close_storage()
+            raise asyncio.CancelledError
         if self._shut_down:
             await self._abandon_startup()
             return
@@ -975,13 +986,13 @@ class EpiphyteClient(discord.Client):
         self._scheduler.add_job(
             self.metabolic_tick,
             "interval",
-            seconds=TICK_INTERVAL_SECONDS,
+            seconds=observation.PULSE,
             coalesce=True,
             max_instances=1,
             id="metabolic_tick",
         )
         self._scheduler.start()
-        _log.info("Metabolic tick scheduled every %s seconds.", TICK_INTERVAL_SECONDS)
+        _log.info("Observation scheduled every %s seconds.", observation.PULSE)
 
     async def _abandon_startup(self) -> None:
         """Stop starting up because a shutdown has begun meanwhile.
@@ -1001,10 +1012,15 @@ class EpiphyteClient(discord.Client):
         allowed to abort the whole startup (see :attr:`_quarantined`); it is
         logged once here, by guild id and failure kind only.
         """
+        key = identity.read_key()
+        storage.check_activation(path,key)
         store = storage.Storage(path)
         try:
-            states, quarantined = store.load_all_states()
-            store.require_history(states)
+            states, quarantined = store.start(key)
+            self._key = key
+            self._receipts = store.receipts()
+            for guild, domain, person, start, count in store.contributions():
+                self._accounts(domain)[0][guild, person] = WateringWindow(start, count)
         except BaseException:
             store.close()
             raise
@@ -1050,6 +1066,12 @@ class EpiphyteClient(discord.Client):
         if self._shut_down:
             return
         self._shut_down = True
+        self._online = False
+        self._outbox.stop()
+        self._cache.stop()
+        self._dirty.clear()
+        for guild in list(self._boundaries):
+            self._pause(guild)
         self.note_shutdown_signal()  # a no-op when the signal already started the clock
         try:
             async with asyncio.timeout(self.shutdown_time_left(SHUTDOWN_CLOSE_SECONDS)):
@@ -1144,6 +1166,7 @@ class EpiphyteClient(discord.Client):
                 if guild_storage is not None:
                     self._close_connection(guild_storage)
         async with self._db_lock:
+            self._storage_path = None
             shared, self._storage = self._storage, None
             if shared is not None:
                 self._final_checkpoint = self._checkpoint(shared)
@@ -1200,26 +1223,18 @@ class EpiphyteClient(discord.Client):
     # Lock order. Every path takes its locks in this order and never the other
     # way round, so no cycle can form:
     #
-    #   _tick_lock (one, process-wide; a whole metabolic tick, and close())
-    #     -> _message_lock(guild)   living message I/O, and the rebirth step
-    #       -> _rebirth_lock(guild) the rebirth step, and the presence writers
-    #         -> _guild_db_lock(guild)  every write on that guild's connection
-    #   _db_lock (one; the shared connection: VACUUM, and close()'s checkpoint),
-    #     only ever taken with no guild lock held.
-    #
-    # Who takes what: the rebirth step takes message -> rebirth -> guild DB;
-    # presence writers rebirth -> guild DB; refresh, re-anchor and rebind
-    # message -> guild DB; a watering only guild DB; close() the tick lock, then
-    # each guild DB lock in turn, then _db_lock. Nothing takes the message lock
-    # while holding the rebirth or a guild DB lock, and nothing takes the
-    # rebirth lock while holding a guild DB lock.
+    # Biological work takes _tick_lock (scheduled pulses only), _serial,
+    # _message_lock, _rebirth_lock and _guild_db_lock, skipping unneeded locks.
+    # Presentation takes _lane then slots. Only routing takes _message_lock
+    # then _guild_db_lock. REST calls never hold a biological lock.
+    # No path takes _lane from a timeline or holds a guild lock across the
+    # shared _db_lock. Close drains guild connections before the shared one.
 
     def _message_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's living-message lock, creating it on first use.
 
-        Serializes :meth:`refresh_channel_message` and :meth:`reanchor_channel_message`
-        per guild, so a slash command and the metabolic tick can never both find no
-        tracked message at once and each post their own.
+        Protects the short merge of routing fields with the latest commit.
+        The independent delivery lane owns REST calls and rebinds.
         """
         lock = self._message_locks.get(guild_id)
         if lock is None:
@@ -1230,18 +1245,8 @@ class EpiphyteClient(discord.Client):
     def _rebirth_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's death-to-rebirth lock, creating it on first use.
 
-        Serializes the successor-germination step in :meth:`advance_life`
-        (:meth:`_store_rebirth`: the new generation in, the old one's presence
-        and rings out, in one transaction on disk and then in memory) against
-        :meth:`_water_author_presence`, :meth:`_water_reactor_presence` and
-        :meth:`_water_voice_presence` — the three writers of exactly the tables
-        that step clears. Without it, a presence event for the same guild could
-        interleave with the step: the write and the clear both touch a table
-        keyed only by ``guild_id``, so whichever lands last silently erases the
-        other's effect, either losing a genuine contribution to the new
-        generation or leaving a stale row the clear meant to remove. Held for
-        the step's whole duration, mirroring :meth:`_message_lock`, so nothing
-        can observe a half-transitioned guild.
+        Held inside the message lock through archive and successor commit.
+        The outer guild timeline excludes new inputs for the duration.
         """
         lock = self._rebirth_locks.get(guild_id)
         if lock is None:
@@ -1289,7 +1294,11 @@ class EpiphyteClient(discord.Client):
         existing = self._guild_storages.get(guild_id)
         if existing is not None:
             return existing
-        opened = storage.Storage(self._storage_path)
+        opened = (
+            self._storage.fork(self._storage_path)
+            if self._storage is not None
+            else storage.Storage(self._storage_path)
+        )
         self._guild_storages[guild_id] = opened
         return opened
 
@@ -1305,9 +1314,7 @@ class EpiphyteClient(discord.Client):
         if guild_id in self._dropped_writes:
             return
         self._dropped_writes.add(guild_id)
-        _log.warning(
-            "Write for guild %s dropped: the database was already closed for shutdown.", guild_id
-        )
+        _log.warning("Write for guild %s dropped: the database was already closed for shutdown.", guild_id)
 
     def _guild_db_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's own database lock, creating it on first use.
@@ -1351,35 +1358,39 @@ class EpiphyteClient(discord.Client):
         if guild_id in self._quarantined:
             raise RuntimeError(f"refusing to write plant state for quarantined guild {guild_id}")
 
+    async def _connect(self, guild: int) -> None:
+        """Cold SQLite handles are opened off-loop, before the first transaction."""
+        if guild in self._guild_storages or not self._key:
+            return
+        async with self._guild_db_lock(guild):
+            path, root = self._storage_path, self._storage
+            if path is None or root is None or guild in self._guild_storages:
+                return
+            opened: list[storage.Storage] = []
+            cancelled = await _finish_write(lambda: opened.append(root.fork(path)))
+            if self._storage_path is None:
+                opened[0].close()
+            else:
+                self._guild_storages[guild] = opened[0]
+            if cancelled:
+                raise asyncio.CancelledError
+
     async def _store(self, state: storage.GuildState) -> None:
-        """Update the in-memory cache and persist the state immediately.
-
-        The in-memory cache is updated synchronously, before any ``await``, so
-        every reader of :attr:`_states` sees it immediately; only the disk write
-        (matching the Pillow render's off-loop pattern) trails behind, serialized
-        through the guild's own :meth:`_guild_db_lock` against its own
-        :meth:`_guild_storage` connection.
-        """
-        self._ensure_writable(state.guild_id)
-        self._states[state.guild_id] = state
-        guild_storage = self._guild_storage(state.guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(state.guild_id):
-                await asyncio.to_thread(guild_storage.save, state)
-
-    async def _store_watering(self, state: storage.GuildState) -> None:
-        """Persist a watering, which moves the moisture but never the body.
-
-        Kept apart from :meth:`_store` because this runs on every message, while an
-        old plant's body is large enough that writing it out each time would cost
-        real work in the one place the bot must stay cheap.
-        """
-        self._ensure_writable(state.guild_id)
-        self._states[state.guild_id] = state
-        guild_storage = self._guild_storage(state.guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(state.guild_id):
-                await asyncio.to_thread(guild_storage.save_moisture, state)
+        """Offline fixture/import helper. Live updates use narrow operations."""
+        guild = state.guild_id
+        self._ensure_writable(guild)
+        store = self._guild_storage(guild)
+        cancelled = False
+        if store is not None:
+            async with self._guild_db_lock(guild):
+                if self._key and state == self._states.get(guild):
+                    return
+                cancelled = await _finish_write(lambda: store.save(state))
+        elif self._shut_down:
+            return
+        self._states[guild] = state
+        if cancelled:
+            raise asyncio.CancelledError
 
     def state(self, guild_id: int) -> storage.GuildState | None:
         """Return a guild's plant state, or ``None`` if it has no plant yet."""
@@ -1400,99 +1411,229 @@ class EpiphyteClient(discord.Client):
             if guild_id in self._states or self.is_quarantined(guild_id):
                 return False
             founder = storage.GuildState(
-                guild_id, structure.germinate(random.getrandbits(63)),
-                moisture.MIN_MOISTURE, now, channel_id, None,
+                guild_id,
+                structure.germinate(random.getrandbits(63)),
+                moisture.MIN_MOISTURE,
+                now,
+                channel_id,
+                None,
+                clock=observation.Clock(now) if self._key else None,
             )
+            await self._connect(guild_id)
+            if self._shut_down:
+                return False
             store = self._guild_storage(guild_id)
             cancelled = False
             if store is not None:
                 async with self._guild_db_lock(guild_id):
                     cancelled = await _finish_write(lambda: store.save(founder))
             self._states[guild_id] = founder
+            self._resume(guild_id)
             if cancelled:
                 raise asyncio.CancelledError
             return True
 
-    async def set_channel(self, guild_id: int, channel_id: int) -> None:
-        """Rebind an already-germinated guild's plant to a (possibly new) channel.
-
-        Clears the tracked living message so a fresh one is posted in the new
-        channel; rebinding to the same channel is a no-op. A guild with no plant
-        yet is a no-op here too — first-time germination is a separate, confirmed
-        step (see :meth:`germinate_plant`), not something this silently does.
-
-        Holds the guild's :meth:`_message_lock`, the same one
-        :meth:`refresh_channel_message` and :meth:`reanchor_channel_message` hold
-        for their whole body: without it, a rebind racing an in-flight metabolic
-        tick could complete while that tick is still awaiting Discord's response
-        to a post in the *old* channel, so its own later write — which only
-        patches in the freshly posted message id — would land on top of this
-        method's already-stored new ``channel_id``, pairing a new channel with a
-        message that was actually posted in the old one. The lock instead makes
-        the two run one after the other, however they interleave: no in-flight
-        post ever gets attributed to a channel it wasn't sent to.
-        """
-        async with self._message_lock(guild_id):
+    async def set_channel(self, guild_id: int, channel_id: int, *, clean_up: bool = False) -> None:
+        """Take the old target after any pending send has published its message ID."""
+        async with self._lane(guild_id):
             state = self._states.get(guild_id)
-            if state is not None and state.channel_id != channel_id:
-                await self._store(replace(state, channel_id=channel_id, message_id=None))
+            if state is None or state.channel_id == channel_id:
+                return
+            await self._route(
+                replace(state, channel_id=channel_id, message_id=None, channel_unreachable_since=None),
+                ledger.Receipt("missing"),
+            )
+            self._removed.pop(guild_id, None)
+            self._retries.pop(guild_id, None)
+        if clean_up and state.channel_id and state.message_id:
+            try:
+                async with self._slots, asyncio.timeout(30):
+                    await self._remove_stale_message(state.channel_id, state.message_id)
+            except (discord.HTTPException, aiohttp.ClientError, OSError):
+                _log.warning("Check the old living message in guild %s.", guild_id)
 
-    async def water_plant(self, guild_id: int, user_id: int, now: float) -> None:
-        """Water a guild's plant with diminishing returns for the author.
+    def _serial(self, guild: int) -> asyncio.Lock:
+        """One observed timeline per guild, never taken by Discord delivery."""
+        return self._timelines.setdefault(guild, asyncio.Lock())
 
-        The author's repeated waterings within their window add progressively
-        less (see :func:`moisture.next_watering`), so a single person cannot farm
-        the plant. Decays to ``now``, adds the discounted amount, restamps and
-        persists. Growth is not advanced here — the metabolic tick grows the plant.
-        """
-        state = self._states.get(guild_id)
-        if state is None:
-            return  # no plant yet; watering only happens once a channel is set
+    def _person(self, domain: str, guild: int, user: int) -> Person:
+        if self._key is None:
+            if self._storage_path:
+                raise identity.KeyErrorConfig("Writer not activated")
+            return user  # standalone, transient simulations without a database
+        return identity.pseudonym(self._key, domain, guild, user)
 
-        window = self._windows.get((guild_id, user_id))
-        start = window.window_start if window is not None else None
-        count = window.count if window is not None else 0
-        amount, new_start, new_count = moisture.next_watering(start, count, now)
-        self._windows[(guild_id, user_id)] = WateringWindow(new_start, new_count)
+    def _accounts(
+        self, domain: str
+    ) -> tuple[dict[tuple[int, Person], WateringWindow], dict[int, dict[Person, tuple[float, float]]]]:
+        return {
+            "water": (self._windows, self._author_presence),
+            "reaction": (self._reaction_windows, self._reactor_presence),
+            "voice": (self._voice_windows, self._voice_presence),
+        }[domain]
 
-        current = moisture.decay(state.moisture, now - state.last_update)
-        await self._store_watering(
-            replace(state, moisture=moisture.water(current, amount), last_update=now)
-        )
-        await self._water_author_presence(guild_id, user_id, amount, now)
-        await self._record_daily_activity(guild_id, now)
+    def _quote(
+        self, guild: int, kind: str, person: Person, now: float, count: int = 1
+    ) -> tuple[ledger.Credit, float]:
+        windows, accounts = self._accounts(kind)
+        previous = windows.get((guild, person))
+        start = previous.window_start if previous else None
+        n = previous.count if previous else 0
+        value = accounts.get(guild, {}).get(person)
+        amount = 0.0
+        for _ in range(count):
+            amount, start, n = moisture.next_watering(start, n, now)
+            value = structure.credit_presence(value, amount, now)
+        assert start is not None and value is not None
+        return ledger.Credit(kind, person, start, n, *value, count), amount
 
-    # --- presence ledgers: authors, reactors and voices share one shape --------
-
-    async def _credit_presence(
+    async def _commit_input(
         self,
-        ledger: dict[int, dict[int, tuple[float, float]]],
-        upsert: Callable[[storage.Storage, int, int, float, float], None],
-        guild_id: int,
-        person_id: int,
-        amount: float,
+        state: storage.GuildState,
         now: float,
-    ) -> None:
-        """Add one anti-farmed credit to a person's presence in ``ledger``, then persist it.
+        items: list[ledger.Credit],
+        token: bytes | None = None,
+        thread: tuple[int, Person, bool] | None = None,
+        water: bool = False,
+    ) -> bool:
+        guild = state.guild_id
+        self._ensure_writable(guild)
+        accepted = True
+        cancelled = False
+        store = self._guild_storage(guild)
+        if store is not None:
 
-        The arithmetic is :func:`structure.credit_presence`'s. The in-memory
-        ledger is updated before the first ``await``, so a second event from the
-        same person an instant later always sees this one; only the disk write
-        (``upsert``, one of :class:`storage.Storage`'s per-table upserts) trails
-        behind. Callers hold :meth:`_rebirth_lock`.
-        """
-        guild_ledger = ledger.setdefault(guild_id, {})
-        weight, last_seen = structure.credit_presence(guild_ledger.get(person_id), amount, now)
-        guild_ledger[person_id] = (weight, last_seen)
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(upsert, guild_storage, guild_id, person_id, weight, last_seen)
+            def write() -> None:
+                nonlocal accepted
+                accepted = store.contribute(state, items, now, token, thread, water)
+
+            async with self._guild_db_lock(guild):
+                cancelled = await _finish_write(write)
+        elif self._shut_down or state.clock:
+            return False
+        if accepted:
+            for item in items:
+                windows, accounts = self._accounts(item.domain)
+                windows[guild, item.person] = WateringWindow(item.start, item.count)
+                accounts.setdefault(guild, {})[item.person] = item.value, item.seen
+            if thread:
+                self._note_thread(guild, *thread, now)
+            if water:
+                days = self._daily_activity.setdefault(guild, {})
+                day = structure.day_bucket(now)
+                days[day] = days.get(day, 0) + 1
+            current = self._states[guild]
+            self._states[guild] = replace(
+                current, clock=state.clock, moisture=state.moisture, last_update=state.last_update
+            )
+        if cancelled:
+            raise asyncio.CancelledError
+        return accepted
+
+    def _note_thread(self, guild: int, thread: int, person: Person, increment: bool, now: float) -> None:
+        rows = self._thread_activity.setdefault(guild, {}).setdefault(thread, {})
+        n, first, _ = rows.get(person, (0, now, now))
+        rows[person] = n + int(increment), first, now
+
+    def _tracks(self, guild: int, thread: int) -> bool:
+        rows = self._thread_activity.get(guild, {})
+        return thread in rows or len(rows) < MAX_TRACKED_THREADS_PER_GUILD
+
+    async def _record_thread_activity(
+        self, guild_id: int, thread_id: int, author_id: int, now: float, increment: bool
+    ) -> None:
+        if not self._tracks(guild_id, thread_id):
+            return
+        person = self._person("thread", guild_id, author_id)
+        if self._key is None:
+            self._note_thread(guild_id, thread_id, person, increment, now)
+        else:
+            await self._receive(guild_id, author_id, now, "thread", thread=thread_id)
+
+    async def water_plant(
+        self,
+        guild_id: int,
+        user_id: int,
+        now: float,
+        *,
+        message: int | None = None,
+        thread: int | None = None,
+    ) -> None:
+        await self._receive(guild_id, user_id, now, "water", message, thread)
+
+    async def _receive(
+        self,
+        guild: int,
+        user: int,
+        now: float,
+        kind: str,
+        message: int | None = None,
+        thread: int | None = None,
+    ) -> None:
+        if self._shut_down:
+            self._note_dropped_write(guild)
+            return
+        if guild not in self._states:
+            return
+        epoch = self._epochs.get(guild)
+        async with self._serial(guild):
+            if (
+                self._shut_down
+                or self._epochs.get(guild) is not epoch
+                or (self._key and guild not in self._boundaries)
+            ):
+                return
+            boundary = observation.Boundary(now, time.monotonic())
+            target = await self._project(guild, boundary, receiving=True)
+            if self._key and (target is None or self._epochs.get(guild) is not epoch):
+                return
+            state = self._states[guild]
+            now = max(state.last_update, target.wall if target else now)
+            person = self._person(kind, guild, user)
+            token = None
+            if self._key and message is not None:
+                token = identity.replay(
+                    self._key,
+                    guild,
+                    message,
+                    person if kind == "reaction" and isinstance(person, bytes) else b"",
+                )
+            participation = None
+            if thread is not None and self._tracks(guild, thread):
+                participation = (thread, self._person("thread", guild, user), kind == "water")
+                if kind == "thread" and participation[1] in self._thread_activity.get(guild, {}).get(
+                    thread, {}
+                ):
+                    return
+            items = []
+            if kind != "thread":
+                item, amount = self._quote(guild, kind, person, now)
+                items.append(item)
+                if kind == "water":
+                    elapsed = (
+                        target.elapsed - state.clock.sample
+                        if target and state.clock
+                        else now - state.last_update
+                    )
+                    if target:
+                        target = replace(target, sample=target.elapsed)
+                    state = replace(
+                        state,
+                        moisture=moisture.water(moisture.decay(state.moisture, elapsed), amount),
+                        last_update=now,
+                    )
+            before = self._boundaries.get(guild)
+            try:
+                await self._commit_input(
+                    replace(state, clock=target), now, items, token, participation, kind == "water"
+                )
+            finally:
+                self._accepted(guild, before, boundary, target)
 
     async def _sweep_presence(
         self,
-        ledger: dict[int, dict[int, tuple[float, float]]],
-        delete: Callable[[storage.Storage, int, list[int]], None],
+        ledger: dict[int, dict[Person, tuple[float, float]]],
+        delete: Callable[[storage.Storage, int, list[Person]], None],
         guild_id: int,
         now: float,
     ) -> list[float]:
@@ -1505,90 +1646,18 @@ class EpiphyteClient(discord.Client):
         """
         guild_ledger = ledger.get(guild_id, {})
         weights, stale = structure.decay_presence(guild_ledger, now, AUTHOR_PRESENCE_PRUNE_FLOOR)
-        for person_id in stale:
-            del guild_ledger[person_id]
         guild_storage = self._guild_storage(guild_id)
         if stale and guild_storage is not None:
             async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(delete, guild_storage, guild_id, stale)
+                cancelled = await _finish_write(lambda: delete(guild_storage, guild_id, stale))
+                for person_id in stale:
+                    del guild_ledger[person_id]
+                if cancelled:
+                    raise asyncio.CancelledError
+        else:
+            for person_id in stale:
+                del guild_ledger[person_id]
         return weights
-
-    async def _water_author_presence(
-        self, guild_id: int, author_id: int, amount: float, now: float
-    ) -> None:
-        """Add this message's anti-farmed watering amount to the author's presence weight.
-
-        Reuses ``amount`` — already discounted by the same per-person diminishing
-        returns as moisture (see :func:`moisture.next_watering`) — so a single
-        account can only build genuine presence by returning across several
-        distinct real days, exactly as it can only meaningfully water the plant
-        that way (see :func:`structure.author_breadth`). The in-memory cache is
-        updated synchronously, mirroring :meth:`_store_watering`, so a second
-        message from the same author an instant later always sees this one's
-        update; only the disk write trails behind.
-
-        Held under :meth:`_rebirth_lock` for its whole body, memory write and
-        disk write alike, so this can never land in the gap :meth:`advance_life`
-        opens between germinating a successor and wiping this very table — see
-        that lock's docstring for the failure this closes.
-        """
-        async with self._rebirth_lock(guild_id):
-            await self._credit_presence(
-                self._author_presence, storage.Storage.upsert_author_presence,
-                guild_id, author_id, amount, now,
-            )
-
-    async def _record_daily_activity(self, guild_id: int, now: float) -> None:
-        """Count one message toward its calendar day, feeding temporal rhythm.
-
-        Deliberately counts every message, not a diminishing-returns-discounted
-        amount like :meth:`_water_author_presence` does: rhythm reads *when*
-        activity happens, not who it came from, and its farming resistance comes
-        from a different property — see :func:`structure.temporal_rhythm`'s
-        docstring — so there is no per-person amount to reuse here. The in-memory
-        cache is updated synchronously, mirroring :meth:`_water_author_presence`,
-        so a second message an instant later always sees this one's update.
-        """
-        bucket = structure.day_bucket(now)
-        guild_days = self._daily_activity.setdefault(guild_id, {})
-        guild_days[bucket] = guild_days.get(bucket, 0) + 1
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.increment_daily_activity, guild_id, bucket)
-
-    async def _water_reactor_presence(self, guild_id: int, reactor_id: int, now: float) -> None:
-        """Add a genuine reaction's anti-farmed watering amount to the reactor's presence weight.
-
-        Mirrors :meth:`_water_author_presence` exactly, but keyed by its own
-        window (``self._reaction_windows``) and its own table
-        (``reactor_presence``): reacting and posting are separate actions, each
-        with its own per-person diminishing-returns curve computed from
-        :func:`moisture.next_watering`, so a single account cannot buy a wide
-        reaction-warmth reading either by flooding one day or by trading
-        reactions with the same handful of people — only distinct reactors,
-        each sustaining real presence over real days, cross
-        :data:`structure.AUTHOR_PRESENCE_FLOOR` and start to count (see
-        :meth:`_guild_reaction_warmth`). Only ever called for a genuine
-        reaction — the caller (:meth:`on_raw_reaction_add`) has already
-        excluded a message author reacting to their own message, which counts
-        for nothing here or anywhere else.
-
-        Held under :meth:`_rebirth_lock` exactly like :meth:`_water_author_presence`,
-        for the same reason: this writes ``reactor_presence``, one of the
-        tables :meth:`advance_life`'s rebirth sequence clears.
-        """
-        async with self._rebirth_lock(guild_id):
-            window = self._reaction_windows.get((guild_id, reactor_id))
-            start = window.window_start if window is not None else None
-            count = window.count if window is not None else 0
-            amount, new_start, new_count = moisture.next_watering(start, count, now)
-            self._reaction_windows[(guild_id, reactor_id)] = WateringWindow(new_start, new_count)
-
-            await self._credit_presence(
-                self._reactor_presence, storage.Storage.upsert_reactor_presence,
-                guild_id, reactor_id, amount, now,
-            )
 
     async def _guild_reaction_warmth(self, guild_id: int, now: float) -> float:
         """Decay this guild's recorded reactors to ``now``, drop the negligible
@@ -1620,62 +1689,20 @@ class EpiphyteClient(discord.Client):
         return structure.author_breadth(weights)
 
     async def _guild_rhythm(self, guild_id: int, now: float) -> float:
-        """Prune this guild's daily-activity window to now, and return its rhythm.
-
-        Drops day buckets older than :data:`structure.RHYTHM_WINDOW_DAYS`
-        (mirroring the pruning :meth:`_guild_author_breadth` does for presence,
-        just on a calendar-day cadence rather than a decayed weight), then
-        zero-fills every day in the window that has no recorded messages before
-        handing the list to :func:`structure.temporal_rhythm` — silence is a data
-        point for rhythm, not a gap to skip.
-        """
         today = structure.day_bucket(now)
-        window_start = today - structure.RHYTHM_WINDOW_DAYS + 1
-        guild_days = self._daily_activity.get(guild_id, {})
-        stale = [bucket for bucket in guild_days if bucket < window_start]
-        for bucket in stale:
-            del guild_days[bucket]
-        guild_storage = self._guild_storage(guild_id)
-        if stale and guild_storage is not None:
+        start = today - structure.RHYTHM_WINDOW_DAYS + 1
+        days = self._daily_activity.get(guild_id, {})
+        store = self._guild_storage(guild_id)
+        if store and self._key:
             async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.prune_daily_activity, guild_id, window_start)
-        counts = [guild_days.get(bucket, 0) for bucket in range(window_start, today + 1)]
-        return structure.temporal_rhythm(counts)
-
-    async def _record_thread_activity(
-        self, guild_id: int, thread_id: int, author_id: int, now: float, increment: bool
-    ) -> None:
-        """Record one author's activity in one thread, feeding thread depth.
-
-        Mirrors :meth:`_water_author_presence`'s cache-then-persist shape, but
-        carries no decayed weight — see storage.py's module docstring for why a
-        thread's short life is tracked as plain counts and timestamps instead.
-        ``increment`` distinguishes an actual message (called from
-        :meth:`on_message`) from a thread's creation instant (called from
-        :meth:`on_thread_create`); either way ``last_seen`` advances to ``now``
-        and an existing row's ``first_seen`` is preserved, so a row's span
-        always starts at whichever of the two events reached this author first.
-
-        A guild already holding :data:`MAX_TRACKED_THREADS_PER_GUILD` distinct
-        threads silently drops activity for any *new* thread id — a thread
-        already being tracked keeps updating normally, only the admission of a
-        never-before-seen thread is refused. Minting fresh thread ids costs a
-        flooder nothing, unlike every other cache this class keeps, so this is
-        the one place that needs an explicit ceiling rather than relying on
-        staleness pruning alone.
-        """
-        guild_threads = self._thread_activity.setdefault(guild_id, {})
-        if thread_id not in guild_threads and len(guild_threads) >= MAX_TRACKED_THREADS_PER_GUILD:
-            return
-        thread_rows = guild_threads.setdefault(thread_id, {})
-        count, first_seen, _ = thread_rows.get(author_id, (0, now, now))
-        thread_rows[author_id] = (count + (1 if increment else 0), first_seen, now)
-        guild_storage = self._guild_storage(guild_id)
-        if guild_storage is not None:
-            async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(
-                    guild_storage.upsert_thread_activity, guild_id, thread_id, author_id, now, increment
-                )
+                covered: set[int] = set()
+                if await _finish_write(lambda: covered.update(store.observed_days(guild_id))):
+                    raise asyncio.CancelledError
+        else:
+            covered = set(range(start, today + 1))
+        return structure.temporal_rhythm(
+            [days.get(d, 0) for d in range(start, today + 1) if d in days or d in covered]
+        )
 
     async def _guild_thread_depth(self, guild_id: int, now: float) -> float:
         """Aggregate this guild's recorded thread activity into its thread-depth score.
@@ -1691,89 +1718,57 @@ class EpiphyteClient(discord.Client):
         """
         guild_threads = self._thread_activity.get(guild_id, {})
         qualifying, stale_threads = structure.thread_census(guild_threads, now)
-        for thread_id in stale_threads:
-            del guild_threads[thread_id]
+        cancelled = False
         guild_storage = self._guild_storage(guild_id)
         if stale_threads and guild_storage is not None:
             cutoff = now - structure.THREAD_RECENCY_SECONDS
             async with self._guild_db_lock(guild_id):
-                await asyncio.to_thread(guild_storage.prune_thread_activity, guild_id, cutoff)
+                cancelled = await _finish_write(lambda: guild_storage.prune_thread_activity(guild_id, cutoff))
+        for thread_id in stale_threads:
+            del guild_threads[thread_id]
+        if cancelled:
+            raise asyncio.CancelledError
         return structure.thread_depth(qualifying)
 
     # --- voice channels: the room nobody scrolling ever sees --------------------
 
-    async def _water_voice_presence(self, guild_id: int, user_id: int, now: float) -> None:
-        """Add one earned voice credit's anti-farmed amount to a person's presence weight.
-
-        Mirrors :meth:`_water_reactor_presence` exactly, over its own window and
-        its own table. The credit that gets us here already required company —
-        :func:`structure.shared_voice_seconds` gives a lone occupant nothing —
-        and this then applies the same per-person diminishing returns on top, so
-        an afternoon spent in a call is worth a capped fraction of one person's
-        daily share and real voice presence still costs several distinct real
-        days, exactly as posting does.
-
-        Held under :meth:`_rebirth_lock` exactly like :meth:`_water_author_presence`,
-        for the same reason: this writes ``voice_presence``, one of the tables
-        :meth:`advance_life`'s rebirth sequence clears.
-        """
-        async with self._rebirth_lock(guild_id):
-            window = self._voice_windows.get((guild_id, user_id))
-            start = window.window_start if window is not None else None
-            count = window.count if window is not None else 0
-            amount, new_start, new_count = moisture.next_watering(start, count, now)
-            self._voice_windows[(guild_id, user_id)] = WateringWindow(new_start, new_count)
-
-            await self._credit_presence(
-                self._voice_presence, storage.Storage.upsert_voice_presence,
-                guild_id, user_id, amount, now,
-            )
-
-    async def _credit_voice_seconds(
-        self, guild_id: int, user_id: int, seconds: float, now: float
-    ) -> None:
-        """Bank shared voice seconds for one person, spending whole credits as they land.
-
-        The sub-credit remainder is carried forward (see
-        :func:`structure.voice_credits`), so an evening of short calls is worth
-        the same as one unbroken one of the same total length.
-        """
-        key = (guild_id, user_id)
-        credits, leftover = structure.voice_credits(self._voice_seconds.get(key, 0.0) + seconds)
-        self._voice_seconds[key] = leftover
-        for _ in range(credits):
-            await self._water_voice_presence(guild_id, user_id, now)
-
     async def _settle_voice_channel(self, guild_id: int, channel_id: int, now: float) -> None:
-        """Credit everyone audible in one voice channel for the stretch since it last changed.
-
-        The session's ``since`` is always the last moment its audible set changed
-        or was settled, so that stretch had a constant headcount — which is what
-        lets :func:`structure.shared_voice_seconds` judge the whole of it at
-        once, rather than the caller having to integrate over a changing room.
-        Always called *before* a membership change is applied, so the interval is
-        judged by the headcount that actually held during it.
-        """
         session = self._voice_sessions.get(guild_id, {}).get(channel_id)
         if session is None:
             return
-        credited = structure.shared_voice_seconds(len(session.audible), now - session.since)
-        session.since = now
-        if credited <= 0.0:
+        state = self._states[guild_id]
+        if state.clock:
+            now = state.clock.wall
+        cursor = state.clock.elapsed if state.clock else now
+        earned = structure.shared_voice_seconds(len(session.audible), cursor - session.since)
+        if earned <= 0:
+            session.since = cursor
             return
-        for user_id in sorted(session.audible):
-            await self._credit_voice_seconds(guild_id, user_id, credited, now)
+        credits = []
+        balances = {}
+        for person in sorted(session.audible, key=str):
+            key = guild_id, person
+            n, left = structure.voice_credits(self._voice_seconds.get(key, 0.0) + earned)
+            balances[key] = left
+            if n:
+                credits.append(self._quote(guild_id, "voice", person, now, n)[0])
+        if credits:
+            try:
+                if not await self._commit_input(state, now, credits):
+                    return
+            except BaseException:
+                # A failed or cancelled batch must never extend an obsolete room.
+                self._voice_sessions.pop(guild_id, None)
+                raise
+        if self._voice_sessions.get(guild_id, {}).get(channel_id) is session:
+            self._voice_seconds.update(balances)
+            self._fragment_at.update(dict.fromkeys(balances, now))
+            session.since = cursor
 
     async def _settle_open_voice_sessions(self, now: float) -> None:
-        """Settle every guild's open voice sessions, so a long unbroken call still counts.
-
-        Voice state events only fire on *changes*, so a call nobody joins, leaves
-        or mutes in for three hours would otherwise bank nothing until it ended.
-        Running this once per metabolic tick bounds that lag to one heartbeat.
-        """
-        for guild_id, channels in list(self._voice_sessions.items()):
-            for channel_id in list(channels):
-                await self._settle_voice_channel(guild_id, channel_id, now)
+        for guild, channels in list(self._voice_sessions.items()):
+            for channel in list(channels):
+                await self._settle_voice_channel(guild, channel, now)
 
     def _voice_activity(self, guild_id: int, now: float) -> float:
         """Return a guild's current voice-activity reading (a pure read, no writes).
@@ -1801,9 +1796,7 @@ class EpiphyteClient(discord.Client):
         :meth:`_voice_activity`). Run once per metabolic tick, so the table stays
         bounded to people genuinely still around in voice.
         """
-        await self._sweep_presence(
-            self._voice_presence, storage.Storage.delete_voice_presence, guild_id, now
-        )
+        await self._sweep_presence(self._voice_presence, storage.Storage.delete_voice_presence, guild_id, now)
 
     # --- the dead plant's own records, and the year being lived -----------------
 
@@ -1830,56 +1823,29 @@ class EpiphyteClient(discord.Client):
         self._voice_sessions.pop(guild_id, None)
         for key in [key for key in self._voice_seconds if key[0] == guild_id]:
             del self._voice_seconds[key]
+            self._fragment_at.pop(key, None)
         for key in [key for key in self._voice_windows if key[0] == guild_id]:
             del self._voice_windows[key]
         self._yearly.pop(guild_id, None)
 
-    async def _store_rebirth(self, guild_id: int, successor: structure.Structure, now: float) -> None:
-        """Make a germinated successor the guild's plant: on disk first, then in memory.
-
-        The successor is written, and its predecessor's own crowd and rings
-        wiped, in one transaction (:meth:`storage.Storage.rebirth`); memory takes
-        the same step only after that transaction has committed. If it fails,
-        memory and disk both still hold the dead plant with its dead phase
-        unchanged, so the exception propagates to the tick, gets logged, and the
-        next tick retries the rebirth. The inverse order — memory first — left
-        memory a generation ahead of a disk that still held the old crowd and
-        rings, and the next ordinary save then persisted a successor carrying
-        its predecessor's years.
-
-        Two locks keep everything else consistent around the write.
-        :meth:`_rebirth_lock` holds back the three presence writers, so a voice
-        arriving now joins the successor's crowd after the wipe instead of being
-        wiped with the old one or credited to the dead plant.
-        :meth:`_message_lock` holds back the only other writers of the full row
-        (re-anchoring, refreshing and rebinding the living message), so none of
-        them can write the dead plant back over the successor. A watering, which
-        only ever writes the moisture column, is not held back: if one lands
-        during the write (the in-memory state object changed), its moisture and
-        timestamp are folded into the successor here, exactly as the disk will
-        have them once its own UPDATE follows.
-
-        One accepted cost of holding the message lock: while a refresh or
-        re-anchor of this guild's living message is rendering and talking to
-        Discord, the rebirth waits for it, and this guild's presence writers
-        then wait behind the rebirth. That delays, for the length of one message
-        edit, the crowd updates of the one guild whose plant is being reborn,
-        three ticks after its death; no event is lost, other guilds are not
-        affected, and the lock order (see "Lock order" above) admits no cycle.
-
-        Raises
-        ------
-        sqlite3.Error
-            Whatever the transaction raised; nothing has changed anywhere then.
-        """
+    async def _store_rebirth(
+        self,
+        guild_id: int,
+        successor: structure.Structure,
+        now: float,
+        target: observation.Clock | None,
+        current: float,
+    ) -> None:
+        """Serialize the historical transaction, independent of the delivery lane."""
         async with self._message_lock(guild_id), self._rebirth_lock(guild_id):
             self._ensure_writable(guild_id)
             latest = self._states[guild_id]
             reborn = replace(
                 latest,
                 structure=successor,
-                moisture=moisture.decay(latest.moisture, now - latest.last_update),
-                last_update=max(now, latest.last_update),
+                moisture=current,
+                clock=target,
+                last_update=target.wall if target else max(now, latest.last_update),
                 dead_ticks=0,
             )
             guild_storage = self._guild_storage(guild_id)
@@ -1927,16 +1893,21 @@ class EpiphyteClient(discord.Client):
         )
 
     async def _store_tick(
-        self, guild: int, before: structure.Structure, grown: structure.Structure | None,
-        now: float, moisture_value: float, wood_lost: int,
+        self,
+        guild: int,
+        before: structure.Structure,
+        grown: structure.Structure | None,
+        now: float,
+        moisture_value: float,
+        wood_lost: int,
+        target: observation.Clock | None,
     ) -> None:
         """Publish the new body and year only once their events have committed.
 
         A missing grown body means a dead-phase countdown with no growth or
         annual entry. Keep its counter on disk and in memory together too.
-        A full-row delivery write may otherwise leak a failed tick. The message
-        lock excludes it. A concurrent watering only changes the sample, so
-        adopt that sample exactly as in the succession path.
+        The message lock orders this commit against routing changes.
+        The timeline excludes parallel watering in the commissioned writer.
         """
         self._ensure_writable(guild)
         year = structure.calendar_year(now)
@@ -1945,9 +1916,13 @@ class EpiphyteClient(discord.Client):
             if latest.structure is not before:
                 raise RuntimeError("Plant changed during a tick")
             state = replace(
-                latest, structure=before if grown is None else grown,
-                moisture=moisture.decay(latest.moisture, now - latest.last_update),
-                last_update=max(now, latest.last_update),
+                latest,
+                structure=before if grown is None else grown,
+                moisture=moisture_value
+                if target
+                else moisture.decay(latest.moisture, now - latest.last_update),
+                clock=target,
+                last_update=target.wall if target else max(now, latest.last_update),
                 dead_ticks=latest.dead_ticks + 1 if grown is None else 0,
             )
             store = self._guild_storage(guild)
@@ -2036,9 +2011,10 @@ class EpiphyteClient(discord.Client):
         for key in [
             key
             for key, seconds in self._voice_seconds.items()
-            if seconds <= 0.0 and key not in self._voice_windows
+            if seconds <= 0.0 or now - self._fragment_at.get(key, now) >= moisture.WATERING_WINDOW_SECONDS
         ]:
             del self._voice_seconds[key]
+            self._fragment_at.pop(key, None)
 
     async def _reclaim_after_reseed(self) -> None:
         """Run VACUUM after a generational reseed, off the event loop.
@@ -2072,39 +2048,205 @@ class EpiphyteClient(discord.Client):
                 except sqlite3.OperationalError:
                     _log.exception("VACUUM skipped after reseed; will retry on the next one.")
 
+    def _accepted(
+        self,
+        guild: int,
+        before: observation.Boundary | None,
+        end: observation.Boundary,
+        target: observation.Clock | None,
+    ) -> None:
+        if (
+            before is not None
+            and self._boundaries.get(guild) is before
+            and self._states[guild].clock == target
+            and end.mono >= before.mono
+        ):
+            self._boundaries[guild] = end
+
+    def _pause(self, guild: int) -> None:
+        self._epochs.pop(guild, None)
+        self._boundaries.pop(guild, None)
+        self._voice_sessions.pop(guild, None)
+        self._typing.pop(guild, None)
+        self._discard_fragments(guild)
+
+    def _discard_fragments(self, guild: int) -> None:
+        for key in [key for key in self._voice_seconds if key[0] == guild]:
+            del self._voice_seconds[key]
+            self._fragment_at.pop(key, None)
+
+    def _resume(self, guild: int) -> None:
+        if self._online and guild in self._states and not self._shut_down:
+            self._boundaries.setdefault(guild, observation.Boundary(time.time(), time.monotonic()))
+            self._epochs.setdefault(guild, object())
+
+    @staticmethod
+    def _observable(guild: discord.Guild) -> bool:
+        """Limit silence claims to guilds with at least one visible event source."""
+        if guild.unavailable:
+            return False
+        member = guild.me
+        return member is not None and any(
+            not isinstance(channel, discord.CategoryChannel) and channel.permissions_for(member).view_channel
+            for channel in guild.channels
+        )
+
+    def _visibility(self, guild: discord.Guild) -> None:
+        if guild.id not in self._states or not self._online:
+            return
+        if not self._observable(guild):
+            if guild.id in self._boundaries:
+                self._pause(guild.id)
+        elif guild.id not in self._boundaries:
+            self._resume(guild.id)
+            self._request(guild.id, reconcile=True)
+
+    def _observe_ready(self) -> None:
+        if self._shut_down:
+            return
+        self._online = True
+        available = {g.id for g in self.guilds if g.id in self._states and self._observable(g)}
+        for guild in self._boundaries.keys() - available:
+            self._pause(guild)
+        for guild in available.intersection(self._states):
+            if guild not in self._boundaries:
+                self._resume(guild)
+                self._request(guild, reconcile=True)
+
+    async def on_disconnect(self) -> None:
+        self._online = False
+        for guild in list(self._boundaries):
+            self._pause(guild)
+
+    async def on_resumed(self) -> None:
+        self._observe_ready()
+
+    async def on_guild_unavailable(self, guild: discord.Guild) -> None:
+        self._pause(guild.id)
+
+    async def on_guild_remove(self, guild: discord.Guild) -> None:
+        self._pause(guild.id)
+
+    async def on_guild_available(self, guild: discord.Guild) -> None:
+        self._visibility(guild)
+
+    def _display(self, state: storage.GuildState, now: float) -> float:
+        if state.clock is None:
+            return _moisture_now(state, now)
+        start = self._boundaries.get(state.guild_id)
+        elapsed = (
+            start.interval(observation.Boundary(now, time.monotonic()))
+            if start and state.guild_id not in self._interrupted
+            else None
+        )
+        return moisture.decay(state.moisture, state.clock.elapsed - state.clock.sample + (elapsed or 0))
+
+    async def _project(
+        self, guild: int, end: observation.Boundary, *, receiving: bool = False
+    ) -> observation.Clock | None:
+        """Consume any due hour before admitting a newer input. Never loop over downtime."""
+        epoch = self._epochs.get(guild)
+        await self._connect(guild)
+        if epoch is not self._epochs.get(guild) or self._shut_down:
+            return None
+        start = self._boundaries.get(guild)
+        clock = self._states[guild].clock
+        if not clock or not start:
+            return None
+        delta = None if guild in self._interrupted and receiving else start.interval(end)
+        self._interrupted.discard(guild)
+        if delta is None:
+            self._typing.pop(guild, None)
+            self._voice_sessions.pop(guild, None)
+            self._discard_fragments(guild)
+            self._boundaries[guild] = end
+            return clock.progress(end.wall, 0)
+        target = clock.progress(end.wall, delta)
+        if target.ticks > clock.ticks:
+            try:
+                await self._step(guild, end.wall, target)
+            except BaseException:
+                if self._states[guild].clock != target:
+                    self._interrupted.add(guild)
+                raise
+            finally:
+                self._accepted(guild, start, end, target)
+                if self._states[guild].clock == target:
+                    self._request(guild)
+            if self._boundaries.get(guild) is not end:
+                return None
+        return target
+
+    async def _checkpoint_observation(self, guild: int, now: float) -> bool:
+        end = observation.Boundary(now, time.monotonic())
+        target = await self._project(guild, end)
+        if target is None:
+            return False
+        start = self._boundaries.get(guild)
+        if self._states[guild].clock != target:
+            store = self._guild_storage(guild)
+            if store is None:
+                return False
+            async with self._guild_db_lock(guild):
+                cancelled = await _finish_write(lambda: store.checkpoint_time(guild, target))
+                self._states[guild] = replace(self._states[guild], clock=target)
+            self._accepted(guild, start, end, target)
+            if cancelled:
+                raise asyncio.CancelledError
+        return guild in self._boundaries
+
     async def advance_life(self, guild_id: int, now: float) -> None:
-        """Advance one guild's plant by a single life-step (the tick's core).
+        observation.timestamp(now)
+        if self._states[guild_id].clock is None:
+            await self._step(guild_id, now, None)
+            return
+        async with self._serial(guild_id):
+            if self._shut_down:
+                return
+            await self._expire(guild_id, now)
+            if await self._checkpoint_observation(guild_id, now):
+                for channel in list(self._voice_sessions.get(guild_id, {})):
+                    await self._settle_voice_channel(guild_id, channel, now)
 
-        Decays moisture to ``now``, then either grows the plant one step (gated by
-        that moisture and, for its shape, by the guild's current author breadth,
-        temporal rhythm and thread depth — see :meth:`_guild_author_breadth`,
-        :meth:`_guild_rhythm` and :meth:`_guild_thread_depth`), or — if it is
-        dead — counts down a brief dead phase and germinates a mutated successor
-        when it elapses, wiping the recorded voices (and reactors) along with it.
-        The recorded daily activity behind rhythm, and the recorded thread
-        activity behind thread depth, are deliberately *not* wiped on rebirth —
-        see ``storage.py``'s module docstring. The guild's current reaction
-        warmth (:meth:`_guild_reaction_warmth`) is also passed into every growth
-        step, but — unlike breadth, rhythm and thread depth — it shapes nothing
-        about growth itself; :func:`structure.grow` only ever samples it on the
-        one step a bloom begins. All the growth, death and heredity is the pure
-        logic in :mod:`structure`; this only reads the clock, runs the small
-        state machine and stores the result.
+    async def _expire(self, guild: int, now: float) -> None:
+        if now - self._last_sweep.get(guild, -86400) < 3600:
+            return
+        await self._connect(guild)
+        store = self._guild_storage(guild)
+        if store is None:
+            return
+        async with self._guild_db_lock(guild):
+            cancelled = await _finish_write(lambda: store.expire(guild, now))
+        for accounts in (self._author_presence, self._voice_presence, self._reactor_presence):
+            entries = accounts.get(guild, {})
+            for person in [p for p, (_, last) in entries.items() if last < now - ledger.RETENTION]:
+                del entries[person]
+        threads = self._thread_activity.get(guild, {})
+        for thread, rows in list(threads.items()):
+            for person in [p for p, (_, _, last) in rows.items() if last < now - ledger.RETENTION]:
+                del rows[person]
+            if not rows:
+                del threads[thread]
+        days = self._daily_activity.get(guild, {})
+        for day in list(days):
+            if day <= structure.day_bucket(now) - structure.RHYTHM_WINDOW_DAYS:
+                del days[day]
+        self._last_sweep[guild] = now
+        if cancelled:
+            raise asyncio.CancelledError
 
-        A rebirth is :meth:`_store_rebirth`'s: on disk first, in memory only once
-        the disk has it, so a failed write leaves both on the dead plant and the
-        next tick simply tries again.
-        """
+    async def _step(self, guild_id: int, now: float, target: observation.Clock | None) -> None:
         state = self._states[guild_id]
-        current = moisture.decay(state.moisture, now - state.last_update)
-
+        elapsed = target.elapsed - state.clock.sample if target and state.clock else now - state.last_update
+        current = moisture.decay(state.moisture, elapsed)
         if structure.is_dead(state.structure):
             dead_ticks = state.dead_ticks + 1
             if dead_ticks >= DEAD_PHASE_TICKS:
-                await self._store_rebirth(guild_id, structure.germinate_successor(state.structure), now)
-                await self._reclaim_after_reseed()
+                await self._store_rebirth(
+                    guild_id, structure.germinate_successor(state.structure), now, target, current
+                )
             else:
-                await self._store_tick(guild_id, state.structure, None, now, current, 0)
+                await self._store_tick(guild_id, state.structure, None, now, current, 0, target)
             return
 
         genome = structure.genome_from_seed(state.structure.seed)
@@ -2117,8 +2259,16 @@ class EpiphyteClient(discord.Client):
         # makes it independent of the four values above by construction. Its
         # table is still swept here, where every other per-tick sweep happens.
         await self._prune_voice_presence(guild_id, now)
-        grown = structure.grow(
-            state.structure, genome, current, 1, breadth, rhythm, reaction_warmth, thread_depth
+        grown = await asyncio.to_thread(
+            structure.grow,
+            state.structure,
+            genome,
+            current,
+            1,
+            breadth,
+            rhythm,
+            reaction_warmth,
+            thread_depth,
         )
         # The wood a ring will eventually be drawn from: `wood_lost` is the
         # dieback this very step performed, read off the two bodies rather than
@@ -2127,192 +2277,129 @@ class EpiphyteClient(discord.Client):
         # structure.rings()). Nothing read back from the year record ever
         # reaches growth.
         wood_lost = structure.dead_node_count(grown) - structure.dead_node_count(state.structure)
-        # _store_tick re-reads the latest sample after all awaited lookups.
-        # Growth and the annual record use the tick's original moisture.
-        await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost)
+        # Growth and the annual record use the same observed sample.
+        await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost, target)
+
+    def _eligible(self, guild: int, actor: discord.User | discord.Member | None) -> bool:
+        state = self._states.get(guild)
+        return bool(
+            identity.snowflake(guild)
+            and state
+            and state.channel_id
+            and not self._shut_down
+            and guild not in self._quarantined
+            and (not self._key or guild in self._boundaries)
+            and actor
+            and identity.snowflake(actor.id)
+            and actor.bot is False
+            and actor.system is False
+            and (not self.user or actor.id != self.user.id)
+        )
 
     async def on_message(self, message: discord.Message) -> None:
-        """Water the plant when a message arrives anywhere in a guild with a plant.
-
-        Ignores the bot's own messages, direct messages, and guilds that have not
-        yet germinated a plant (no ``/epiphyte-channel`` call). Once a plant
-        exists, every channel in the guild counts, not just the one the living
-        message is displayed in. Only the fact that a message arrived matters —
-        never its content. If the message landed in a thread, it also feeds
-        that thread's activity toward thread depth (see
-        :meth:`_record_thread_activity`) — a standard, non-privileged event
-        already covered by the same intents watering itself uses.
-        """
-        if message.author == self.user:
+        if (
+            message.guild is None
+            or not self._eligible(message.guild.id, message.author)
+            or message.webhook_id is not None
+            or message.application_id is not None
+            or message.type not in (discord.MessageType.default, discord.MessageType.reply)
+            or not identity.snowflake(message.id)
+        ):
             return
-        if message.guild is None:
-            return
-        state = self.state(message.guild.id)
-        if state is None or state.channel_id is None:
-            return
-        now = time.time()
-        await self.water_plant(message.guild.id, message.author.id, now)
-        if isinstance(message.channel, discord.Thread):
-            await self._record_thread_activity(
-                message.guild.id, message.channel.id, message.author.id, now, increment=True
-            )
+        thread = message.channel.id if isinstance(message.channel, discord.Thread) else None
+        await self.water_plant(
+            message.guild.id, message.author.id, time.time(), message=message.id, thread=thread
+        )
 
     async def on_thread_create(self, thread: discord.Thread) -> None:
-        """Register a new thread's creation instant and owner, feeding thread depth.
+        owner = thread.owner
+        if owner and self._eligible(thread.guild.id, owner) and owner.id == thread.owner_id:
+            await self._record_thread_activity(thread.guild.id, thread.id, owner.id, time.time(), False)
 
-        Threads are a standard, non-privileged gateway event — no new intent.
-        Recording the creation moment (rather than only the first tracked
-        message) anchors :data:`structure.THREAD_MIN_SPAN_SECONDS` to the
-        thread's actual lifespan: a thread that sits open and silent for a
-        while before anyone replies does not get a falsely short span just
-        because its first *message* landed late. The owner is recorded with
-        zero messages so far — see :func:`structure.thread_qualifies`, an
-        entry below :data:`structure.THREAD_MIN_MESSAGES_PER_PARTICIPANT`
-        never counts toward the participant bar on its own, so this alone can
-        never qualify a thread.
-        """
-        if thread.owner_id is None:
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        guild = payload.guild_id
+        if (
+            guild is None
+            or not self._eligible(guild, payload.member)
+            or payload.member is None
+            or payload.member.id != payload.user_id
+            or payload.member.guild.id != guild
+            or payload.message_author_id is None
+            or not identity.snowflake(payload.message_author_id)
+            or payload.user_id == payload.message_author_id
+            or not identity.snowflake(payload.message_id)
+        ):
             return
-        state = self.state(thread.guild.id)
-        if state is None or state.channel_id is None:
-            return
-        await self._record_thread_activity(
-            thread.guild.id, thread.id, thread.owner_id, time.time(), increment=False
-        )
+        await self._receive(guild, payload.user_id, time.time(), "reaction", payload.message_id)
 
     async def on_voice_state_update(
         self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
     ) -> None:
-        """Track who is audibly in which voice channel, feeding the root system.
-
-        Voice state updates are a standard, non-privileged gateway event, and
-        ``discord.Intents.default()`` already enables ``voice_states`` — like
-        every phase before it, this one adds no intent (see the class docstring).
-        The event carries its own member payload, so none of this needs the
-        privileged member cache either.
-
-        This fires for joins, leaves, moves *and* mute/deafen toggles, which is
-        exactly the set of changes that can make someone stop or start counting
-        (see :func:`structure.voice_is_audible`). Both the channel someone left
-        and the one they arrived in are settled *before* the change is applied,
-        so each stretch of time is credited at the headcount that actually held
-        during it. Someone who mutes themselves without moving therefore leaves
-        the session exactly as if they had disconnected, and rejoins it when they
-        unmute — it is the remaining audible headcount, not the number of people
-        connected, that decides whether the next stretch counts at all.
-        """
-        if member.bot:
+        guild = member.guild.id
+        if not self._eligible(guild, member):
             return
-        state = self.state(member.guild.id)
-        if state is None or state.channel_id is None:
+        afk = member.guild.afk_channel.id if member.guild.afk_channel else None
+        was = _audible_channel_id(before, afk)
+        channel = _audible_channel_id(after, afk)
+        if was == channel:
             return
-
-        afk_channel_id = member.guild.afk_channel.id if member.guild.afk_channel else None
-        was = _audible_channel_id(before, afk_channel_id)
-        now_in = _audible_channel_id(after, afk_channel_id)
-        if was == now_in:
-            return  # nothing that bears on this signal changed
-
-        now = time.time()
-        channels = self._voice_sessions.setdefault(member.guild.id, {})
-        if was is not None:
-            await self._settle_voice_channel(member.guild.id, was, now)
-            session = channels.get(was)
-            if session is not None:
-                session.audible.discard(member.id)
-                if not session.audible:
-                    del channels[was]
-        if now_in is not None:
-            await self._settle_voice_channel(member.guild.id, now_in, now)
-            channels.setdefault(now_in, VoiceSession(audible=set(), since=now)).audible.add(member.id)
-
-    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
-        """Credit a genuine reaction toward the guild's reaction-warmth reading.
-
-        Uses the raw event (rather than ``on_reaction_add``) so this fires even
-        for messages outside the client's cache, exactly like ``on_message``
-        needs no cache either. Reactions are a standard, non-privileged gateway
-        event — ``discord.Intents.default()`` already covers them, so this adds
-        no new intent. Ignores DMs, the bot's own reactions, guilds with no
-        plant yet, and — the anti-farming rule at the heart of this signal — a
-        message author reacting to their own message: ``message_author_id`` is
-        included on the raw payload for every ``REACTION_ADD``, so a
-        self-reaction is detected and excluded here before it ever reaches
-        :meth:`_water_reactor_presence`, rather than merely discounted.
-        """
-        if payload.guild_id is None:
-            return
-        if payload.user_id == (self.user.id if self.user else None):
-            return
-        if payload.message_author_id is None or payload.user_id == payload.message_author_id:
-            return
-        state = self.state(payload.guild_id)
-        if state is None or state.channel_id is None:
-            return
-        await self._water_reactor_presence(payload.guild_id, payload.user_id, time.time())
+        epoch = self._epochs.get(guild)
+        async with self._serial(guild):
+            if self._epochs.get(guild) is not epoch or self._shut_down:
+                return
+            now = time.time()
+            try:
+                if self._key and not await self._checkpoint_observation(guild, now):
+                    return
+            except BaseException:
+                self._voice_sessions.pop(guild, None)
+                raise
+            if self._epochs.get(guild) is not epoch:
+                return
+            person = self._person("voice", guild, member.id)
+            channels = self._voice_sessions.setdefault(guild, {})
+            old = next((c for c, s in channels.items() if person in s.audible), None)
+            if old == channel:
+                return
+            try:
+                if old is not None:
+                    await self._settle_voice_channel(guild, old, now)
+                    channels[old].audible.discard(person)
+                    if not channels[old].audible:
+                        del channels[old]
+                if channel is not None:
+                    await self._settle_voice_channel(guild, channel, now)
+                    clock = self._states[guild].clock
+                    cursor = clock.elapsed if clock else now
+                    channels.setdefault(channel, VoiceSession(set(), cursor)).audible.add(person)
+            except BaseException:
+                self._voice_sessions.pop(guild, None)
+                raise
 
     async def on_typing(
-        self,
-        channel: discord.abc.Messageable,
-        user: discord.User | discord.Member,
-        when: datetime.datetime,
+        self, channel: discord.abc.Messageable, user: discord.User | discord.Member, when: datetime.datetime
     ) -> None:
-        """Note that somebody is typing in this guild, so the air moves for a moment.
-
-        Typing is a standard, non-privileged gateway event — like every event
-        above it, ``discord.Intents.default()`` already covers it, so this phase
-        adds no intent either. It is also the highest-frequency event in the
-        whole bot, which is why the handler is a single dictionary write of one
-        float per guild: nothing accumulates, nothing is persisted, nothing is
-        pruned, and somebody typing all afternoon costs exactly the same memory
-        as somebody typing once. Deliberately: this is weather, and weather has
-        no ledger.
-
-        Guild-wide, like every other event here — ``CLAUDE.md``'s scope rule
-        holds for this too, plant-wide rather than channel-wide. The bound
-        channel is where the plant is shown, never a filter on what reaches it.
-
-        ``when`` is Discord's own timestamp for the event; a local clock read is
-        used instead, so this cannot disagree with the clock every render is
-        judged against by however far the two have drifted. The distinction is
-        seconds at most, but the whole effect is only ninety seconds long.
-        """
-        if user.bot:
-            return
         guild = getattr(channel, "guild", None)
-        if guild is None:
-            return
-        state = self.state(guild.id)
-        if state is None or state.channel_id is None:
-            return
-        self._typing[guild.id] = time.time()
-
-    # --- the metabolic tick --------------------------------------------------
+        if guild and self._eligible(guild.id, user):
+            self._typing[guild.id] = time.time()
 
     async def metabolic_tick(self) -> None:
-        """The plant's heartbeat: advance every plant one life-step and refresh it.
-
-        Runs at a fixed real interval while the bot is live. Each guild is handled
-        independently, so one unreachable channel never stops the others. Growth,
-        death and rebirth all flow through here, so the living message shows the
-        whole life cycle without any command.
-        """
+        """One scheduler. The bounded delivery workers never own this lock."""
         async with self._tick_lock:
-            now = time.time()
-            self._prune_watering_windows(now)
-            await self._settle_open_voice_sessions(now)
-            for guild_id, state in list(self._states.items()):
+            if self._online:
+                for g in self.guilds:
+                    self._visibility(g)
+            self._prune_watering_windows(time.time())
+            for guild, state in list(self._states.items()):
                 if self._shut_down:
-                    return  # shutting down: leave the remaining guilds for the next start
+                    return
                 if state.channel_id is None:
                     continue
                 try:
-                    await self.advance_life(guild_id, now)
-                    await self.refresh_channel_message(guild_id)
-                except Exception:  # noqa: BLE001 — one guild must not break the rest
-                    _log.exception("Metabolic tick failed for guild %s.", guild_id)
-
-    # --- the rotating presence -------------------------------------------------
+                    await self.advance_life(guild, time.time())
+                except Exception as error:  # noqa: BLE001 — isolate one guild
+                    _log.error("Observation failed for guild %s (%s).", guild, type(error).__name__)
+            self._retry_due()
 
     @tasks.loop(minutes=PRESENCE_ROTATE_MINUTES)
     async def _rotate_presence(self) -> None:
@@ -2369,6 +2456,9 @@ class EpiphyteClient(discord.Client):
         sweep guards itself the same way, but durably (see
         :meth:`_clear_guild_command_duplicates`).
         """
+        if self._shut_down:
+            return
+        self._observe_ready()
         if not self._rotate_presence.is_running():
             self._rotate_presence.start()
         await self._clear_guild_command_duplicates()
@@ -2392,79 +2482,14 @@ class EpiphyteClient(discord.Client):
         voice_activity: float = 0.0,
         rings: tuple[structure.Ring, ...] = (),
         wind: bool = False,
+        *,
+        key: bytes | None = None,
     ) -> bytes:
-        """Render the image the message currently calls for, off the event loop.
-
-        Normally that is the plant: ``moisture_value`` is the vitality that
-        modulates its look and ``voice_activity`` the guild's current voice
-        reading, which modulates its root system the same way; the genome is
-        recomputed from the seed so the render matches this individual. ``wind``
-        is whether somebody is typing at this moment (see :meth:`_wind`) — the
-        one argument that is not a reading of the server's life but of its
-        weather, and the only one that will be different a minute from now.
-
-        For the one day a year ``rings`` is non-empty (see
-        :meth:`_cross_section`) it is the trunk's cross-section instead — a
-        different picture from different inputs, not a variation on the plant.
-        The two are alternatives rather than layers, which is why this chooses
-        between two render functions rather than passing rings into one. Wind
-        does not reach the cross-section, and could not mean anything there:
-        wind moves a standing plant, and a cross-section is not one.
-        """
-        if rings:
-            buffer = await asyncio.to_thread(render.render_rings, rings, plant.seed)
-        else:
-            genome = structure.genome_from_seed(plant.seed)
-            buffer = await asyncio.to_thread(
-                render.render, plant, moisture_value, genome, voice_activity, wind
-            )
-        return buffer.getvalue()
-
-    def _embed_for(
-        self, state: storage.GuildState, now: float, rings: tuple[structure.Ring, ...] = ()
-    ) -> discord.Embed:
-        """Build the living message's embed from a guild's state as of ``now``."""
-        return build_plant_embed(_moisture_now(state, now), state.structure, rings)
-
-    async def _mark_channel_unreachable(self, state: storage.GuildState) -> None:
-        """Record that the living message currently cannot be delivered, if not already.
-
-        Shared by both causes the living-message I/O can hit: the bound channel
-        no longer resolves at all (deleted, or the bot lost access to it), and
-        the channel resolves fine but the bot lacks permission to post there
-        (``discord.Forbidden`` on the send/edit itself). Both are surfaced through
-        this one timestamp; :meth:`_channel_trouble_message` re-derives which of
-        the two currently applies for /plant's wording rather than this storing
-        that distinction, so no schema change is needed for it. Re-reads the
-        guild's current cached state by id rather than trusting the caller's own
-        copy, since a concurrent watering may have updated it in the meantime
-        (network I/O and rendering both happen before this is called).
-
-        Logs exactly once per outage, on the transition from deliverable to not,
-        by guild id only: the tick retries every hour, and a channel the bot was
-        locked out of may stay that way for weeks, so a line per attempt would
-        bury everything else in the log. The timestamp is persisted, so a restart
-        during an outage does not log it again either.
-        """
-        current = self._states.get(state.guild_id)
-        if current is not None and current.channel_unreachable_since is None:
-            _log.warning(
-                "Living message for guild %s can no longer be delivered; retrying quietly each tick.",
-                state.guild_id,
-            )
-            await self._store(replace(current, channel_unreachable_since=time.time()))
-
-    async def _mark_channel_reachable(self, state: storage.GuildState) -> None:
-        """Clear the unreachable timestamp once delivery is confirmed working again.
-
-        Only writes if it was actually set, so a healthy channel costs no extra
-        write on every tick. See :meth:`_mark_channel_unreachable` for why this
-        re-reads the current cached state rather than trusting ``state`` as passed.
-        """
-        current = self._states.get(state.guild_id)
-        if current is not None and current.channel_unreachable_since is not None:
-            _log.info("Living message for guild %s is deliverable again.", state.guild_id)
-            await self._store(replace(current, channel_unreachable_since=None))
+        args = plant, moisture_value, voice_activity, rings, wind
+        if key is None:
+            async with self._descriptions:
+                key = await asyncio.to_thread(flow.fingerprint, *args)
+        return await self._cache.get(key, lambda: flow.paint(*args))
 
     async def _channel_trouble_message(self, channel_id: int) -> str:
         """Explain, for /plant, why the living message currently isn't showing.
@@ -2499,110 +2524,289 @@ class EpiphyteClient(discord.Client):
             "again to move it somewhere it can post."
         )
 
-    async def refresh_channel_message(self, guild_id: int) -> None:
-        """Edit the living plant message in place, posting it if it is missing.
+    def _lane(self, guild: int) -> asyncio.Lock:
+        return self._lanes.setdefault(guild, asyncio.Lock())
 
-        Renders the guild's current structure and edits the tracked message; if
-        that message was deleted (or none has been posted yet) a fresh one is
-        posted and its id stored. Called by the tick and after a channel is bound.
-        Holds the guild's :meth:`_message_lock` for its whole body, so it can
-        never race a concurrent :meth:`reanchor_channel_message` into posting twice.
-        Records when the living message first becomes undeliverable — the bound
-        channel no longer resolves, or it resolves but posting there is
-        ``discord.Forbidden`` — and clears that record once delivery succeeds
-        again; growth itself is unaffected either way.
-        """
-        async with self._message_lock(guild_id):
-            state = self._states.get(guild_id)
-            if state is None or state.channel_id is None:
+    async def _route(self, state: storage.GuildState, receipt: ledger.Receipt) -> None:
+        guild = state.guild_id
+        self._ensure_writable(guild)
+        await self._connect(guild)
+        async with self._message_lock(guild):
+            store = self._guild_storage(guild)
+            cancelled = False
+            if store is not None:
+                async with self._guild_db_lock(guild):
+                    cancelled = await _finish_write(lambda: store.route(state, receipt))
+            elif self._shut_down:
                 return
-            channel = await self._text_channel(state.channel_id)
-            if channel is None:
-                await self._mark_channel_unreachable(state)
-                return  # channel unreachable right now; the next tick will retry
-            now = time.time()
-            rings = self._cross_section(guild_id, now)
-            png = await self._render_bytes(
-                state.structure,
-                _moisture_now(state, now),
-                self._voice_activity(guild_id, now),
-                rings,
-                self._wind(guild_id, now),
+            self._states[guild] = replace(
+                self._states[guild],
+                channel_id=state.channel_id,
+                message_id=state.message_id,
+                channel_unreachable_since=state.channel_unreachable_since,
             )
-            embed = self._embed_for(state, now, rings)
+            self._receipts[guild] = receipt
+            if cancelled:
+                raise asyncio.CancelledError
 
-            if state.message_id is not None:
-                try:
-                    await channel.get_partial_message(state.message_id).edit(
-                        embed=embed,
-                        attachments=[_plant_file(png, state.structure, _moisture_now(state, now), rings)],
-                    )
-                    await self._mark_channel_reachable(state)
-                    return
-                except discord.NotFound:
-                    pass  # the message is gone — fall through and post a fresh one
-                except discord.Forbidden:
-                    await self._mark_channel_unreachable(state)
-                    return
-                except discord.HTTPException:
-                    _log.exception("Failed to edit the living message for guild %s.", guild_id)
-                    return
+    def _request(self, guild: int, *, reconcile: bool = False) -> None:
+        if guild not in self._states or self._shut_down:
+            return
+        if reconcile:
+            self._verify.add(guild)
+            self._retries.pop(guild, None)
+        if guild in self._retries:
+            return
+        if not self._outbox.offer(guild):
+            self._dirty.setdefault(guild, None)
 
-            try:
-                message = await channel.send(
-                    embed=embed, file=_plant_file(png, state.structure, _moisture_now(state, now), rings)
-                )
-            except discord.Forbidden:
-                await self._mark_channel_unreachable(state)
-                return
-            except discord.HTTPException:
-                _log.exception("Failed to post the living message for guild %s.", guild_id)
-                return
-            await self._mark_channel_reachable(state)
-            await self._store(replace(self._states[guild_id], message_id=message.id))
+    def _retry_due(self) -> None:
+        for guild, (deadline, _) in list(self._retries.items()):
+            if deadline <= time.monotonic() and guild in self._boundaries:
+                self._dirty.setdefault(guild, None)
+        self._refill()
+
+    def _refill(self) -> None:
+        for _ in range(len(self._dirty)):
+            if len(self._outbox.queue) >= flow.QUEUE or self._shut_down:
+                break
+            guild, _ = self._dirty.popitem(last=False)
+            if guild not in self._boundaries and self._key:
+                continue
+            if not self._outbox.offer(guild):
+                self._dirty[guild] = None
+
+    def _backoff(self, guild: int) -> None:
+        count = min(self._retries.get(guild, (0, 0))[1] + 1, 8)
+        self._retries[guild] = time.monotonic() + min(86400, 900 * 2 ** (count - 1)), count
+        self._dirty.pop(guild, None)
+
+    async def _deliver(self, guild: int) -> None:
+        try:
+            async with asyncio.timeout(90):
+                await self.refresh_channel_message(guild)
+        except Exception as error:  # noqa: BLE001 — isolate one destination
+            self._backoff(guild)
+            _log.warning("Delivery deferred in guild %s (%s).", guild, type(error).__name__)
+        finally:
+            asyncio.get_running_loop().call_soon(self._refill)
+
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if payload.guild_id is not None:
+            self._deleted(payload.guild_id, payload.channel_id, {payload.message_id})
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        if payload.guild_id is not None:
+            self._deleted(payload.guild_id, payload.channel_id, payload.message_ids)
+
+    def _deleted(self, guild: int, channel: int, ids: set[int]) -> None:
+        state = self._states.get(guild)
+        if state and state.channel_id == channel and state.message_id in ids:
+            self._removed[guild] = state.message_id
+            self._request(guild, reconcile=True)
+
+    async def on_guild_channel_update(
+        self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel
+    ) -> None:
+        self._visibility(after.guild)
+        state = self._states.get(after.guild.id)
+        if state and state.channel_id == after.id:
+            self._request(after.guild.id, reconcile=True)
+
+    async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
+        self._visibility(channel.guild)
+
+    async def on_guild_role_update(self, before: discord.Role, after: discord.Role) -> None:
+        self._visibility(after.guild)
+
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        await self.on_guild_channel_update(channel, channel)
+
+    async def _failed(self, state: storage.GuildState, *, unreachable: bool = False) -> None:
+        guild = state.guild_id
+        self._backoff(guild)
+        old = self._receipts.get(guild)
+        receipt = old if old and old.status == "creating" else ledger.Receipt("failed")
+        if unreachable and state.channel_unreachable_since is None:
+            _log.warning("Living message unreachable for guild %s. Backing off.", guild)
+            state = replace(state, channel_unreachable_since=time.time())
+        if old != receipt or state.channel_unreachable_since != self._states[guild].channel_unreachable_since:
+            await self._route(state, receipt)
+
+    async def refresh_channel_message(self, guild_id: int) -> None:
+        await self._publish(guild_id, False)
 
     async def reanchor_channel_message(self, guild_id: int) -> None:
-        """Move the living message back to the bottom of the channel.
+        await self._publish(guild_id, True)
 
-        Best-effort deletes the current living message and posts a fresh one, so a
-        plant that has scrolled out of view returns to where people are talking.
-        Shares :meth:`refresh_channel_message`'s per-guild lock, so the two can
-        never both find no tracked message and each post their own. Records or
-        clears the unreachable-channel timestamp for exactly the same two causes
-        as its sibling (see :meth:`_mark_channel_unreachable`).
-        """
-        async with self._message_lock(guild_id):
-            state = self._states.get(guild_id)
-            if state is None or state.channel_id is None:
+    async def _publish(self, guild: int, reanchor: bool) -> None:
+        async with self._lane(guild), self._slots:
+            state = self._states.get(guild)
+            if not state or not state.channel_id or self._shut_down:
                 return
-            channel = await self._text_channel(state.channel_id)
-            if channel is None:
-                await self._mark_channel_unreachable(state)
-                return
-            if state.message_id is not None:
-                await self._delete_message(channel, state.message_id)
-            now = time.time()
-            rings = self._cross_section(guild_id, now)
-            png = await self._render_bytes(
-                state.structure,
-                _moisture_now(state, now),
-                self._voice_activity(guild_id, now),
-                rings,
-                self._wind(guild_id, now),
-            )
             try:
-                message = await channel.send(
-                    embed=self._embed_for(state, now, rings),
-                    file=_plant_file(png, state.structure, _moisture_now(state, now), rings),
-                )
+                channel = await self._text_channel(state.channel_id)
+                if channel is None:
+                    await self._failed(state, unreachable=True)
+                    return
+                await self._send_current(guild, channel, reanchor)
             except discord.Forbidden:
-                await self._mark_channel_unreachable(state)
-                return
+                latest = self._states[guild]
+                if self._receipts.get(guild) == ledger.Receipt("creating"):
+                    await self._route(latest, ledger.Receipt("failed"))
+                await self._failed(latest, unreachable=True)
+            except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
+                # A server error or a lost response leaves the preflight marker in place.
+                if isinstance(exc, discord.HTTPException) and 400 <= exc.status < 500:
+                    latest = self._states[guild]
+                    await self._route(latest, ledger.Receipt("failed"))
+                self._backoff(guild)
+                _log.warning("Discord delivery deferred for guild %s (%s).", guild, type(exc).__name__)
+
+    async def _find_post(self, channel: discord.TextChannel) -> int | None:
+        if self.user is None:
+            return None
+        found = [
+            m.id
+            async for m in channel.history(limit=50)
+            if m.author.id == self.user.id
+            and len(m.attachments) == 1
+            and m.attachments[0].filename == PLANT_IMAGE_FILENAME
+        ]
+        return found[0] if len(found) == 1 else None
+
+    async def _send_current(self, guild: int, channel: discord.TextChannel, reanchor: bool) -> None:
+        state = self._states[guild]
+        previous = self._receipts.get(guild, ledger.Receipt("missing"))
+        verify = guild in self._verify
+        self._verify.discard(guild)
+        if previous.status == "creating":
+            try:
+                found = await self._find_post(channel)
             except discord.HTTPException:
-                _log.exception("Failed to re-anchor the living message for guild %s.", guild_id)
+                # A failed history lookup says nothing about the previous POST.
+                self._backoff(guild)
                 return
-            await self._mark_channel_reachable(state)
-            await self._store(replace(self._states[guild_id], message_id=message.id))
+            if found is None:
+                self._backoff(guild)
+                _log.warning("Check the uncertain post in guild %s before rebinding.", guild)
+                return
+            state = replace(state, message_id=found)
+            previous = ledger.Receipt("editing")
+            await self._route(state, previous)
+        if state.message_id and self._removed.pop(guild, None) == state.message_id:
+            state = replace(state, message_id=None)
+        if state.message_id is not None and reanchor:
+            with contextlib.suppress(discord.NotFound):
+                await channel.get_partial_message(state.message_id).delete()
+            state = replace(state, message_id=None)
+        if not state.message_id and self._states[guild].message_id:
+            previous = ledger.Receipt("missing")
+            await self._route(state, previous)
+        now = time.time()
+        force_edit = False
+        if (
+            state.message_id
+            and previous.status == "sent"
+            and (verify or not 0 <= now - (previous.confirmed or 0) < flow.VERIFY_INTERVAL)
+        ):
+            try:
+                actual = await channel.fetch_message(state.message_id)
+                if self.user is None or actual.author.id != self.user.id:
+                    await self._failed(state, unreachable=True)
+                    return
+                if (
+                    len(actual.attachments) != 1
+                    or actual.attachments[0].filename != PLANT_IMAGE_FILENAME
+                    or flow.digest(actual.attachments[0].description) != previous.alt
+                ):
+                    previous = ledger.Receipt("editing")
+                else:
+                    previous = replace(previous, confirmed=now)
+                    await self._route(state, previous)
+            except discord.NotFound:
+                state = replace(state, message_id=None)
+                previous = ledger.Receipt("missing")
+                await self._route(state, previous)
+            except discord.Forbidden:
+                # No Read Message History permission. An edit probes the existing target.
+                force_edit = True
+        state = self._states[guild]
+        now = time.time()
+        water = self._display(state, now)
+        plant = state.structure
+        rings = self._cross_section(guild, now)
+        roots = self._voice_activity(guild, now)
+        wind = self._wind(guild, now)
+
+        def describe() -> tuple[bytes, discord.Embed, str]:
+            return (
+                flow.fingerprint(plant, water, roots, rings, wind),
+                build_plant_embed(water, plant, rings),
+                presentation.alt_text(plant, water, rings),
+            )
+
+        image, embed, description = await asyncio.to_thread(describe)
+        alt = flow.digest(description)
+        panel = flow.digest(("panel/v1", embed.to_dict(), PLANT_IMAGE_FILENAME))
+        confirmed = previous.status == "sent" and state.message_id is not None
+        content = previous.content
+        png = None
+        if not confirmed or image != previous.image or alt != previous.alt:
+            png = await self._render_bytes(plant, water, roots, rings, wind, key=image)
+            content = hashlib.sha256(png).digest()
+        latest = self._states[guild]
+        if (
+            latest.structure is not plant
+            or latest.last_update != state.last_update
+            or latest.moisture != state.moisture
+            or self._shut_down
+        ):
+            self._request(guild)
+            return
+        same = confirmed and content == previous.content and alt == previous.alt
+        receipt = ledger.Receipt("sent", image, content, panel, alt, now)
+        if state.message_id is not None and (force_edit or not same or panel != previous.panel):
+            await self._route(state, ledger.Receipt("editing"))
+            try:
+                partial = channel.get_partial_message(state.message_id)
+                if same:
+                    await partial.edit(embed=embed)
+                else:
+                    assert png is not None
+                    await partial.edit(
+                        embed=embed,
+                        attachments=[
+                            discord.File(
+                                io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description
+                            )
+                        ],
+                    )
+            except discord.NotFound:
+                state = replace(state, message_id=None)
+                await self._route(state, ledger.Receipt("missing"))
+        elif same and not force_edit:
+            self._retries.pop(guild, None)
+            if image != previous.image:
+                await self._route(state, replace(previous, image=image))
+            return
+        if state.message_id is None:
+            if png is None:
+                png = await self._render_bytes(plant, water, roots, rings, wind, key=image)
+                receipt = replace(receipt, content=hashlib.sha256(png).digest())
+            await self._route(state, ledger.Receipt("creating"))
+            message = await channel.send(
+                embed=embed,
+                nonce=secrets.randbits(63),
+                file=discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description),
+            )
+            state = replace(state, message_id=message.id)
+        if state.channel_id and state.channel_unreachable_since is not None:
+            _log.info("Living message for guild %s is deliverable again.", guild)
+        await self._route(
+            replace(state, channel_unreachable_since=None), replace(receipt, confirmed=time.time())
+        )
+        self._retries.pop(guild, None)
 
     def living_message_needs_reanchor(self, state: storage.GuildState) -> bool:
         """True if the living message is missing or has newer messages below it."""
@@ -2714,8 +2918,9 @@ async def plant(interaction: discord.Interaction) -> None:
         return
 
     await interaction.response.defer(ephemeral=True, thinking=True)
+    state = client.state(guild_id) or state
     now = time.time()
-    display_moisture = _moisture_now(state, now)
+    display_moisture = client._display(state, now)
     # Deliberately the same cross-section reading the living message uses: on the
     # one day a year the record is on show, a snapshot that quietly showed the
     # plant instead would have the two surfaces disagreeing about what the server
@@ -2736,7 +2941,7 @@ async def plant(interaction: discord.Interaction) -> None:
         author_id=interaction.user.id,
     )
     content: str = discord.utils.MISSING  # a follow-up takes no content=None
-    if state.channel_unreachable_since is not None:
+    if state.channel_id and state.channel_unreachable_since is not None:
         content = await client._channel_trouble_message(state.channel_id)
     try:
         view.message = await interaction.followup.send(
@@ -2868,8 +3073,8 @@ class ConfirmGerminationView(discord.ui.View):
         await interaction.response.edit_message(
             content=(
                 f"{greeting}\n\n"
-                f"It lives in {self._channel.mention} from now on. Activity anywhere in "
-                "this server waters it, and it will grow there on its own over time."
+                f"It lives in {self._channel.mention} from now on. Messages from people in visible "
+                "channels water it, and it will grow there on its own over time."
                 + (f"\n\n{warning}" if warning else "")
             ),
             view=None,
@@ -2910,16 +3115,15 @@ async def epiphyte_channel(
         view = ConfirmGerminationView(guild_id, channel, interaction.user.id)
         await interaction.response.send_message(
             "🌱 This server doesn't have a plant yet. Starting one here creates "
-            "**one permanent plant tied to this server's id** — every message sent "
-            "anywhere in the server waters it, and it grows into a shape drawn from "
+            "**one permanent plant tied to this server's id**. Eligible messages from people "
+            "in visible channels water it. Activity uses short-lived pseudonymous records. "
+            "The plant grows into a shape drawn from "
             "its own history over time. The bot keeps earlier plants, their portraits, "
             "yearly rings and major life events with this server.\n\n"
             "Kicking the bot and re-inviting it later does **not** reset it: the "
             "state lives independently of the bot's membership, so the plant just "
             "picks up where it left off. There is deliberately no delete or reset "
-            "command.\n\n"
-            + (f"{warning}\n\n" if warning else "")
-            + f"Plant it in {channel.mention}?",
+            "command.\n\n" + (f"{warning}\n\n" if warning else "") + f"Plant it in {channel.mention}?",
             view=view,
             ephemeral=True,
         )
@@ -2927,25 +3131,29 @@ async def epiphyte_channel(
         return
 
     previous = client.state(guild_id)
-    await client.set_channel(guild_id, channel.id)
+    waiting = (
+        client._lane(guild_id).locked()
+        or client._message_lock(guild_id).locked()
+        or client._guild_db_lock(guild_id).locked()
+        or (previous and previous.channel_id != channel.id and previous.message_id is not None)
+    )
+    if waiting:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+    await client.set_channel(guild_id, channel.id, clean_up=True)
     try:
         warning = permission_warning(channel)
-        await interaction.response.send_message(
-            f"🌱 The plant now lives in {channel.mention}. Activity anywhere in this "
-            "server waters it, and it will grow there on its own over time."
-            + (f"\n\n{warning}" if warning else ""),
-            ephemeral=True,
+        confirmation = (
+            f"🌱 The plant now lives in {channel.mention}. Messages from people in visible "
+            "channels water it, and it will grow there on its own over time."
+            + (f"\n\n{warning}" if warning else "")
         )
+        if waiting:
+            await interaction.followup.send(confirmation, ephemeral=True)
+        else:
+            await interaction.response.send_message(confirmation, ephemeral=True)
     except (discord.Forbidden, discord.HTTPException):
         _log.exception("Failed to confirm channel binding for guild %s.", guild_id)
 
-    # If the plant moved channels, remove the stale living message it left behind.
-    if (
-        previous is not None
-        and previous.message_id is not None
-        and previous.channel_id not in (None, channel.id)
-    ):
-        await client._remove_stale_message(previous.channel_id, previous.message_id)
     # Post (or refresh) the living message in the now-current channel.
     await client.refresh_channel_message(guild_id)
 
@@ -2968,6 +3176,21 @@ async def help_command(interaction: discord.Interaction) -> None:
         _log.exception("Failed to send the /help embed for guild %s.", guild_id)
 
 
+def _private_errors(record: logging.LogRecord) -> bool:
+    """Keep exception kinds in service logs without raw REST responses or event details."""
+    if record.exc_info:
+        _, error, tb = record.exc_info
+        record.msg = f"{record.msg} ({type(error).__name__})"
+        frames = []
+        while tb:
+            frame = tb.tb_frame
+            frames.append(f"  {frame.f_globals.get('__name__')}.{frame.f_code.co_name}, line {tb.tb_lineno}")
+            tb = tb.tb_next
+        record.exc_info = None
+        record.exc_text = "\n".join(["Traceback (most recent call last)",*frames]) if frames else None
+    return True
+
+
 def _configure_logging() -> None:
     """Set up logging the way ``discord.Client.run`` would, plus this bot's own logger.
 
@@ -2980,6 +3203,8 @@ def _configure_logging() -> None:
         for handler in logging.getLogger("discord").handlers:
             if not isinstance(handler, logging.NullHandler):
                 _log.addHandler(handler)
+    for handler in _log.handlers:
+        handler.addFilter(_private_errors)
     _log.setLevel(logging.INFO)
     _log.propagate = False
 

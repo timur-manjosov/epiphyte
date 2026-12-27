@@ -20,7 +20,7 @@ import moisture
 import render
 import storage
 import structure
-from test_persistence import _captured, _restore, _stored_bodies
+from test_persistence import _captured, _restore, _stored_bodies, beat, commission, prime
 
 NOW = 1_782_864_000.0
 
@@ -54,7 +54,7 @@ def test_preflight_backup_origin_and_restart(tmp_path, fixture, count, bad):
     recovered = backup.backup(path, tmp_path / "restored.db")
     assert baseline.verify(recovered) == (count, bad)
     client = bot.EpiphyteClient()
-    client._open_storage(str(recovered))
+    client._open_storage(commission(str(recovered)))
     assert len(client._states) == count and len(client._quarantined) == bad
     asyncio.run(client._close_storage())
 
@@ -64,7 +64,8 @@ def test_lossless_portrait_of_host_and_original_sprout(tmp_path):
     original = _stored_bodies(path)
     with closing(storage.Storage(path)) as store:
         for i in range(10):
-            store.upsert_voice_presence(1002, 8123400 + i, 0.85, NOW)
+            with store._connection as db:
+                db.execute("INSERT INTO voice_presence VALUES(?,?,?,?)", (1002, 8123400 + i, 0.85, NOW))
         store.capture_baseline(NOW)
         for guild, raw, parameters, png in store._connection.execute(
             "SELECT guild_id, structure, parameters, png FROM plant_portrait ORDER BY guild_id"
@@ -291,7 +292,7 @@ def test_predecessor_cannot_change_under_its_portrait(tmp_path, monkeypatch, fai
 def test_cancelled_rebirth_publishes_worker_commit_before_unlock(tmp_path, monkeypatch):
     path = _captured("current_01ac108.sql", tmp_path)
     client = bot.EpiphyteClient()
-    client._open_storage(path)
+    client._open_storage(commission(path))
     store = client._guild_storage(1003)
     real = store.rebirth
     entered, release = threading.Event(), threading.Event()
@@ -304,7 +305,7 @@ def test_cancelled_rebirth_publishes_worker_commit_before_unlock(tmp_path, monke
     monkeypatch.setattr(store, "rebirth", wait)
 
     async def scenario():
-        task = asyncio.create_task(client.advance_life(1003, NOW))
+        task = asyncio.create_task(beat(client, 1003, NOW))
         assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
         await asyncio.sleep(0)
@@ -355,12 +356,13 @@ def test_backup_cannot_replace_the_databases_own_sidecars(tmp_path):
 
 def test_later_sample_never_becomes_a_fictitious_observation_time(tmp_path):
     client = bot.EpiphyteClient()
-    client._open_storage(_captured("current_01ac108.sql", tmp_path))
+    path = _captured("current_01ac108.sql", tmp_path)
+    with closing(storage.Storage(path)) as offline:
+        offline.save(replace(offline.load_all()[1003], last_update=NOW + 90))
+    client._open_storage(commission(path))
     guild = 1003
     store = client._guild_storage(guild)
-    later = replace(client.state(guild), last_update=NOW + 90)
-    asyncio.run(client._store(later))
-    asyncio.run(client.advance_life(guild, NOW))
+    asyncio.run(beat(client, guild, NOW))
     assert client.state(guild) == store.load_all()[guild]
     assert client.state(guild).last_update == NOW + 90
     db = store._connection
@@ -378,17 +380,20 @@ def test_later_sample_never_becomes_a_fictitious_observation_time(tmp_path):
 
 def test_failed_dead_phase_countdown_cannot_hasten_succession(tmp_path):
     client = bot.EpiphyteClient()
-    client._open_storage(_captured("current_01ac108.sql", tmp_path))
+    path = _captured("current_01ac108.sql", tmp_path)
+    with closing(storage.Storage(path)) as offline:
+        offline.save(replace(offline.load_all()[1003], dead_ticks=1))
+    client._open_storage(commission(path))
     store = client._guild_storage(1003)
-    state = replace(client.state(1003), dead_ticks=1)
-    asyncio.run(client._store(state))
+    prime(client, 1003, NOW)
+    state = client.state(1003)
     store._connection.execute("""CREATE TEMP TRIGGER fail BEFORE UPDATE ON plant_state
                                  BEGIN SELECT RAISE(ABORT,'stop'); END""")
     with pytest.raises(sqlite3.IntegrityError):
-        asyncio.run(client.advance_life(1003, NOW))
+        asyncio.run(beat(client, 1003, NOW))
     assert state == client.state(1003) == store.load_all()[1003]
     store._connection.execute("DROP TRIGGER fail")
-    asyncio.run(client.advance_life(1003, NOW + 60))
+    asyncio.run(beat(client, 1003, NOW + 60))
     assert client.state(1003).dead_ticks == 2
     assert len(_events(store, 1003)) == 1
     asyncio.run(client._close_storage())

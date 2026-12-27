@@ -37,14 +37,18 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import bot  # noqa: E402
+import flow  # noqa: E402
+import identity  # noqa: E402
+import observation  # noqa: E402
 import render  # noqa: E402
 import storage  # noqa: E402
 import structure  # noqa: E402
@@ -85,22 +89,26 @@ def _timed(fn: Any, repeat: int) -> float:
 
 
 def by_size() -> list[dict[str, Any]]:
-    """Per-size cost of the four O(body) operations."""
+    """Measure validation, digest, growth, codec and drawing at each body size."""
     rows = []
     for size in SIZES:
         plant = plant_of_size(size)
         genome = structure.genome_from_seed(plant.seed)
         blob = json.dumps(structure.serialize(plant))
         repeat = 5 if size < 20000 else 2
-        rows.append({
-            "nodes": len(plant.nodes),
-            "ticks": plant.step_count,
-            "blob_mb": round(len(blob) / 1e6, 2),
-            "grow_ms": _timed(lambda p=plant, g=genome: structure.grow(p, g, 0.7, 1), repeat),
-            "serialize_ms": _timed(lambda p=plant: json.dumps(structure.serialize(p)), repeat),
-            "deserialize_ms": _timed(lambda b=blob: structure.deserialize(json.loads(b)), repeat),
-            "render_ms": _timed(lambda p=plant, g=genome: render.render(p, 0.7, g, 0.0, False), repeat),
-        })
+        rows.append(
+            {
+                "nodes": len(plant.nodes),
+                "ticks": plant.step_count,
+                "blob_mb": round(len(blob) / 1e6, 2),
+                "grow_ms": _timed(lambda p=plant, g=genome: structure.grow(p, g, 0.7, 1), repeat),
+                "validation_ms": _timed(lambda p=plant: structure.validate(p), repeat),
+                "fingerprint_ms": _timed(lambda p=plant: flow.fingerprint(p, 0.7, 0.0, (), False), repeat),
+                "serialize_ms": _timed(lambda p=plant: json.dumps(structure.serialize(p)), repeat),
+                "deserialize_ms": _timed(lambda b=blob: structure.deserialize(json.loads(b)), repeat),
+                "render_ms": _timed(lambda p=plant, g=genome: render.render(p, 0.7, g, 0.0, False), repeat),
+            }
+        )
         print(f"  size {rows[-1]}", flush=True)
     return rows
 
@@ -120,7 +128,8 @@ class _CountingStorage(storage.Storage):
                 return getattr(raw, name)
 
             def __enter__(self) -> Any:  # ``with connection:`` transactions
-                return raw.__enter__()
+                raw.__enter__()
+                return self
 
             def __exit__(self, *exc: Any) -> Any:
                 _CountingStorage.commits += 1
@@ -159,6 +168,10 @@ def _client_with(db_path: str, node_counts: tuple[int, ...]) -> tuple[bot.Epiphy
         state = storage.GuildState(index, plant, 0.6, now, 100 + index, 200 + index)
         client._states[index] = state
         client._storage.save(state)
+    client._storage.capture_baseline(now)
+    client._storage.commission(identity.read_key())
+    client._storage.close()
+    client._open_storage(db_path)
     return client, channel
 
 
@@ -170,15 +183,28 @@ def _api_calls(channel: MagicMock) -> int:
 
 def tick_and_message(workdir: str) -> dict[str, Any]:
     """One metabolic tick over the production distribution, and one watering."""
-    storage_cls = storage.Storage
-    storage.Storage = _CountingStorage  # type: ignore[misc]
-    try:
+    with patch.object(storage, "Storage", _CountingStorage):
         client, channel = _client_with(os.path.join(workdir, "tick.db"), PRODUCTION_NODES)
+        # Synthetic last minute before an observed tick. Exclude preparation and delivery.
+        now = time.time()
+        for guild, state in client._states.items():
+            clock = observation.Clock(now, 3540)
+            store = client._guild_storage(guild)
+            assert store is not None
+            with store._connection as db:
+                db.execute("UPDATE observation SET wall=?,elapsed=3540 WHERE guild_id=?", (now, guild))
+            client._states[guild] = replace(state, clock=clock)
+            client._boundaries[guild] = observation.Boundary(now - 60, time.monotonic() - 60)
+            client._last_sweep[guild] = now
+        requests: list[int] = []
         _CountingStorage.statements = 0
         _CountingStorage.commits = 0
         start = time.perf_counter()
-        asyncio.run(client.metabolic_tick())
+        with patch.object(client, "_request", requests.append):
+            asyncio.run(client.metabolic_tick())
         tick_s = time.perf_counter() - start
+        assert len(requests) == len(PRODUCTION_NODES)
+        assert all(state.clock and state.clock.ticks == 1 for state in client._states.values())
         tick = {
             "guilds": len(PRODUCTION_NODES),
             "wall_ms": round(tick_s * 1000, 1),
@@ -188,14 +214,12 @@ def tick_and_message(workdir: str) -> dict[str, Any]:
         }
         _CountingStorage.statements = 0
         _CountingStorage.commits = 0
-        asyncio.run(client.water_plant(5, 4242, time.time()))
+        asyncio.run(client.water_plant(5, 4242, time.time(), message=55))
         message = {"db_statements": _CountingStorage.statements, "db_commits": _CountingStorage.commits}
         for guild_storage in client._guild_storages.values():
             guild_storage.close()
         if client._storage is not None:
             client._storage.close()
-    finally:
-        storage.Storage = storage_cls  # type: ignore[misc]
     return {"tick": tick, "message": message}
 
 
@@ -228,6 +252,8 @@ def plant_command(workdir: str, repeat: int = 15) -> dict[str, Any]:
         end = time.perf_counter()
         acks.append(marks["ack"] - start)
         dones.append(end - start)
+    assert client._storage is not None
+    client._storage.close()
     return {"nodes": max(PRODUCTION_NODES), "ack": _percentiles(acks), "done": _percentiles(dones)}
 
 
@@ -270,7 +296,7 @@ def rss_kb():
 before = rss_kb()
 start = time.perf_counter()
 s = storage.Storage({db!r})
-loaded = (s.load_all(), s.load_all_author_presence(), s.load_all_daily_activity(),
+loaded = (s.start(bytes(range(32))), s.load_all_author_presence(), s.load_all_daily_activity(),
           s.load_all_reactor_presence(), s.load_all_thread_activity(),
           s.load_all_voice_presence(), s.load_all_yearly_rings())
 elapsed = time.perf_counter() - start
@@ -309,6 +335,10 @@ def main() -> None:
         ),
     }
     with tempfile.TemporaryDirectory() as workdir:
+        key = Path(workdir) / "bench.key"
+        key.touch(mode=0o600)
+        key.write_bytes(bytes(range(32)))  # synthetic only
+        os.environ[identity.KEY_ENV] = str(key)
         print("by_size", flush=True)
         results["by_size"] = by_size()
         print("tick/message", flush=True)
