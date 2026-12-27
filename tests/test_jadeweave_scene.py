@@ -11,7 +11,7 @@ from PIL import Image, ImageChops
 
 import render
 import structure as s
-from jadeweave import SIZE, anatomy, leaves, material, organs, portrait
+from jadeweave import SIZE, anatomy, foliage, leaves, material, organs, portrait
 
 SEED = 0x5A5A1234ABCD0F0F
 
@@ -216,3 +216,22 @@ def test_packed_local_palette_is_exact_including_faint_alpha():
     assert list(rgba.get_flattened_data()) == [
         (*[round(0.79 * c) for c in dye], a) for dye, a in zip(colours, alpha, strict=True)
     ]
+
+
+def test_tight_leaf_patches_keep_every_visible_sample(monkeypatch):
+    p = plant(96)
+    (layer,), _ = scene(p)
+    fan = [leaves.blade(layer, p.active_tips[0], k, 1, 0) for k in range(len(leaves.FAN))]
+
+    def painted():
+        canvas = Image.new("RGB", (380, 380), (37, 51, 79))
+        for role in (False, True):
+            fields = foliage.membranes(layer.body.genome.bloom_hue, 0.66, role)
+            assert all(table[3] == 0 for table in fields)  # index zero has zero alpha
+            for blade in fan:
+                foliage.paint_leaf(canvas, replace(blade, origin=(95.75, 96.125)), fields)
+        return canvas.tobytes()
+
+    tight = painted()
+    monkeypatch.setattr(Image.Image, "getbbox", lambda im: (0, 0, im.width, im.height))
+    assert painted() == tight

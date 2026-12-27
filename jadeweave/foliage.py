@@ -16,6 +16,10 @@ from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 HALF, ROWS = 64, 112
 
 
+def _falloff(u: float, centre: float, width: float) -> float:
+    return math.exp(-(((u - centre) / width) ** 2))
+
+
 @cache
 def _relief() -> tuple[Image.Image, Image.Image]:
     # Private, read-only after construction. Independent of body and camera.
@@ -38,16 +42,23 @@ def _relief() -> tuple[Image.Image, Image.Image]:
     )
     profile = [a + (b - a) * (i - x) / (y - x) for (x, a), (y, b) in pairwise(knots) for i in range(x, y)]
     profile.append(float(knots[-1][1]))
+    # Each highlight is separable. Evaluate its cross section once, then
+    # scale it along the leaf. The same applies to the striation phases.
+    columns = []
+    for x, v in enumerate(profile):
+        u = x / (2 * HALF - 1)
+        columns.append((v, _falloff(u, 0.21, 0.20), _falloff(u, 0.64, 0.15), u * 7, u * 34, u * 138))
     values = bytearray()
     for y in range(ROWS):
         t = y / (ROWS - 1)
-        for x, v in enumerate(profile):
-            u = x / (2 * HALF - 1)
-            glint = math.exp(-(((t - 0.79) / 0.17) ** 2) - ((u - 0.21) / 0.20) ** 2)
-            ridge = math.exp(-(((t - 0.54) / 0.29) ** 2) - ((u - 0.64) / 0.15) ** 2)
-            pearl = 69 * glint + 51 * ridge + 22 * math.sin(t * 11 - u * 7)
-            satin = 7 * math.sin(u * 34 + t * 5) + 2.4 * math.sin(u * 138 - t * 13)
-            value = v + 92 * (t - 0.32) + pearl + satin
+        glint = 69 * _falloff(t, 0.79, 0.17)
+        ridge = 51 * _falloff(t, 0.54, 0.29)
+        light = 92 * (t - 0.32)
+        wave, coarse, fine = t * 11, t * 5, t * 13
+        for v, spot, crest, a, b, c in columns:
+            pearl = glint * spot + ridge * crest + 22 * math.sin(wave - a)
+            satin = 7 * math.sin(b + coarse) + 2.4 * math.sin(c - fine)
+            value = v + light + pearl + satin
             values.append(max(1, min(242, round(value * 0.945))))
     tile = Image.frombytes("L", (2 * HALF, ROWS), bytes(values))
     return tile.crop((0, 0, HALF, ROWS)), tile.crop((HALF, 0, 2 * HALF, ROWS))
@@ -186,5 +197,13 @@ def paint_leaf(image: Image.Image, blade: Blade, fields: list[bytes]) -> None:
     x, y = left - ox * SAMPLE, top - oy * SAMPLE
     inverse = (c, s, half + x * c + y * s, s, -c, 2 + x * s - y * c)
     turned = tile.transform(size, Image.Transform.AFFINE, inverse, Image.Resampling.BILINEAR)
+    # Index zero is transparent in every leaf palette. Exclude the empty
+    # margins of a rotated blade before allocating and blending four bands.
+    bounds = turned.getbbox()
+    if bounds is None:
+        return
+    left += bounds[0]
+    top += bounds[1]
+    turned = turned.crop(bounds)
     patch = tint(turned, fields[grade])
     image.paste(patch, (left, top), patch)
