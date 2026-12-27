@@ -21,7 +21,7 @@ import bot
 import moisture
 import storage
 import structure
-from test_persistence import _captured
+from test_persistence import _captured, beat, commission, prime
 
 DEAD = 1003  # the fixture's dead plant
 #: A Unix time inside 2026, after every timestamp in the fixture.
@@ -35,11 +35,13 @@ def _boot(tmp_path) -> tuple[bot.EpiphyteClient, str]:
     seed = storage.Storage(path)
     dead = seed.load_all()[DEAD]
     seed.save(dataclasses.replace(dead, dead_ticks=bot.DEAD_PHASE_TICKS - 1, last_update=NOW - 60.0))
-    seed.upsert_author_presence(DEAD, 9_000_500, 0.9, NOW - 60.0)
+    with seed._connection as db:
+        db.execute("INSERT INTO author_presence VALUES(?,?,?,?)", (DEAD, 9_000_500, 0.9, NOW - 60.0))
     seed.record_year_tick(DEAD, 2026, 0.4, 7)
     seed.close()
     client = bot.EpiphyteClient()
-    client._open_storage(path)
+    client._open_storage(commission(path))
+    prime(client, DEAD, NOW)
     return client, path
 
 
@@ -77,7 +79,7 @@ def test_a_failed_rebirth_changes_nothing_and_the_next_tick_retries(tmp_path) ->
 
         guild_storage.rebirth = locked  # type: ignore[method-assign]
         with pytest.raises(sqlite3.OperationalError):
-            asyncio.run(client.advance_life(DEAD, NOW))
+            asyncio.run(beat(client, DEAD, NOW))
 
         # Memory is exactly where the disk is: still the dead plant, its crowd, its ring.
         assert client._states[DEAD] == before_state
@@ -89,13 +91,13 @@ def test_a_failed_rebirth_changes_nothing_and_the_next_tick_retries(tmp_path) ->
 
         # The dead phase has not advanced past its end, so the next tick retries.
         guild_storage.rebirth = real_rebirth  # type: ignore[method-assign]
-        asyncio.run(client.advance_life(DEAD, NOW + 3600.0))
+        asyncio.run(beat(client, DEAD, NOW + 3600.0))
         successor = client._states[DEAD]
         assert successor.structure.generation == before_state.structure.generation + 1
         assert DEAD not in client._author_presence and DEAD not in client._yearly
 
         # And the successor's first growing tick records only its own year.
-        asyncio.run(client.advance_life(DEAD, NOW + 7200.0))
+        asyncio.run(beat(client, DEAD, NOW + 7200.0))
         grown = client._states[DEAD]
     finally:
         _close(client)
@@ -127,13 +129,13 @@ def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_de
     watered_at = NOW + 1.0
 
     async def scenario() -> None:
-        rebirth = asyncio.create_task(client.advance_life(DEAD, NOW))
+        rebirth = asyncio.create_task(beat(client, DEAD, NOW))
         while not entered.is_set():
             await asyncio.sleep(0.005)
         message = asyncio.create_task(client.water_plant(DEAD, 9_000_600, watered_at))
         await asyncio.sleep(0.05)
         # The crowd is wiped as part of the rebirth; a new voice must wait for it.
-        assert 9_000_600 not in client._author_presence.get(DEAD, {})
+        assert client._person("water", DEAD, 9_000_600) not in client._author_presence.get(DEAD, {})
         release.set()
         await rebirth
         await message
@@ -147,10 +149,10 @@ def test_events_during_the_rebirth_write_are_neither_lost_nor_credited_to_the_de
 
     assert reborn.structure.generation == 2
     assert reborn.last_update == watered_at  # the watering is part of the successor
-    assert set(crowd) == {9_000_600}  # credited to the successor, the old crowd gone
+    assert set(crowd) == {client._person("water", DEAD, 9_000_600)}
     disk_state, disk_crowd, disk_years = _disk(path)
     assert disk_state == reborn
-    assert set(disk_crowd) == {9_000_600}
+    assert set(disk_crowd) == {client._person("water", DEAD, 9_000_600)}
     assert disk_years == {}
 
 
@@ -165,10 +167,11 @@ def test_a_failed_tick_write_does_not_count_the_tick_in_memory(tmp_path) -> None
             raise sqlite3.OperationalError("database or disk is full")
 
         guild_storage.save_tick = full  # type: ignore[method-assign]
+        prime(client, living, time.time())
         original = client._states[living]
         before = dict(client._yearly.get(living, {}))
         with pytest.raises(sqlite3.OperationalError):
-            asyncio.run(client.advance_life(living, time.time()))
+            asyncio.run(beat(client, living, time.time()))
         assert client._yearly.get(living, {}) == before
         assert client._states[living] == original
         asyncio.run(client._store(client._states[living]))
@@ -202,7 +205,7 @@ def _water_during_write(
     guild_storage.rebirth = slow  # type: ignore[method-assign]
 
     async def scenario() -> None:
-        rebirth = asyncio.create_task(client.advance_life(DEAD, NOW))
+        rebirth = asyncio.create_task(beat(client, DEAD, NOW))
         while not entered.is_set():
             await asyncio.sleep(0.005)
         message = asyncio.create_task(client.water_plant(DEAD, 9_000_600, watered_at))
@@ -238,12 +241,12 @@ def test_a_watering_during_a_failed_rebirth_write_leaves_memory_and_disk_agreein
         assert in_memory.last_update == watered_at
         assert _disk(path)[0] == in_memory
 
-        asyncio.run(client.advance_life(DEAD, NOW + 3600.0))  # the retry
+        asyncio.run(beat(client, DEAD, NOW + 3600.0))  # the retry
         reborn = client._states[DEAD]
     finally:
         _close(client)
     assert reborn.structure.generation == 2
-    assert reborn.moisture == pytest.approx(moisture.decay(in_memory.moisture, NOW + 3600.0 - watered_at))
+    assert reborn.moisture == pytest.approx(moisture.decay(in_memory.moisture, 1.0))
     assert _disk(path)[0] == reborn
 
 
@@ -256,20 +259,20 @@ def test_a_watering_survives_the_clock_stepping_back_during_the_write(tmp_path) 
     try:
         before = client._states[DEAD]
         expected_moisture = moisture.water(
-            moisture.decay(before.moisture, watered_at - before.last_update), moisture.DEFAULT_WATER_AMOUNT
+            moisture.decay(before.moisture, 3600), moisture.DEFAULT_WATER_AMOUNT
         )
         _water_during_write(client, watered_at, fail=False)
         reborn = client._states[DEAD]
         assert reborn.structure.generation == 2
-        assert reborn.last_update == watered_at
+        assert reborn.last_update == NOW  # preserve the later committed sample stamp
         assert reborn.moisture == pytest.approx(expected_moisture)
         assert _disk(path)[0] == reborn
 
-        asyncio.run(client.advance_life(DEAD, NOW + 3600.0))  # the next, ordinary tick
+        asyncio.run(beat(client, DEAD, NOW + 3600.0))  # the next, ordinary tick
         ticked = client._states[DEAD]
     finally:
         _close(client)
-    assert ticked.moisture == pytest.approx(moisture.decay(expected_moisture, NOW + 3600.0 - watered_at))
+    assert ticked.moisture == pytest.approx(moisture.decay(expected_moisture, 3600.0))
     assert _disk(path)[0] == ticked
 
 
@@ -297,7 +300,7 @@ def test_a_cancelled_tick_write_that_still_commits_keeps_memory_and_disk_agreein
     year = structure.calendar_year(now)
 
     async def scenario() -> None:
-        tick = asyncio.create_task(client.advance_life(living, now))
+        tick = asyncio.create_task(beat(client, living, now))
         while not entered.is_set():
             await asyncio.sleep(0.005)
         tick.cancel()

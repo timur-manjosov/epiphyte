@@ -22,7 +22,7 @@ import pytest
 import bot
 import storage
 import structure
-from test_persistence import _captured, _restore
+from test_persistence import _captured, _commissioned, _restore, commission
 
 #: The corrupt fixture's guilds, by the reason each one cannot be loaded.
 HEALTHY = 2001
@@ -45,7 +45,7 @@ def _rows(path: str) -> dict[int, tuple]:
 
 def _booted(tmp_path, monkeypatch) -> tuple[bot.EpiphyteClient, str, list[tuple]]:
     """A client that has loaded the corrupt fixture the way ``setup_hook`` does."""
-    path = _captured("corrupt_guilds.sql", tmp_path)
+    path = _commissioned("corrupt_guilds.sql", tmp_path)
     logged: list[tuple] = []
     monkeypatch.setattr(bot._log, "error", lambda *args, **kwargs: logged.append(args))
     client = bot.EpiphyteClient()
@@ -158,7 +158,7 @@ def test_no_part_of_an_unreadable_body_ever_reaches_the_log(tmp_path) -> None:
     bot._log.setLevel(logging.DEBUG)
     client = bot.EpiphyteClient()
     try:
-        client._open_storage(path)
+        client._open_storage(commission(path))
         for guild_id in bodies:
             failure = discord.app_commands.AppCommandError("x")
             asyncio.run(bot.on_command_error(_interaction(guild_id), failure))
@@ -221,7 +221,7 @@ def test_a_direct_write_for_a_quarantined_guild_is_refused(tmp_path, monkeypatch
         with pytest.raises(RuntimeError):
             asyncio.run(client._store(state))
         with pytest.raises(RuntimeError):
-            asyncio.run(client._store_watering(state))
+            asyncio.run(client._commit_input(state, 0, []))
     finally:
         _close(client)
 
@@ -230,6 +230,8 @@ def test_the_healthy_guild_keeps_working(tmp_path, monkeypatch) -> None:
     client, path, _ = _booted(tmp_path, monkeypatch)
     now = time.time()
     try:
+        client._online = True
+        client._resume(HEALTHY)
         asyncio.run(client.water_plant(HEALTHY, 9_000_001, now))
     finally:
         _close(client)

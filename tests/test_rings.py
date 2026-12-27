@@ -403,7 +403,8 @@ def _refresh_at(client: bot.EpiphyteClient, guild_id: int, moment: float) -> lis
     client._text_channel = AsyncMock(return_value=channel)
     asked: list[tuple] = []
 
-    async def _capture(plant, moisture_value, voice_activity=0.0, rings=(), wind=False):
+    async def _capture(plant, moisture_value, voice_activity=0.0, rings=(), wind=False, *, key=None):
+        assert len(key) == 32
         asked.append(rings)
         return b"fake-png"
 

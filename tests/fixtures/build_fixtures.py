@@ -143,17 +143,27 @@ def build_current(path: Path) -> None:
     ]
     for state in states:
         store.save(state)
-    store.upsert_author_presence(1001, 9_000_001, 0.35, NOW - 1000.0)
-    store.upsert_author_presence(1001, 9_000_002, 0.07, NOW - 90000.0)
-    store.upsert_author_presence(1002, 9_000_003, 0.9, NOW - 10.0)
-    store.upsert_reactor_presence(1001, 9_000_002, 0.12, NOW - 500.0)
-    store.upsert_voice_presence(1002, 9_000_003, 0.2, NOW - 2000.0)
+    with store._connection as db:
+        db.execute("INSERT INTO author_presence VALUES(?,?,?,?)", (1001, 9_000_001, 0.35, NOW - 1000.0))
+    with store._connection as db:
+        db.execute("INSERT INTO author_presence VALUES(?,?,?,?)", (1001, 9_000_002, 0.07, NOW - 90000.0))
+    with store._connection as db:
+        db.execute("INSERT INTO author_presence VALUES(?,?,?,?)", (1002, 9_000_003, 0.9, NOW - 10.0))
+    with store._connection as db:
+        db.execute("INSERT INTO reactor_presence VALUES(?,?,?,?)", (1001, 9_000_002, 0.12, NOW - 500.0))
+    with store._connection as db:
+        db.execute("INSERT INTO voice_presence VALUES(?,?,?,?)", (1002, 9_000_003, 0.2, NOW - 2000.0))
     for day_offset, count in ((0, 3), (1, 1), (5, 7)):
         for _ in range(count):
             store.increment_daily_activity(1001, structure.day_bucket(NOW) - day_offset)
-    store.upsert_thread_activity(1001, 7_000_001, 9_000_001, NOW - 4000.0, increment=False)
-    store.upsert_thread_activity(1001, 7_000_001, 9_000_001, NOW - 3000.0, increment=True)
-    store.upsert_thread_activity(1001, 7_000_001, 9_000_002, NOW - 2000.0, increment=True)
+    with store._connection as connection:
+        connection.executemany(
+            "INSERT INTO thread_activity VALUES(?,?,?,?,?,?)",
+            [
+                (1001, 7_000_001, 9_000_001, 1, NOW - 4000.0, NOW - 3000.0),
+                (1001, 7_000_001, 9_000_002, 1, NOW - 2000.0, NOW - 2000.0),
+            ],
+        )
     store.record_year_tick(1001, 2025, 0.5, 0)
     store.record_year_tick(1001, 2026, 0.61, 2)
     store.record_year_tick(1002, 2026, 0.83, 0)

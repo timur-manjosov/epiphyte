@@ -46,7 +46,8 @@ def _live_database(tmp_path: Path) -> tuple[str, storage.Storage]:
     writer = storage.Storage(path)  # switches the file to WAL and keeps it open
     state = writer.load_all()[1001]
     writer.save(replace(state, moisture=0.77))
-    writer.upsert_author_presence(1001, 9_000_042, 0.5, 1.0)
+    with writer._connection as db:
+        db.execute("INSERT INTO author_presence VALUES(?,?,?,?)", (1001, 9_000_042, 0.5, 1.0))
     assert os.path.getsize(path + "-wal") > 0, "test needs uncheckpointed WAL frames"
     return path, writer
 

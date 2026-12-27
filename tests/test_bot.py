@@ -673,6 +673,7 @@ def _member(user_id: int, guild_id: int = 1, afk_channel_id: int | None = None) 
     """A fake member carrying just the guild attributes the handler reads."""
     member = MagicMock()
     member.bot = False
+    member.system = False
     member.id = user_id
     member.guild.id = guild_id
     member.guild.afk_channel = MagicMock(id=afk_channel_id) if afk_channel_id else None
@@ -1469,7 +1470,7 @@ def _dead_structure(seed: int = 1) -> structure.Structure:
     """A structure whose only node is dead -- structure.is_dead() is True."""
     base = structure.germinate(seed=seed)
     return dataclasses.replace(
-        base, nodes=(dataclasses.replace(base.nodes[0], state=structure.NodeState.DEAD),)
+        base, nodes=(dataclasses.replace(base.nodes[0], state=structure.NodeState.DEAD),), active_tips=()
     )
 
 
@@ -1494,11 +1495,18 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
         message_id=None,
         dead_ticks=bot.DEAD_PHASE_TICKS - 1,
     )
-    asyncio.run(client._store(dying))
+    from test_persistence import beat, commission
+
+    path = client._storage_path
+    seed = storage.Storage(path)
+    seed.save(dying)
+    seed.capture_baseline(now)
+    seed.close()
+    client._open_storage(commission(path))
+    actor = client._person("water", guild_id, 42)
     client._author_presence[guild_id] = {999: (5.0, now)}  # the dying generation's own voice
 
     guild_storage = client._guild_storage(guild_id)
-    guild_storage.capture_baseline(now)
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 
@@ -1510,17 +1518,17 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
     guild_storage.rebirth = blocking_rebirth
 
     async def scenario() -> None:
-        rebirth_task = asyncio.create_task(client.advance_life(guild_id, now))
+        rebirth_task = asyncio.create_task(beat(client, guild_id, now))
         while not entered.is_set():  # rebirth is inside its locks, mid-write
             await asyncio.sleep(0.005)
 
         # Fired concurrently, not awaited inline: the water call waits on the
         # same lock the rebirth step holds for its whole body.
-        water_task = asyncio.create_task(client._water_author_presence(guild_id, 42, 1.0, now))
+        water_task = asyncio.create_task(client.water_plant(guild_id, 42, now))
         await asyncio.sleep(0.02)
         # Must still be blocked -- the old bug let this write land right here,
         # in the gap between the successor's store and the clear still ahead.
-        assert 42 not in client._author_presence.get(guild_id, {})
+        assert actor not in client._author_presence.get(guild_id, {})
 
         release.set()
         await rebirth_task
@@ -1535,7 +1543,7 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
     assert 999 not in client._author_presence[guild_id], (
         "the dying generation's own row must still be wiped"
     )
-    assert 42 in client._author_presence[guild_id], (
+    assert actor in client._author_presence[guild_id], (
         "a presence write racing the wipe must survive it, not be silently erased"
     )
 

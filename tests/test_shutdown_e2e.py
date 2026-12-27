@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 import storage
-from test_persistence import _captured
+from test_persistence import _commissioned
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,6 +57,8 @@ _CHILD = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
         bot.client.http._HTTPClient__session = aiohttp.ClientSession()  # what login() creates
         bot.client.ws = HangingWebSocket()
         bot.client.advance_life = slow_advance
@@ -88,7 +90,7 @@ _CHILD = textwrap.dedent(
 def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(
     tmp_path, render_in_flight: bool
 ) -> None:
-    db = _captured("current_01ac108.sql", tmp_path)
+    db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _CHILD.format(root=str(ROOT), db=db, render_in_flight=render_in_flight)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -135,8 +137,10 @@ _READER_CHILD = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
         state = bot.client._states[1001]
-        await bot.client._store(dataclasses.replace(state, moisture=0.4242))  # frames in the WAL
+        await bot.client.set_channel(1001,4242)  # frames in the WAL
         bot.client._guild_storage(1002)  # a second guild connection close() must take in turn
         if {hold_seconds!r}:
             asyncio.create_task(hold_a_guild_lock({hold_seconds!r}))
@@ -178,7 +182,7 @@ def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, h
     blocks the final TRUNCATE checkpoint. The checkpoint gives up within its
     own short busy timeout, says so, and does not claim a clean shutdown; the
     data stays durable in the WAL and is there on the next start."""
-    db = _captured("current_01ac108.sql", tmp_path)
+    db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _READER_CHILD.format(root=str(ROOT), db=db, hold_seconds=hold_seconds)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -210,7 +214,7 @@ def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, h
     reopened = storage.Storage(db)
     try:
         assert reopened._connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert reopened.load_all()[1001].moisture == pytest.approx(0.4242)
+        assert reopened.load_all()[1001].channel_id == 4242
     finally:
         reopened.close()
 
@@ -229,6 +233,8 @@ _RENDER_CHILD = textwrap.dedent(
 
     async def fake_start(token, *, reconnect=True):
         bot.client._open_storage({db!r})
+        bot.client._online = True
+        bot.client._resume(1001)
         render.render = slow_render
         state = bot.client._states[1001]
         asyncio.create_task(bot.client._render_bytes(state.structure, 0.5))
@@ -248,7 +254,7 @@ def test_a_second_sigint_while_waiting_for_a_worker_cannot_hold_the_exit(tmp_pat
     """Ctrl-C twice: the second lands after the event loop is closed, while
     main() waits for a busy render. It must not turn into a KeyboardInterrupt
     that skips the bounded exit and leaves Python joining the thread for good."""
-    db = _captured("current_01ac108.sql", tmp_path)
+    db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _RENDER_CHILD.format(root=str(ROOT), db=db)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
