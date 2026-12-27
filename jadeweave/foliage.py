@@ -9,7 +9,7 @@ from itertools import pairwise
 from PIL import Image, ImageChops, ImageDraw
 
 from jadeweave.leaves import Blade
-from jadeweave.material import SAMPLE, mix, ramp
+from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 
 # A relief in normalized surface coordinates. Its two panels are stretched
 # separately, so the creased midrib always follows the displaced centre.
@@ -53,7 +53,7 @@ def _relief() -> tuple[Image.Image, Image.Image]:
     return tile.crop((0, 0, HALF, ROWS)), tile.crop((HALF, 0, 2 * HALF, ROWS))
 
 
-def membranes(tint: float, water: float, passenger: bool) -> list[list[int]]:
+def membranes(hue: float, water: float, passenger: bool) -> list[bytes]:
     """Six depth grades, each with a front and reverse. Local to one body."""
     if passenger:
         wet = ramp(
@@ -69,8 +69,8 @@ def membranes(tint: float, water: float, passenger: bool) -> list[list[int]]:
             (35, (10, 68, 77)),
             (71, (24, 113, 116)),
             (108, (40, 160, 147)),
-            (148, (81 + round(49 * tint), 196, 163)),
-            (191, (143 + round(53 * tint), 230, 193)),
+            (148, (81 + round(49 * hue), 196, 163)),
+            (191, (143 + round(53 * hue), 230, 193)),
             (231, (199, 244, 211)),
             (255, (254, 238, 173)),
         )
@@ -82,10 +82,7 @@ def membranes(tint: float, water: float, passenger: bool) -> list[list[int]]:
     alpha = [round(234 - 45 * math.sin(i / 255 * math.pi) ** 2) for i in range(256)]
     for i in range(61):
         alpha[i] = round(alpha[i] * (i / 61) ** 0.65)
-    return [
-        [round(v * (0.64 + grade * 0.072)) for band in zip(*colours, strict=True) for v in band] + alpha
-        for grade in range(6)
-    ]
+    return [pigment(colours, alpha, 0.64 + grade * 0.072) for grade in range(6)]
 
 
 def _tile(blade: Blade) -> Image.Image:
@@ -173,7 +170,7 @@ def _threads(tile: Image.Image, blade: Blade) -> None:
             )
 
 
-def paint_leaf(image: Image.Image, blade: Blade, fields: list[list[int]]) -> None:
+def paint_leaf(image: Image.Image, blade: Blade, fields: list[bytes]) -> None:
     """Map two panels and their veins into a tight, rotated local rectangle."""
     grade = max(0, min(5, round(blade.depth * 4 + 3.55)))
     tile = _tile(blade)
@@ -189,5 +186,5 @@ def paint_leaf(image: Image.Image, blade: Blade, fields: list[list[int]]) -> Non
     x, y = left - ox * SAMPLE, top - oy * SAMPLE
     inverse = (c, s, half + x * c + y * s, s, -c, 2 + x * s - y * c)
     turned = tile.transform(size, Image.Transform.AFFINE, inverse, Image.Resampling.BILINEAR)
-    patch = turned.point(fields[grade], "RGBA")
+    patch = tint(turned, fields[grade])
     image.paste(patch, (left, top), patch)

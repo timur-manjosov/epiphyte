@@ -789,7 +789,7 @@ _ALT_CONDITION: dict[voice.Mood, str] = {
     voice.Mood.DRY: "muted green and dry",
     voice.Mood.WITHERED: "faded and dry",
     voice.Mood.PARCHED: "parched and dull",
-    voice.Mood.DEAD: "entirely grey dead wood",
+    voice.Mood.DEAD: "entirely pale dead wood",
 }
 
 
@@ -843,7 +843,7 @@ def alt_text(
     sentences = [f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue."]
     if state.mood is not voice.Mood.DEAD:
         if structure.dead_node_count(plant):
-            sentences.append("Some of its tissue is grey dead wood.")
+            sentences.append("Some of its tissue is pale dead wood.")
         if not plant.active_tips:
             sentences.append("The living stem has no growing tips.")
         elif leaves.count(structure.genome_from_seed(plant.seed), moisture_value):

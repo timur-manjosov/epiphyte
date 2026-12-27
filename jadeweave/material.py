@@ -34,6 +34,20 @@ def ramp(*stops: tuple[int, Colour]) -> list[Colour]:
     return result
 
 
+def pigment(colours: list[Colour], alpha: list[int], gain: float = 1.0) -> bytes:
+    """Pack a 256-entry RGBA table once for all patches at this depth."""
+    data = bytearray()
+    for (r, g, b), a in zip(colours, alpha, strict=True):
+        data.extend((round(r * gain), round(g * gain), round(b * gain), a))
+    return bytes(data)
+
+
+def tint(field: Image.Image, table: bytes) -> Image.Image:
+    """Consume a local L mask. Keep Pillow from rebuilding the LUT per patch."""
+    field.putpalette(table, "RGBA")
+    return field.convert("RGBA")
+
+
 def backdrop() -> Image.Image:
     """An independent, writable copy of the one constant ambient field."""
     return _sky().copy()

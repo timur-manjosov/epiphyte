@@ -8,7 +8,7 @@ import random
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from jadeweave.anatomy import Arm, Layer, Section, radius, sections
-from jadeweave.material import SAMPLE, Colour, mix, ramp
+from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 from structure import NodeState
 
 # Zero is transparent. There are fewer ridges on a thin twig, independent
@@ -44,20 +44,24 @@ _JADE = ramp(
     (255, (243, 245, 206)),
 )
 _MIST = ramp((0, (10, 22, 44)), (56, (21, 56, 85)), (150, (75, 153, 187)), (255, (200, 232, 231)))
-_ASH = ramp(
-    (0, (15, 28, 47)),
-    (51, (73, 71, 94)),
-    (98, (141, 128, 132)),
-    (146, (206, 181, 161)),
-    (197, (223, 204, 179)),
-    (255, (238, 222, 194)),
+_OPACITY = [min(243, i * 7) for i in range(256)]
+_ASH = pigment(
+    ramp(
+        (0, (15, 28, 47)),
+        (51, (73, 71, 94)),
+        (98, (141, 128, 132)),
+        (146, (206, 181, 161)),
+        (197, (223, 204, 179)),
+        (255, (238, 222, 194)),
+    ),
+    _OPACITY,
 )
 
 
-def pigments(water: float, passenger: bool) -> list[Colour]:
+def pigments(water: float, passenger: bool) -> bytes:
     """A wet/dry ramp for living wood. Scars use their own fixed palette."""
     dye = _MIST if passenger else _JADE
-    return [mix(a, b, water) for a, b in zip(_DRY, dye, strict=True)]
+    return pigment([mix(a, b, water) for a, b in zip(_DRY, dye, strict=True)], _OPACITY)
 
 
 def _foot(start: Section) -> list[Section]:
@@ -80,10 +84,11 @@ def _paint(
     cross: list[Section],
     light: float,
     phase: float,
-    pigment: list[Colour],
+    ink: bytes,
     base: bool,
     spread: float,
     lateral: bool = False,
+    dead: bool = False,
 ) -> None:
     wide = max(q.radius for q in cross)
     reach = 2 if not base else 2 + round(wide * SAMPLE * 1.3)
@@ -152,10 +157,8 @@ def _paint(
             for i, (x, y, dx, dy, p) in enumerate(ridges):
                 f = 0.56 * math.sin(i * 0.081 + phase) + p * 0.74
                 draw.point((x + dx * f, y + dy * f), min(255, round(155 * light)))
-    channels = [v for band in zip(*pigment, strict=True) for v in band]
-    alpha = [min(243, i * 7) for i in range(256)]
-    patch = field.point(channels + alpha, "RGBA")
-    if lateral and wide > 1.5 and distance > 3 and pigment is not _ASH:
+    patch = tint(field, ink)
+    if lateral and wide > 1.5 and distance > 3 and not dead:
         # A local sleeve lets the bark of the supporting limb show
         # through a young lateral. Never fade a scar into its parent.
         joint = round(cross[0].x * SAMPLE) - left, round(cross[0].y * SAMPLE) - top
@@ -168,7 +171,7 @@ def _paint(
     image.paste(patch, (left, top), patch)
 
 
-def paint_arm(image: Image.Image, arm: Arm, dye: list[Colour], spread: float) -> None:
+def paint_arm(image: Image.Image, arm: Arm, dye: bytes, spread: float) -> None:
     """Lay a single run into the scene, using existing chronology for patina."""
     layer = arm.layer
     body = layer.body
@@ -190,10 +193,11 @@ def paint_arm(image: Image.Image, arm: Arm, dye: list[Colour], spread: float) ->
         base,
         0 if body.passenger else spread,
         lateral,
+        arm.dead,
     )
 
 
-def paint_base(image: Image.Image, layer: Layer, dye: list[Colour], spread: float) -> None:
+def paint_base(image: Image.Image, layer: Layer, dye: bytes, spread: float) -> None:
     """Close a lone, collapsed or differently coloured root in its own material."""
     body = layer.body
     nodes = body.plant.nodes

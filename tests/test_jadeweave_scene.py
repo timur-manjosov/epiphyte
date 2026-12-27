@@ -189,3 +189,30 @@ def test_an_old_organism_keeps_its_topology_with_bounded_projected_work():
         assert all(i in anchors for i, keep in enumerate(layer.body.protected) if keep)
         assert set(layer.body.plant.active_tips) < anchors
     assert_margin(picture(p, 0.7, 1, True))
+
+
+def test_worker_yields_are_outside_the_image_contract(monkeypatch):
+    # The worker may hand off the GIL between chunks of geometry, without
+    # taking a temporal sample or inserting a new image input.
+    p = plant(360)
+    assert len(p.nodes) > anatomy.CHUNK
+    observed = []
+    monkeypatch.setattr(portrait, "share_worker", lambda: observed.append(None))
+    paused = picture(p, 0.77, 0.94, True)
+    assert len(observed) >= 5
+    monkeypatch.setattr(portrait, "share_worker", None)
+    plain = picture(p, 0.77, 0.94, True)
+    assert plain.tobytes() == paused.tobytes()
+
+
+def test_packed_local_palette_is_exact_including_faint_alpha():
+    # The alpha belongs to the relief sample even if adjacent colours match.
+    colours = [(i, 255 - i, i // 7) for i in range(256)]
+    alpha = [min(243, 7 * i) for i in range(256)]
+    field = Image.frombytes("L", (16, 16), bytes(range(256)))
+    packed = material.pigment(colours, alpha, 0.79)
+    rgba = material.tint(field, packed)
+    assert rgba.mode == "RGBA"
+    assert list(rgba.get_flattened_data()) == [
+        (*[round(0.79 * c) for c in dye], a) for dye, a in zip(colours, alpha, strict=True)
+    ]

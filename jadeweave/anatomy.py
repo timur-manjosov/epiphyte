@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import structure
 from structure import Genome, NodeState, Structure
 
 Point = tuple[float, float]
+Checkpoint = Callable[[], None] | None
+# The painter may relinquish a worker's GIL between chunks of Python work.
+# Geometry has no clock, scheduler or worker dependency.
+CHUNK = 1024
 MAX_SWAY = 4.0
 MAX_SAG = 58.0
 # A camera may enlarge an internode this far. Larger bodies share the
@@ -52,13 +57,13 @@ def _offset(value: float, base: float) -> float:
     return value * 0.125 - base * 0.125
 
 
-def _analyse(plant: Structure, genome: Genome, anchor: Point | None) -> Body:
+def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Checkpoint) -> Body:
     nodes = plant.nodes
     n = len(nodes)
     ox, oy = anchor or (0.0, 0.0)
     base = nodes[0]
-    x = [ox + _offset(node.x, base.x) for node in nodes]
-    y = [oy + _offset(node.y, base.y) for node in nodes]
+    x = [0.0] * n
+    y = [0.0] * n
     ends = [0] * n
     continuation = [TERMINAL] * n
     keep = bytearray(n)
@@ -67,6 +72,10 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None) -> Body:
         keep[plant.epiphyte.host_node_id] = 1
     for node in reversed(nodes):
         i, parent = node.id, node.parent_id
+        if pause and i and i % CHUNK == 0:
+            pause()
+        x[i] = ox + _offset(node.x, base.x)
+        y[i] = oy + _offset(node.y, base.y)
         if not ends[i]:
             ends[i] = 1
             keep[i] = 1
@@ -87,14 +96,14 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None) -> Body:
     return Body(plant, genome, anchor is not None, x, y, ends, continuation, keep)
 
 
-def analyse(plant: Structure, genome: Genome) -> list[Body]:
+def analyse(plant: Structure, genome: Genome, pause: Checkpoint = None) -> list[Body]:
     """Read the validated, ordered tree and its optional locally rooted guest."""
-    main = _analyse(plant, genome, None)
+    main = _analyse(plant, genome, None, pause)
     if plant.epiphyte is None:
         return [main]
     host = plant.epiphyte.host_node_id
     guest = _analyse(
-        plant.epiphyte.structure, structure.epiphyte_genome(plant.seed), (main.x[host], main.y[host])
+        plant.epiphyte.structure, structure.epiphyte_genome(plant.seed), (main.x[host], main.y[host]), pause
     )
     return [main, guest]
 
@@ -133,7 +142,7 @@ class Layer:
         return self.x[i], self.y[i]
 
 
-def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
+def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = None) -> list[Layer]:
     """Fit the whole skeleton with a common, monotone drought and wind map."""
     scale = _fit(bodies)
     upper = max(max(b.y) for b in bodies) * scale
@@ -169,6 +178,8 @@ def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
         layer.pitch *= factor
         layer.length *= factor
         for i, v in enumerate(layer.y):
+            if pause and i and i % CHUNK == 0:
+                pause()
             h = max(0.0, -v / upper) if upper > 1e-9 else 0.0
             layer.x[i] = cx + layer.x[i] * factor + sway * h * h
             layer.y[i] = cy + factor * v + sag * h**1.25
@@ -178,6 +189,8 @@ def project(bodies: list[Body], water: float, wind: bool) -> list[Layer]:
             j = node.parent_id
             if j is not None:
                 i = node.id
+                if pause and i % CHUNK == 0:
+                    pause()
                 length = math.hypot(layer.x[i] - layer.x[j], layer.y[i] - layer.y[j])
                 layer.distal[j] = max(layer.distal[j], layer.distal[i] + length)
     return layers
@@ -198,17 +211,20 @@ class Arm:
         return self.ids[-1]
 
 
-def branches(layer: Layer, host_depth: float = 0.0) -> list[Arm]:
+def branches(layer: Layer, host_depth: float = 0.0, pause: Checkpoint = None) -> list[Arm]:
     """Visit each edge once, dropping only unresolved centres within tolerance."""
     body = layer.body
     nodes = body.plant.nodes
     depths = [host_depth] * len(nodes)
     x, y = layer.x, layer.y
     arms = []
+    visited = 0
     for node in nodes:
         i, parent = node.id, node.parent_id
         if parent is None:
             continue
+        if pause and i % CHUNK == 0:
+            pause()
         if parent and body.continuation[parent] == i:
             continue
         z = depths[parent]
@@ -217,6 +233,9 @@ def branches(layer: Layer, host_depth: float = 0.0) -> list[Arm]:
         ids = [parent, i]
         last = i
         while True:
+            visited += 1
+            if pause and visited % CHUNK == 0:
+                pause()
             depths[i] = z
             child = body.continuation[i]
             if child < 0:

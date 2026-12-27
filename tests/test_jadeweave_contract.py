@@ -146,4 +146,4 @@ def test_description_tracks_only_visible_organs_and_living_tips():
     assert not any(word in thin for word in ("flower", "seed head", "leaves", "crown"))
     dead = s.grow(bare, g, 0, 600)
     assert s.is_dead(dead)
-    assert "entirely grey dead wood" in presentation.alt_text(dead, 1)
+    assert "entirely pale dead wood" in presentation.alt_text(dead, 1)

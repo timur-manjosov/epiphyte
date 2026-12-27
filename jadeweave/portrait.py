@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from dataclasses import dataclass
 
 from PIL import Image
@@ -38,7 +39,7 @@ class Mark:
         return round(self.depth * 4096), self.layer.body.passenger, self.node, self.slot
 
 
-def arrange(layers: list[Layer], water: float) -> list[Mark]:
+def arrange(layers: list[Layer], water: float, pause: anatomy.Checkpoint = None) -> list[Mark]:
     """Place limbs, then local organs at the depth of their supporting limb."""
     marks = []
     anchor = 0.0
@@ -47,7 +48,7 @@ def arrange(layers: list[Layer], water: float) -> list[Mark]:
         plant = body.plant
         depths = {0: anchor}
         marks.append(Mark(layer, 0, -2, anchor, None))
-        for arm in anatomy.branches(layer, anchor):
+        for arm in anatomy.branches(layer, anchor, pause):
             marks.append(Mark(layer, arm.ids[1], -1, arm.depth, arm))
             depths[arm.end] = arm.depth
             if plant.epiphyte and plant.epiphyte.host_node_id in arm.ids[1:]:
@@ -72,7 +73,7 @@ def paint(layers: list[Layer], marks: list[Mark], water: float, spread: float, b
     image = material.backdrop()
     wood.roots(image, layers[0], spread)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
-    dyes: dict[bool, list[list[int]]] = {}
+    dyes: dict[bool, list[bytes]] = {}
     for mark in marks:
         layer = mark.layer
         role = layer.body.passenger
@@ -93,14 +94,19 @@ def paint(layers: list[Layer], marks: list[Mark], water: float, spread: float, b
     return image.resize(SIZE, Image.Resampling.LANCZOS)
 
 
+def share_worker() -> None:
+    """Release the GIL briefly without reading time or changing global scheduling."""
+    time.sleep(0)
+
+
 def portrait(
     plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
 ) -> io.BytesIO:
     """Return one lossless, rewound RGB portrait of a validated grown organism."""
     water = max(0.0, min(1.0, moisture))
-    bodies = anatomy.analyse(plant, genome)
-    layers = anatomy.project(bodies, water, wind)
-    marks = arrange(layers, water)
+    bodies = anatomy.analyse(plant, genome, share_worker)
+    layers = anatomy.project(bodies, water, wind, share_worker)
+    marks = arrange(layers, water, share_worker)
     image = paint(layers, marks, water, structure.root_spread(voice), bloom)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", compress_level=2)
