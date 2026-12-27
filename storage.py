@@ -103,6 +103,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 
+import history
 import structure
 
 #: Default on-disk database file (git-ignored). Overridable for tests.
@@ -200,7 +201,10 @@ class Storage:
         # commit appends to the log instead of always syncing the whole file —
         # the standard choice for a long-running process with frequent writes.
         self._connection.execute("PRAGMA journal_mode=WAL")
-        self._create_schema()
+        with self._connection:
+            self._connection.execute("BEGIN")
+            self._create_schema()
+            history.create_schema(self._connection)
 
     def _create_schema(self) -> None:
         """Create the plant_state table, and add any columns older files lack."""
@@ -317,7 +321,6 @@ class Storage:
             )
             """
         )
-        self._connection.commit()
 
     def load_all_states(self) -> tuple[dict[int, GuildState], dict[int, str]]:
         """Load every readable guild state, and set the unreadable ones aside.
@@ -373,40 +376,114 @@ class Storage:
             raise UnreadableBodyError(f"{len(unreadable)} stored plant(s) could not be read")
         return states
 
-    def save(self, state: GuildState) -> None:
-        """Insert or update one guild's state and commit immediately."""
-        self._write_state(state)
-        self._connection.commit()
+    def require_history(self, states: dict[int, GuildState]) -> None:
+        """Refuse activation until every readable plant has a verified origin."""
+        for guild, state in states.items():
+            if not history.check_origin(self._connection, guild, state.structure):
+                raise history.HistoryError("Firstlight needs offline baseline capture. See DEPLOY.md.")
 
-    def save_tick(self, state: GuildState, year: int, moisture: float, wood_lost: int) -> None:
-        """Store one metabolic tick — the grown state and its year record — atomically.
+    def capture_baseline(self, at: float) -> tuple[int, int]:
+        """Capture all missing origins in a single transaction on the stopped database.
 
-        The year record (see :meth:`record_year_tick`) and the body grown in the
-        same tick are one event, so they commit together: a crash between the
-        two can no longer count a tick into its year whose growth step was never
-        stored, or the other way round.
+        The deferred read transaction fixes one WAL snapshot for the population.
+        Rendering finishes before the first write. SQLite refuses the upgrade if
+        a concurrent writer has made the snapshot stale. No partial success.
         """
-        with self._connection:
-            self._add_year_tick(state.guild_id, year, moisture, wood_lost)
+        db = self._connection
+        with db:
+            db.execute("BEGIN")
+            states, unreadable = self.load_all_states()
+            batch = []
+            for guild, state in states.items():
+                if not history.check_origin(db, guild, state.structure):
+                    snapshot = history.source(db, guild, at)
+                    batch.append(history.prepare(snapshot, state.structure, at, "baseline"))
+            for portrait in batch:
+                portrait.insert(db)
+                history.record(db, portrait.guild, states[portrait.guild].structure, at, "baseline")
+            self.require_history(states)
+        return len(batch), len(unreadable)
+
+    def save(self, state: GuildState) -> None:
+        """Insert a state or update non-biological fields. Never replace a life here.
+
+        An imported non-founder is uncommissioned until offline capture. A true
+        founder and its germination event appear in the same commit.
+        """
+        db = self._connection
+        body = state.structure
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT structure FROM plant_state WHERE guild_id=?", (state.guild_id,)
+            ).fetchone()
+            if row is not None:
+                if decode_structure(row[0]) != body:
+                    raise history.HistoryError("A changed body requires a tick or succession")
+            elif body == structure.germinate(body.seed):
+                history.record(db, state.guild_id, body, state.last_update, "germination")
             self._write_state(state)
+
+    def save_tick(
+        self, state: GuildState, year: int, moisture: float, wood_lost: int,
+        previous: structure.Structure | None = None,
+    ) -> None:
+        """Store exactly one new step, its biological edges and year record atomically.
+
+        The bot holds the only advancing lock and supplies its immutable input,
+        avoiding a second JSON decode. Standalone callers can omit that input.
+        The on-disk generation, seed and step guard against stale retries.
+        """
+        db = self._connection
+        guild, after = state.guild_id, state.structure
+        encoded = json.dumps(structure.serialize(after), allow_nan=False)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT generation,seed,step_count FROM plant_state WHERE guild_id=?", (guild,)
+            ).fetchone()
+            if row is None or tuple(row[:2]) != (after.generation, after.seed):
+                raise history.HistoryError("Tick does not belong to this generation")
+            if previous is None or row[2] == after.step_count:
+                raw = db.execute("SELECT structure FROM plant_state WHERE guild_id=?", (guild,)).fetchone()[0]
+                previous = decode_structure(raw)
+                if previous == after:
+                    return
+            if (tuple(row) != (previous.generation, previous.seed, previous.step_count)
+                    or after.step_count != previous.step_count + 1):
+                raise history.HistoryError("Stale or nonconsecutive tick")
+            if (not 0 <= moisture <= 1 or wood_lost < 0
+                    or structure.dead_node_count(after) - structure.dead_node_count(previous) != wood_lost):
+                raise history.HistoryError("Invalid tick readings")
+            self._add_year_tick(guild, year, moisture, wood_lost)
+            self._write_state(state, encoded)
+            for kind in history.transitions(previous, after, wood_lost):
+                history.record(db, guild, after, state.last_update, kind,
+                               wood_lost if kind == "tissue_loss" else None)
 
     def rebirth(self, state: GuildState) -> None:
-        """Store a germinated successor and wipe its predecessor's own records, atomically.
-
-        Writes ``state`` and clears the guild's author, reactor and voice
-        presence and its year records — the tables that describe one plant's
-        own life rather than its community (see the module docstring) — in a
-        single transaction. Before, these were five separate commits, and a
-        crash between them could leave a successor carrying its predecessor's
-        rings: a cross-section containing years in which that trunk did not
-        exist. Either all of it happens or none of it does.
-        """
-        with self._connection:
+        """Commit a final portrait, succession, child and all four resets as a unit."""
+        db = self._connection
+        guild, child, at = state.guild_id, state.structure, state.last_update
+        snapshot = history.source(db, guild, at)
+        parent = decode_structure(snapshot.raw)
+        if not structure.is_dead(parent) or child != structure.germinate_successor(parent):
+            raise history.HistoryError("Expected the dead plant's own successor")
+        if not history.check_origin(db, guild, parent):
+            raise history.HistoryError("Capture the predecessor before succession")
+        portrait = history.prepare(snapshot, parent, at, "final")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if history.source(db, guild, at) != snapshot:
+                raise history.HistoryError("Predecessor changed during rendering")
+            portrait.insert(db)
+            history.record(db, guild, parent, at, "succession")
             self._write_state(state)
+            history.record(db, guild, child, at, "germination")
             for table in ("author_presence", "reactor_presence", "voice_presence", "yearly_ring"):
-                self._connection.execute(f"DELETE FROM {table} WHERE guild_id = ?", (state.guild_id,))
+                db.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild,))
 
-    def _write_state(self, state: GuildState) -> None:
+    def _write_state(self, state: GuildState, encoded: str | None = None) -> None:
         """Upsert one guild's row inside the current transaction, without committing."""
         self._connection.execute(
             """
@@ -435,7 +512,7 @@ class Storage:
             {
                 "guild_id": state.guild_id,
                 "seed": state.structure.seed,
-                "structure": json.dumps(structure.serialize(state.structure)),
+                "structure": encoded or json.dumps(structure.serialize(state.structure), allow_nan=False),
                 "step_count": state.structure.step_count,
                 "generation": state.structure.generation,
                 "moisture": state.moisture,

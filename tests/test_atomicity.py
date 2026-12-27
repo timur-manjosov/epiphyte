@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import sqlite3
 from typing import Any
 
@@ -19,7 +20,7 @@ import bot
 import moisture
 import storage
 import structure
-from test_persistence import _restore
+from test_persistence import _captured
 
 
 class _FailOn:
@@ -70,13 +71,22 @@ def _body(path: str, guild_id: int) -> str:
         connection.close()
 
 
+def _successor(store: storage.Storage) -> storage.GuildState:
+    """Give the guild with populated ledgers a real dead predecessor and a related heir."""
+    state = store.load_all()[1001]
+    dead = structure.grow(state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 500)
+    assert structure.is_dead(dead)
+    with store._connection as db:
+        db.execute("UPDATE plant_state SET structure=?, step_count=? WHERE guild_id=1001",
+                   (json.dumps(structure.serialize(dead)), dead.step_count))
+    return dataclasses.replace(state, structure=structure.germinate_successor(dead), dead_ticks=0)
+
+
 def test_a_rebirth_that_fails_midway_changes_nothing(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
+    successor = _successor(store)
     before_body, before_counts = _body(path, 1001), _counts(path, 1001)
-    successor = dataclasses.replace(
-        store.load_all()[1001], structure=structure.germinate(5), dead_ticks=0
-    )
     store._connection = _FailOn(store._connection, "DELETE FROM yearly_ring")  # type: ignore[assignment]
     with pytest.raises(sqlite3.OperationalError):
         store.rebirth(successor)
@@ -86,10 +96,10 @@ def test_a_rebirth_that_fails_midway_changes_nothing(tmp_path) -> None:
 
 
 def test_a_rebirth_wipes_exactly_the_plants_own_records(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
     before = _counts(path, 1001)
-    successor = dataclasses.replace(store.load_all()[1001], structure=structure.germinate(5))
+    successor = _successor(store)
     store.rebirth(successor)
     store.close()
     after = _counts(path, 1001)
@@ -103,29 +113,35 @@ def test_a_rebirth_wipes_exactly_the_plants_own_records(tmp_path) -> None:
 
 
 def test_a_tick_that_fails_midway_counts_no_year_tick(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
     state = store.load_all()[1001]
+    state = dataclasses.replace(state, structure=structure.grow(
+        state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1))
     before_years = store.load_all_yearly_rings()[1001]
     store._connection = _FailOn(store._connection, "INSERT INTO plant_state")  # type: ignore[assignment]
     with pytest.raises(sqlite3.OperationalError):
-        store.save_tick(state, 2026, 0.5, 3)
+        store.save_tick(state, 2026, 0.0, 3)
     store._connection = store._connection._raw  # type: ignore[attr-defined]
     assert store.load_all_yearly_rings()[1001] == before_years
     store.close()
 
 
 def test_a_tick_stores_body_and_year_together(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
     state = store.load_all()[1001]
     grown = dataclasses.replace(state, structure=structure.grow(
-        state.structure, structure.genome_from_seed(state.structure.seed), 0.7, 1))
-    store.save_tick(grown, 2026, 0.5, 3)
+        state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1))
+    store.save_tick(grown, 2026, 0.0, 3)
     assert store.load_all()[1001] == grown
     record = store.load_all_yearly_rings()[1001][2026]
     assert (record.ticks, record.wood_lost) == (2, 5)
-    assert record.moisture_sum == pytest.approx(0.61 + 0.5)
+    assert record.moisture_sum == pytest.approx(0.61)
+    wet = dataclasses.replace(grown, structure=structure.grow(
+        grown.structure, structure.genome_from_seed(grown.structure.seed), 0.5, 1))
+    store.save_tick(wet, 2026, 0.5, 0)
+    assert store.load_all_yearly_rings()[1001][2026].moisture_sum == pytest.approx(0.61 + 0.5)
     store.close()
 
 
@@ -146,7 +162,7 @@ def _close(client: bot.EpiphyteClient) -> None:
 
 
 def test_the_bots_rebirth_wipes_memory_and_disk_together(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     client = _client(path)
     dead = client._states[1003]
     client._states[1003] = dataclasses.replace(dead, dead_ticks=bot.DEAD_PHASE_TICKS - 1)
@@ -169,7 +185,7 @@ def test_the_bots_rebirth_wipes_memory_and_disk_together(tmp_path) -> None:
 
 
 def test_the_bots_tick_persists_body_and_year_record(tmp_path) -> None:
-    path = _restore("current_01ac108.sql", tmp_path)
+    path = _captured("current_01ac108.sql", tmp_path)
     client = _client(path)
     state = client._states[1001]
     now = state.last_update + 3600.0

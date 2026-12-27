@@ -282,7 +282,11 @@ def test_a_successors_trunk_carries_none_of_its_predecessors_years(tmp_path):
     store = _storage(tmp_path)
     store.record_year_tick(1, 2026, 0.5, 0)
     store.record_year_tick(2, 2026, 0.5, 0)
-    store.rebirth(storage.GuildState(1, structure.germinate(5), 0.0, 0.0, 100, None))
+    genome = genome_from_seed(5)
+    dead = grow(grow(germinate(5), genome, 1.0, 20), genome, 0.0, 100)
+    store.save(storage.GuildState(1, dead, 0.0, 0.0, 100, None))
+    store.capture_baseline(0.0)
+    store.rebirth(storage.GuildState(1, structure.germinate_successor(dead), 0.0, 0.0, 100, None))
     loaded = store.load_all_yearly_rings()
     assert 1 not in loaded and 2 in loaded
     store.close()

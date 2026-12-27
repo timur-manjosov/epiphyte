@@ -268,6 +268,17 @@ def render(
     voice_activity: float = 0.0,
     wind: bool = False,
 ) -> io.BytesIO:
+    """Return the public portrait, rewound for attachment."""
+    return render_legacy(structure, moisture, genome, voice_activity, wind)
+
+
+def render_legacy(
+    structure: Structure,
+    moisture: float,
+    genome: Genome,
+    voice_activity: float = 0.0,
+    wind: bool = False,
+) -> io.BytesIO:
     """Render a plant to a PNG and return it as a ``BytesIO``.
 
     ``moisture`` is the plant's current vitality (0..1) and ``genome`` its

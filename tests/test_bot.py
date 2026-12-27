@@ -1498,6 +1498,7 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
     client._author_presence[guild_id] = {999: (5.0, now)}  # the dying generation's own voice
 
     guild_storage = client._guild_storage(guild_id)
+    guild_storage.capture_baseline(now)
     real_rebirth = guild_storage.rebirth
     entered, release = threading.Event(), threading.Event()
 

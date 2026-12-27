@@ -62,6 +62,17 @@ def _restore(name: str, tmp_path: Path) -> str:
     return str(path)
 
 
+def _captured(name: str, tmp_path: Path) -> str:
+    """Commission a real old fixture before exercising the Firstlight bot."""
+    path = _restore(name, tmp_path)
+    store = storage.Storage(path)
+    try:
+        store.capture_baseline(build_fixtures.NOW)
+    finally:
+        store.close()
+    return path
+
+
 def _stored_bodies(path: str) -> dict[int, str]:
     """Return the raw stored body text per guild, exactly as it sits on disk."""
     connection = sqlite3.connect(path)

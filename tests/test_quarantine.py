@@ -22,7 +22,7 @@ import pytest
 import bot
 import storage
 import structure
-from test_persistence import _restore
+from test_persistence import _captured, _restore
 
 #: The corrupt fixture's guilds, by the reason each one cannot be loaded.
 HEALTHY = 2001
@@ -45,7 +45,7 @@ def _rows(path: str) -> dict[int, tuple]:
 
 def _booted(tmp_path, monkeypatch) -> tuple[bot.EpiphyteClient, str, list[tuple]]:
     """A client that has loaded the corrupt fixture the way ``setup_hook`` does."""
-    path = _restore("corrupt_guilds.sql", tmp_path)
+    path = _captured("corrupt_guilds.sql", tmp_path)
     logged: list[tuple] = []
     monkeypatch.setattr(bot._log, "error", lambda *args, **kwargs: logged.append(args))
     client = bot.EpiphyteClient()
@@ -128,7 +128,7 @@ SENTINEL = "SENTINEL-7f3a9c-never-log-me"
 def test_no_part_of_an_unreadable_body_ever_reaches_the_log(tmp_path) -> None:
     """Stored bodies can hold anything; the log may say *which* guild and *what
     kind* of failure, never any of the stored content, tracebacks included."""
-    path = _restore("corrupt_guilds.sql", tmp_path)
+    path = _captured("corrupt_guilds.sql", tmp_path)
     connection = sqlite3.connect(path)
     bodies = {
         2006: '{"seed": 1, "step_count": 0, "nodes": [{"id": 0, "note": "' + SENTINEL,  # truncated

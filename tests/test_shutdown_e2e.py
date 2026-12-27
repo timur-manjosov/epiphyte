@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 import storage
-from test_persistence import _restore
+from test_persistence import _captured
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -88,7 +88,7 @@ _CHILD = textwrap.dedent(
 def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(
     tmp_path, render_in_flight: bool
 ) -> None:
-    db = _restore("current_01ac108.sql", tmp_path)
+    db = _captured("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _CHILD.format(root=str(ROOT), db=db, render_in_flight=render_in_flight)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -178,7 +178,7 @@ def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, h
     blocks the final TRUNCATE checkpoint. The checkpoint gives up within its
     own short busy timeout, says so, and does not claim a clean shutdown; the
     data stays durable in the WAL and is there on the next start."""
-    db = _restore("current_01ac108.sql", tmp_path)
+    db = _captured("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _READER_CHILD.format(root=str(ROOT), db=db, hold_seconds=hold_seconds)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
@@ -248,7 +248,7 @@ def test_a_second_sigint_while_waiting_for_a_worker_cannot_hold_the_exit(tmp_pat
     """Ctrl-C twice: the second lands after the event loop is closed, while
     main() waits for a busy render. It must not turn into a KeyboardInterrupt
     that skips the bounded exit and leaves Python joining the thread for good."""
-    db = _restore("current_01ac108.sql", tmp_path)
+    db = _captured("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _RENDER_CHILD.format(root=str(ROOT), db=db)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
