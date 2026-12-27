@@ -25,7 +25,9 @@ The core discipline is a clean split between **pure logic** and **I/O**.
 | `structure.py` | **Pure logic** — the plant's genome, its accumulating seeded growth, drought dieback, the death/reseed lifecycle, and the milestones earned from its life statistics. | nothing but the stdlib |
 | `voice.py` | **Pure logic** — everything the plant says about itself: the coarse voice state it is read from, the pools of phrasings, and the seeded deterministic choice between them. | nothing but the stdlib |
 | `presentation.py` | **Pure logic** — the frame around the plant: which life event it is having, and that event's accent colour, field structure, image placement and footer. Returns a `Panel`, never a `discord.Embed`. | nothing but the stdlib |
-| `render.py` | **I/O** — draws a structure into a PNG, with vitality modulating foliage, colour and posture, and any blossoms, seed heads or epiphyte on top. | Pillow |
+| `render.py` | **I/O** — selects the public projection and preserves historical Nord and annual rings. | Pillow |
+| `jadeweave/anatomy.py`, `jadeweave/leaves.py` | **Pure logic** — derive a camera, anchored limbs and leaf surfaces from the immutable body. | stdlib and structure |
+| Other `jadeweave/` painting modules | **I/O** — turn those transient surfaces into a grown portrait. | Pillow |
 | `firstlight.py` | **I/O** — renders the closed germ in the new palette. | Pillow |
 | `storage.py`, `history.py` | **I/O** — guild state, historical portraits and sparse events. | SQLite and the portrait renderer |
 | `baseline.py`, `backup.py` | **Operations** — controlled capture, backup and verification. | SQLite and Pillow for capture |
@@ -49,7 +51,8 @@ The core discipline is a clean split between **pure logic** and **I/O**.
 - **`bot.py` is a thin adapter**: it receives events, calls the pure logic, and
   sends the result to Discord. It holds no meaningful computation of its own.
 - Keep Pillow and database operations outside the pure logic. See
-  [Firstlight](docs/FIRSTLIGHT.md) for the rendering and storage boundaries.
+  [Firstlight](docs/FIRSTLIGHT.md) for storage and [Jadeweave](docs/JADEWEAVE.md)
+  for the current rendering boundaries.
 
 The payoff: the interesting parts are testable with pytest without ever starting
 Discord.
@@ -75,8 +78,10 @@ Discord.
 - **Style:** PEP 8, full type hints, and docstrings for every module, class and
   public function. Keep functions small and focused on one responsibility.
 - **Don't reformat or rewrite** untouched code you aren't changing.
-- Preserve the [Nord](https://www.nordtheme.com/) palette for grown bodies
-  and historical captures. The closed seed uses Firstlight's jade and gold.
+- Keep Firstlight for live closed seeds, Jadeweave for grown public and private
+  portraits, and [Nord](https://www.nordtheme.com/) for historical captures
+  and annual rings. Preserve old pixel witnesses. Bump the relevant projection
+  version for drawing changes and inspect the regenerated review plates.
 
 ## Running the tests
 

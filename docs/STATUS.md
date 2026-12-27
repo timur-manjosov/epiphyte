@@ -14,13 +14,155 @@ and `origin/main` both pointed to that merge.
 merge above and `cb6019f30948f9c2c7ec88d5bb16036752fa46fa`. The clean
 checkout and fetched `origin/main` agreed on this Firstlight merge before work.
 
-**Aureveil 1.2 Clearwater · READY FOR TECHNICAL REVIEW**.
-`feat/aureveil-1-2-clearwater` is based on that exact merge. Production
-still predates Firstlight. No production access, merge, deployment or
-production migration. Deployment remains on hold pending artistic continuity
-and maintainer approval. See the [technical contract](CLEARWATER.md),
-[cumulative upgrade and restore](../DEPLOY.md#firstlight-upgrade) and
-[roadmap](ROADMAP.md).
+**Aureveil 1.2 Clearwater · MERGED**.
+[PR #14](https://github.com/timur-manjosov/epiphyte/pull/14) merged as
+`ebdac42e593addf1ac55bfa3626c12a167cf2a42`. Git verified both parents,
+the Firstlight merge above and `bffd4714a17b97712cd6c032c571fdfa6462f2b7`.
+The fetched `origin/main` named that merge at the start of 1.3. Its tree
+was `8e98dbda6afecda9a117e5f520ec99541f4ecd2c`.
+
+**Aureveil 1.3 Jadeweave · READY FOR REVIEW**.
+`feat/aureveil-1-3-jadeweave` starts at that exact Clearwater merge.
+The [design, visual evidence and measurements](JADEWEAVE.md) await
+technical and artistic review against `main`. The maintainer reports
+that production still predates Firstlight. No 1.3 merge, tag, production
+access, production migration or deployment. The deployment hold and
+[cumulative upgrade and restore](../DEPLOY.md#firstlight-upgrade) still apply.
+
+## Jadeweave changes
+
+* `render.projection` chooses rings first, then an actual Firstlight germ,
+  otherwise Jadeweave. This replaces the earlier grown Nord rule in
+  [CLAUDE.md](../CLAUDE.md) for current portraits only. It follows the
+  [approved 1.3 scope](ROADMAP.md). No fallback to Nord on failure.
+* Derive a common camera, ordered runs and tapered sections from every
+  parent edge. Dead and woody ends count toward branch support. Keep the
+  host index, forks and material transitions. Fold a translucent two-sided
+  membrane at each selected leaf slot. Resolve occlusion by stable depth.
+* The same organ rules inform the description. A bare living axis stays
+  bare. Preserve the existing bloom, seed-head, wind and root decisions,
+  the passenger's own tissue and the annual view. New grown keys include
+  `jadeweave/1` and runtime identity. Seed and ring keys are unchanged.
+* The [Clearwater delivery contract](CLEARWATER.md#fingerprints-and-cache)
+  still applies. No change to signal eligibility, the biological clock,
+  growth, persistence, transactions, locks, commands, intents, dependencies
+  or resource limits. A 1.2 installation needs no new schema or key.
+* The Firstlight review generator now calls the legacy painter explicitly
+  for its historical final comparison. All existing Nord pixel witnesses
+  still test the old picture. New witnesses cover real first growth,
+  drought and bloom. Archived bodies and images stay in their original
+  format, including future final captures.
+
+## Jadeweave verification
+
+Offline, on the host in [the cost report](JADEWEAVE.md#cost-on-the-test-host).
+CPython 3.11.18, SQLite 3.53.1, discord.py 2.7.1, aiohttp 3.14.3,
+APScheduler 3.11.3, Pillow 12.3.0, pytest 9.1.1, Hypothesis 6.170.5,
+mypy 2.4.0 and Ruff 0.17.8. The implementation and checks used local
+software and synthetic data. The GitHub handoff is separate.
+
+```sh
+source .venv/bin/activate
+unset EPIPHYTE_TOKEN EPIPHYTE_KEY_FILE
+python -m pytest -q -ra
+python -m pytest -q -ra tests/test_jadeweave*.py --tb=short
+python -m pytest -q -ra tests/test_firstlight.py tests/test_history.py tests/test_persistence.py tests/test_clearwater*.py tests/test_alt_text.py tests/test_bot.py --tb=short
+python -m mypy
+python -m mypy bench/clearwater_cost.py bench/bench.py bench/continuity.py scripts/firstlight_review.py bench/seed_cost.py
+ruff check .
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
+python scripts/firstlight_review.py ../jadeweave/final-seeds
+diff -qr ../jadeweave/before-seeds ../jadeweave/final-seeds
+python scripts/jadeweave_review.py assets/reviews/jadeweave --full ../jadeweave/frames
+python scripts/jadeweave_review.py ../jadeweave/replay
+diff -qr assets/reviews/jadeweave ../jadeweave/replay
+python bench/bench.py /workspace/jadeweave/tested
+python bench/seed_cost.py render
+python bench/continuity.py 11888
+git diff ebdac42e593addf1ac55bfa3626c12a167cf2a42 --check
+git status --short --untracked-files=all
+```
+
+These are the original run paths. Use [fresh paths and the full cost
+commands](JADEWEAVE.md#reproduction) when reproducing. Gallery generation
+refuses to overwrite a directory. The private checks also replayed the
+frame manifest by calling the existing simulation functions independently.
+
+* Fetched 1.2 base **1,458 passed in 94.45 s**. Jadeweave **1,504 passed
+  in 125.69 s**. The 46 new cases passed separately in 15.07 s.
+  The focused legacy and integration selection passed all 314 cases
+  in 22.59 s. No failures or skips. The existing discord.py
+  `audioop` deprecation was the only warning.
+* Mypy passed on 28 configured files and the five older scripts above.
+  Ruff and the secret-free import passed. A separate `python -I -S`
+  import of geometry and presentation needed neither Pillow, SQLite
+  nor Discord. No existing checks were disabled.
+* Repeated hash salts, restarts, genealogy, edge coverage, terminal
+  support, scar taper, degenerate coordinates, a 24,000-node chain and
+  the two-year synthetic body are covered. An additional offline
+  sweep grew all 512 low/high combinations of nine alleles under
+  controlled inputs. All rendered at full voice with wind, from 3 to
+  3,382 host nodes, with at least 15 px between changed pixels and the
+  frame edge. This samples extreme genes, not all possible structures.
+* All 86 Firstlight replay files, including 72 matrix entries and the
+  four versioned images, matched the 1.2 replay byte for byte. Additional
+  direct runs of the actual base code matched all 12 Nord pairs, 30
+  closed seeds and 40 square cross-sections. All 12 grown keys changed,
+  while closed seed and ring keys matched. The archival drawing and
+  annual code from `render_legacy` to end of file are unchanged.
+* Real disposable migrations, restart, receipt replacement and reuse,
+  cache errors and cancellation, historical digests and passive
+  interactions passed offline. The 11,926-node continuity probe retained
+  the 41,444-byte historical portrait size and the same storage deltas.
+  No live Discord or production migration. The existing application
+  interfaces require no new platform permission or client feature.
+
+### Jadeweave visual review
+
+Both supplied originals were inspected privately. The [plates and
+observations](JADEWEAVE.md#visual-review) cover 72 moisture cells,
+12 paired comparisons, four eight-frame growth sequences, nine successor
+pairs, 16 life states, a graph-to-portrait comparison, posture, large
+crops and six unaltered portraits. Both gallery runs matched exactly.
+The [manifest](../assets/reviews/jadeweave/manifest.csv) identifies 223
+full frames. The [index](../assets/reviews/jadeweave/plates.csv) covers
+27 versioned images. No original reference is included.
+
+Folded relief gave better separation than broad washes in crowded crowns.
+The first extension now keeps the seed's curved, translucent planes and
+warm seams. It still loses the surrounding gold and water. A sparse dry
+axis can be very bare. At 48 px the silhouettes survive while many small
+scars and veins disappear. On the oldest tree the long prongs and crowded
+base are real. Final artistic acceptance and a real Discord client check
+remain with the maintainer.
+
+### Jadeweave measurements
+
+The [paired series and full breakdown](JADEWEAVE.md#cost-on-the-test-host)
+use 24 cold calls per route and case. On this host the p95 was 91.8 ms
+at the first two nodes and 254.3 ms for a dense 218-node crown. At
+1,449 / 4,112 / 11,926 / 37,762 / 71,472 nodes the standard Jadeweave
+p95 was 257.2 / 257.1 / 349.5 / 456.1 / 729.1 ms. The main series met
+the targets. The matrix p95 was 207.3 KiB. No observed PNG exceeded
+the 1 MiB cache entry limit.
+
+With one and two simultaneous jobs on the largest input the measured
+additional RSS was 32.02 and 58.33 MiB. Pooled loop p95 was 4.25 and
+6.19 ms respectively. The two-worker p99 was 12.40 ms and maximum
+43.79 ms. The independent single-worker alternating harness recorded
+one 63.64 ms delay. A warm lookup still needs an exact body digest.
+
+In three fresh process pairs the 16-guild mixed biological median rose
+from 193.48 to 240.57 ms. The median including real images and mock
+delivery rose from 834.27 to 1,919.71 ms. Each trial skipped all 48
+frozen refreshes, including 36 grown portraits, after clearing the PNG
+cache. The existing dry test still avoided all 48 uploads. Host
+variability and the small synthetic population limit extrapolation.
+
+## Earlier Clearwater record
+
+The following changes and measurements describe the 1.2 review.
+The merge state at the top supersedes its review-time status.
 
 ## Clearwater changes
 
@@ -387,19 +529,21 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Review the code and the stopped upgrade using synthetic copies. Rehearse
-key recovery, host permissions and capacity. Confirm Discord behavior on
-a prepared test guild before eventual deployment. A future Jadeweave task
-requires a verified Clearwater merge and separate authorization. No new
-anatomical work or original reference assets are included.
+Review the [Jadeweave portraits](JADEWEAVE.md#visual-review) and the
+technical change together. Keep deployment on hold. Rehearse the full
+stopped upgrade, key recovery, permissions, capacity, and client behaviour
+on controlled test installations before any future rollout. The next
+planned update is **1.4 Lumenflow**. It needs separate authorization after
+human approval and a verified Jadeweave merge. No work on Lumenflow or
+Aureole has started.
 
 ## Roadmap progress
 
 | Update | Name | State |
 | --- | --- | --- |
 | 1.1 | Firstlight | MERGED |
-| 1.2 | Clearwater | READY FOR REVIEW |
-| 1.3 | Jadeweave | PLANNED |
+| 1.2 | Clearwater | MERGED |
+| 1.3 | Jadeweave | READY FOR REVIEW |
 | 1.4 | Lumenflow | PLANNED |
 | 1.5 | Aureole | PLANNED |
 | 1.6 | Vesper | PLANNED |

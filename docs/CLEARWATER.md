@@ -12,7 +12,8 @@ The approved 1.2 change supersedes two assumptions in [CLAUDE.md](../CLAUDE.md).
 to real scheduler time. The channel design tied each heartbeat to a redraw.
 Only observed time now evaporates, and delivery has its own schedule. The
 ordinary one-hour step, growth functions, six signals, default intents, three
-commands, Firstlight and Nord images are unchanged.
+commands, Firstlight and Nord images were unchanged in 1.2.
+[Jadeweave](JADEWEAVE.md) replaces the grown display projection in 1.3.
 
 ## Identity and retention
 
@@ -343,8 +344,12 @@ semantics change. It deliberately omits routing data and activity keys.
 | Projection | Additional image inputs |
 | --- | --- |
 | Firstlight | Exact seed and effective moisture. A lone live tip looks the same at different biological ages. |
-| Nord | Immutable seed, lineage, generation, age, statistics, every node field, recursively hosted plant, moisture, root spread and wind. Numeric node records stream in fixed big-endian order with an explicit representation tag. Integer coordinates use a separate exact JSON digest. |
+| Grown body | Immutable seed, lineage, generation, age, statistics, every node field, recursively hosted plant, moisture, root spread and wind. Numeric node records stream in fixed big-endian order with an explicit representation tag. Integer coordinates use a separate exact JSON digest. |
 | Cross-section | Seed and ordered complete ring records. The living body, current wind and roots do not enter this painting. |
+
+The grown domain changed from `nord/1` to `jadeweave/1` and now identifies
+the Python runtime and Pillow's zlib codec. Seed and ring keys keep the 1.2
+format. Historical capture still uses Nord.
 
 Conservative inputs can miss a reuse opportunity. In that case the content
 hash can still avoid uploading equal bytes. No quantization or reduced image

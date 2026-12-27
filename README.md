@@ -8,14 +8,18 @@ utility bot; it is a small art project with an honest side effect — the plant
 shows, unflatteringly, how alive a server actually is.
 
 <p align="center">
-  <img src="assets/reviews/firstlight/seed.png" alt="A closed jade seed suspended in gold rings over dark water" width="320">
+  <img src="assets/reviews/firstlight/seed.png" alt="A closed jade seed above dark water" width="228">
+  <img src="assets/reviews/jadeweave/hero-first.png" alt="The first stem carrying a small fan of translucent jade leaves" width="228">
+  <img src="assets/reviews/jadeweave/hero-blossom.png" alt="Pink flowers among folded leaves on a branching plant" width="228">
 </p>
 
 **Firstlight** gives each seed a shape of its own. As water reaches it, light
 gathers behind the translucent folds. Even at full moisture it can stay closed.
-Only the first new tissue switches the picture to the existing Nord tree.
-[See the actual transition](assets/reviews/firstlight/growth.png) or the
-[earlier Nord growth study](assets/growth.gif).
+The first new tissue opens **Jadeweave**. Each branch follows the shape the
+plant grew. Leaves unfold at its living tips, with pale scars where wood
+died. [Follow the first steps](assets/reviews/jadeweave/growth-1.jpg)
+or [compare six different lives](assets/reviews/jadeweave/selection.jpg).
+These examples come from synthetic plants.
 
 **Upgrading an existing database?** Follow the
 [offline Firstlight and Clearwater upgrade](DEPLOY.md#firstlight-upgrade) before starting this version.
@@ -28,7 +32,7 @@ second feature bolted on beside it.
 
 The important word is *accumulating*. The plant is not a gauge that reads out
 current moisture; it is the sum of its whole life. Growth is permanent, and so
-is death: a branch a drought killed in March is still a bare grey scar in
+is death: a branch a drought killed in March is still a pale, bare scar in
 September, long after the leaves came back. Two plants at identical moisture
 will not look alike, because they did not live alike.
 
@@ -128,7 +132,8 @@ Vitality and body are separate things, and that separation is the whole point.
 - **A prolonged drought kills wood.** Branches die back from the tips inward and
   are never removed or revived. The recovery is real; so is the scar.
 
-![A plant lush, then parched by a drought, then recovered while a dead branch remains as a scar](assets/biography.png)
+[See what remains after a drought](assets/reviews/jadeweave/states.jpg).
+A living stem can lose every growing tip. It stays bare even in wet conditions.
 
 Kept genuinely healthy for weeks, the plant banks that health and eventually
 comes into **bloom**, in a colour its own genome chose. Flowering then spends
@@ -136,27 +141,28 @@ the very reserve that bought it, so the bloom fades on its own and the next one
 must be earned again — a season, not a switch. A bloom held long enough **sets
 seed**, and those pale heads stay on the body long after the colour is gone.
 
-![A tended plant, the same plant in blue blossom, and the same plant parched with only pale seed heads left](assets/bloom.png)
+[Compare flowering plants and seed heads as moisture changes](assets/reviews/jadeweave/water-3.jpg).
 
 The rarest state is the one the project is named after. A tree grown very old
 and very large, that has flowered several times over, can take on **an epiphyte
 of its own**: a second, far smaller plant that settles on one of its old limbs
 and grows there, with its own seed and a dwarfed genome. It cannot be hurried.
 
-![An old spreading tree carrying a small blue-green epiphyte, and a close-up of that epiphyte on its branch](assets/epiphyte.png)
+[See the little blue-green plant and where it attaches](assets/reviews/jadeweave/details.jpg).
 
 And when neglect is total, the inner wood dies too. The plant dies, lingers a
-while as a bare grey skeleton, then a new seed takes its place — a mutation
+while as a bare, pale skeleton, then a new seed takes its place — a mutation
 of the one before, recognisably related and unmistakably its own individual. A
 plant that lived long enough to set seed hands on a richer line.
 
 The bot keeps a record of each life from Firstlight onward. At succession the
 previous body, annual records and a final still portrait stay together in
-SQLite. A small journal records biological transitions. Neither the journal
-nor the portraits include personal activity ledgers. This history stays
-private. Removing and inviting the bot again preserves the plant and its past.
+SQLite. The archive keeps its original Nord portrait format. A small journal
+records biological transitions. The journal and the portraits omit personal
+activity ledgers. This history stays private. Removing and inviting the bot
+again preserves the plant and its past.
 
-![A plant thriving, then dead and grey, then its grown successor resembling it](assets/lineage.png)
+[Compare parents with their grown successors](assets/reviews/jadeweave/family-1.jpg).
 
 ## It speaks for itself
 
@@ -223,7 +229,7 @@ the plant grows by a single node.
 stops showing itself and shows a cross-section of its own trunk: one ring per
 finished year, read from the centre outward. A year lived well is a wide dark
 band; a quiet stretch is thin and pale; a year a drought cost it wood is a grey
-scar ring — the same drought that left the grey branches on the ordinary
+scar ring — the same drought that left the pale branches on the ordinary
 picture, seen from the other angle. The year in progress is never drawn, because
 a ring is finished wood. This is not a seventh dimension; it is the same history
 the plant already lived, read backward for a time. A new generation starts its
@@ -342,8 +348,10 @@ dieback, lifecycle, milestones, author breadth, temporal rhythm, thread depth,
 voice activity, the yearly rings and the wind (`structure.py`); everything the
 plant says about itself (`voice.py`); and the shape and colour of the message it
 says it in (`presentation.py`). The [Firstlight design](docs/FIRSTLIGHT.md) describes the
-Pillow paths in `render.py` and `firstlight.py` and the SQLite contracts in
-`storage.py` and `history.py`. The suite covers real temporary databases, decoded
+seed and the SQLite contracts in `storage.py` and `history.py`.
+[Jadeweave](docs/JADEWEAVE.md) covers anatomy, painting, delivery and the
+[visual review](assets/reviews/jadeweave/manifest.csv).
+The suite covers real temporary databases, decoded
 pixels, offline Discord interactions and process restarts.
 
 ```bash
@@ -351,8 +359,9 @@ pip install -r requirements-dev.txt
 python -m pytest -q -ra
 python -m mypy
 ruff check .  # install Ruff separately
-env -u EPIPHYTE_TOKEN python -c "import bot"
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
 python scripts/firstlight_review.py /tmp/firstlight-review  # choose a new directory
+python scripts/jadeweave_review.py /tmp/jadeweave-review
 ```
 
 Both the voice and the frame have standing design documents in
@@ -377,7 +386,8 @@ Python, [discord.py](https://github.com/Rapptz/discord.py) (slash commands only,
 `discord.Client` + a `CommandTree`), [Pillow](https://python-pillow.org/) for
 rendering, [APScheduler](https://github.com/agronholm/apscheduler) for the
 metabolic tick, and SQLite from the standard library. Firstlight uses twilight blue, jade
-and gold for the closed seed. Grown plants and annual cross-sections retain
+and gold for the closed seed. Jadeweave carries its translucent folds into
+grown plants. Historical captures and annual cross-sections retain
 the [Nord](https://www.nordtheme.com/) palette.
 
 ## License

@@ -140,6 +140,11 @@ Preserve the previous image. Keep automatic restarts, backup jobs and any
 second writer out of this window. Budget space for the original, WAL,
 backups, an extra body and PNG per missing origin and the larger indexes.
 Review [Firstlight](docs/FIRSTLIGHT.md) and [Clearwater](docs/CLEARWATER.md).
+[Jadeweave](docs/JADEWEAVE.md) needs no additional schema step, key or
+asset mount. Keep the cumulative window below. On a rehearsal copy allow
+for a new attachment at the first required delivery of each grown portrait.
+Check the host's memory headroom with two renders and confirm the appearance
+in a maintainer-controlled test guild before approving a rollout.
 
 1. Provision and escrow the key. Compare the installed image with the
    deployment record. Check out the approved revision for the new build.
