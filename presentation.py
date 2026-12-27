@@ -830,6 +830,13 @@ def alt_text(
             text += ", " + ("one of them" if scarred == 1 else f"{scarred} of them") + " grey from drought"
         return (text + ".")[:ALT_TEXT_LIMIT]
 
+    if structure.is_germ(plant):
+        dry = moisture.stage(moisture_value) in (moisture.Stage.WITHERED, moisture.Stage.DRY)
+        light = "Its dry shell reveals fine golden threads." if dry else (
+            "Its translucent folds look fresh and green around a warm inner light."
+        )
+        return f"A closed jade seed floats in gold rings above dark water. {light}"[:ALT_TEXT_LIMIT]
+
     state = voice.read_state(plant, moisture_value)
     condition = _ALT_CONDITION[state.mood]
     if state.mood in (voice.Mood.SEEDLING, voice.Mood.REBORN) and moisture.stage(moisture_value) in (
