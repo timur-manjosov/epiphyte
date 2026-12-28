@@ -68,6 +68,26 @@ def test_reference_union_on_a_star(children):
     assert all(0 <= v <= 1 and (v == 0) == (n.state is DEAD) for n, v in zip(p.nodes, field, strict=True))
 
 
+@given(st.lists(st.tuples(st.integers(0, 127), st.sampled_from([TIP, LIVE, DEAD])), min_size=1, max_size=64))
+def test_arbitrary_forks_and_living_islands_match_a_walk_from_each_tip(entries):
+    parents = [None] + [slot % i for i, (slot, _) in enumerate(entries, 1)]
+    states = [LIVE, *(state for _, state in entries)]
+    for parent in parents[1:]:
+        if states[parent] is TIP:
+            states[parent] = LIVE
+    p = tree(parents, states)
+    tips = [0] * len(states)
+    for i in p.active_tips:
+        while i is not None and states[i] is not DEAD:
+            tips[i] += 1
+            i = parents[i]
+    reference = [
+        0.0 if state is DEAD else 1 - (1 - light.REST) * (1 - light.TIP_SHARE) ** n
+        for state, n in zip(states, tips, strict=True)
+    ]
+    assert light.support(p) == pytest.approx(reference)
+
+
 def test_coincident_geometry_and_a_dead_host_do_not_transfer_support_to_a_guest():
     dead = tree([None, 0], [DEAD, DEAD])
     guest = tree([None, 0], [LIVE, TIP], s._epiphyte_seed(dead.seed))

@@ -14,6 +14,8 @@ from jadeweave.light import Field
 from jadeweave.material import SAMPLE, mix
 from structure import NodeState
 
+_ALPHA = 247
+
 
 @dataclass(frozen=True, slots=True)
 class Fibre:
@@ -32,13 +34,17 @@ def fibres(layer: Layer, spread: float) -> list[Fibre]:
     """Scale fixed individual curves within the room below the existing cap."""
     if spread <= 0 or layer.body.passenger or len(layer.x) < 2:
         return []
+    gain = spread**0.42
+    # Even the thickest fibre would round to zero opacity. In particular,
+    # one ulp above the voice threshold all curve samples coincide.
+    if round(_ALPHA * gain) == 0:
+        return []
     x, y = layer.at(0)
     # At full extension |lean| + curl + both lateral terms < 1.6.
     # Reserve 14 pixels on each side and 17 below for tips and filtering.
     width = min(64, (min(x, SIZE[0] - x) - 14) / 1.6) * spread**0.79
     depth = min(132, SIZE[1] - y - 17) * spread**0.86
     heft = radius(layer, layer.body.ends[0]) * 0.49 * math.sqrt(spread)
-    gain = spread**0.42
     result = []
     # Paint the outer threads first. No additional biological nodes.
     for index, direction in enumerate((-1, 1, 0.66, -0.65, -0.32, 0.34, 0)):
@@ -101,7 +107,7 @@ def paint(image: Canvas, layer: Layer, spread: float, field: Field) -> None:
                 (x + 0.21 * width, y),
             )
             if last:
-                alpha = round(247 * fibre.opacity * (1 - t) ** 0.52)
+                alpha = round(_ALPHA * fibre.opacity * (1 - t) ** 0.52)
                 quad = [last[0], last[1], section[1], section[0]]
                 lane = [last[2], last[3], section[3], section[2]]
                 colour.polygon(quad, (*shade, alpha))

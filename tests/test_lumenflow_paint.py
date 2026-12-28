@@ -155,6 +155,25 @@ def test_a_dead_host_adds_no_light_under_an_independent_guest():
     assert outer.visible.getbbox()[3] < round(layers[0].y[0] * material.SAMPLE)
 
 
+def test_real_guest_and_host_recover_the_same_lighting_and_order_on_reload():
+    seed = 0x5A5A1234ABCD0F0F
+    p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 0.7, 2688, 0.8, 0.5, 0.5)
+    assert p.epiphyte
+    saved = s.serialize(p)
+
+    def observe(plant):
+        image, layers = frame(plant, 0.79, 1, True)
+        keys = [m.key() for m in portrait.arrange(layers, 0.79)]
+        fields = [light.field(layer.body, 0.79) for layer in layers]
+        paths = [roots.fibres(layer, 1) for layer in layers]
+        assert keys == sorted(keys) and len(paths[0]) == 14 and not paths[1]
+        assert image.visible.getbbox() and fields[0].root() > 0 and not fields[1].root()
+        return keys, fields, paths, image.visible, image.surface
+
+    assert observe(p) == observe(s.deserialize(saved))
+    assert s.serialize(p) == saved
+
+
 def test_reflected_leaf_rims_stay_dark_and_inner_light_tracks_the_fold():
     p = tree([None, 0], [LIVE, TIP], 0x5A5A1234ABCD0F0F)
     (layer,) = anatomy.project(anatomy.analyse(p, s.genome_from_seed(p.seed)), 1, False)
@@ -198,10 +217,12 @@ def test_root_paths_scale_in_place_instead_of_redrawing_a_new_fan(seed):
     (layer,) = anatomy.project(bodies, 1, True)
     base = layer.at(0)
     assert not roots.fibres(layer, s.root_spread(0.5))
+    tiny = s.root_spread(math.nextafter(0.5, 1))
+    assert tiny > 0 and not roots.fibres(layer, tiny)
     full = roots.fibres(layer, 1)
     assert full == roots.fibres(anatomy.project(bodies, 1, False)[0], 1)
     assert len(full) == 14
-    for v in (0.65, 0.75, 0.9):
+    for v in (0.51, 0.65, 0.75, 0.9):
         spread = s.root_spread(v)
         part = roots.fibres(layer, spread)
         for a, b in zip(part, full, strict=True):
