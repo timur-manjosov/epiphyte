@@ -360,3 +360,156 @@ def test_quarter_refresh_only_replaces_exposed_grown_bodies(monkeypatch, tmp_pat
     for label in ("same", "after"):
         assert report[label]["skipped"] == 48
         assert report[label]["misses"] == report[label]["uploads"] == report[label]["edits"] == 0
+
+
+def test_new_root_key_can_retain_the_attachment_and_survive_an_empty_cache(tmp_path, monkeypatch):
+    """A small nonzero spread can round away or affect a real pixel."""
+    clock = Time()
+    clock.wall = utc(2028, 2, 13)
+    path = tmp_path / "roots.db"
+    # First two rows of the six-spread review. The dense row may have a
+    # small visible change, so judge the upload by the actual painted bytes.
+    plants = [
+        s.grow(s.germinate(seed), s.genome_from_seed(seed), 1, steps, 0.8, 0.5, 0.5, 0.5)
+        for seed, steps in ((1, 2), ((1 << 63) - 1, 45))
+    ]
+    assert [len(p.nodes) for p in plants] == [2, 218]
+    with closing(storage.Storage(str(path))) as store:
+        for guild, p in enumerate(plants, 1):
+            store.save(storage.GuildState(guild, p, 1.0, clock.wall, 100 + guild, 55))
+    assert clearwater.upgrade(path, tmp_path / "before.db", KEY) == (2, 0)
+    original = _stored_bodies(str(path)), archives(path)
+    voice = 0.0
+
+    def start():
+        client = client_at(path, clock, monkeypatch)
+        del client.refresh_channel_message
+        channels = {100 + i: endpoint(client, p, 1.0) for i, p in enumerate(plants, 1)}
+        client._text_channel = AsyncMock(side_effect=channels.get)
+        client._voice_activity = lambda guild, now: voice
+        return client, channels
+
+    async def exercise():
+        nonlocal voice
+        receipts = {}
+        client, channels = start()
+        try:
+            for v, misses in ((0.0, 2), (0.50, 2), (0.51, 4)):
+                voice = v
+                for guild, p in enumerate(plants, 1):
+                    await client.refresh_channel_message(guild)
+                    edit = channels[100 + guild].get_partial_message.return_value.edit
+                    current = client._receipts[guild]
+                    assert current.image == flow.fingerprint(p, 1.0, v, (), False)
+                    assert current.status == "sent"
+                    if v == 0:
+                        assert edit.await_count == 1
+                    else:
+                        previous = receipts[guild]
+                        assert (previous.image == current.image) == (v == 0.5)
+                        changed = current.content != previous.content
+                        assert edit.await_count == 1 + int(changed)
+                        if guild == 1 or v == 0.5:
+                            assert not changed
+                    (attachment,) = edit.await_args.kwargs["attachments"]
+                    assert attachment.fp.getvalue() == client._cache.entries[current.image][1]
+                    assert current.content == hashlib.sha256(attachment.fp.getvalue()).digest()
+                    channels[100 + guild].send.assert_not_awaited()
+                    receipts[guild] = current
+                assert client._cache.misses == misses and not client._cache.hits
+        finally:
+            await client._close_storage()
+        client, channels = start()
+        try:
+            for guild in receipts:
+                ch = channels[100 + guild]
+                assert client._receipts[guild] == receipts[guild]
+                await client.refresh_channel_message(guild)
+                ch.get_partial_message.return_value.edit.assert_not_awaited()
+                ch.send.assert_not_awaited()
+            assert not client._cache.entries and not client._cache.misses
+        finally:
+            await client._close_storage()
+
+    asyncio.run(exercise())
+    assert (_stored_bodies(str(path)), archives(path)) == original
+    assert clearwater.verify(path, KEY) == (2, 0)
+
+
+def test_private_render_can_finish_after_a_newer_public_and_private_quarter(monkeypatch, tmp_path):
+    """Hold only the old painter. The two later readers must share a different picture."""
+    clock = Time()
+    clock.wall = utc(2028, 4) - 0.5
+    path = tmp_path / "overlap.db"
+    with closing(storage.Storage(str(path))) as store:
+        store.save(storage.GuildState(1, P, 0.75, clock.wall, 100, 55))
+    assert clearwater.upgrade(path, tmp_path / "original.db", KEY) == (1, 0)
+    prior = _stored_bodies(str(path)), archives(path)
+    client = client_at(path, clock, monkeypatch)
+    client._pause(1)  # isolate the calendar by holding biological observation time fixed
+    del client.refresh_channel_message
+    monkeypatch.setattr(bot, "client", client)
+    monkeypatch.setattr(client, "living_message_needs_reanchor", lambda _: False)
+    ch = endpoint(client, P, 0.75)
+    client._text_channel = AsyncMock(return_value=ch)
+    edit = ch.get_partial_message.return_value.edit
+    old, new = _make_interaction(), _make_interaction(user_id=43)
+    state = client.state(1)
+    args = P, 0.75, 0.0, (), False
+    paint = flow.paint
+    march, april = (paint(*args, q) for q in (0, 1))
+    first, second = (flow.fingerprint(*args, q) for q in (0, 1))
+    assert march != april and first != second
+
+    def reply(interaction):
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        interaction.followup.send.assert_awaited_once()
+        values = interaction.followup.send.await_args.kwargs
+        values["view"].stop()
+        assert values["ephemeral"]
+        return values["file"].fp.getvalue()
+
+    async def exercise():
+        entered = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def hold(*values):
+            assert values[:-1] == args
+            if values[-1] == 0:
+                loop.call_soon_threadsafe(entered.set)
+                assert release.wait(20)
+            return paint(*values)
+
+        monkeypatch.setattr(flow, "paint", hold)
+        cache = client._cache
+        task = asyncio.create_task(bot.plant.callback(old))
+        try:
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                old.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+                assert set(cache.pending) == {first}
+                clock.add(1)
+                await asyncio.wait_for(
+                    asyncio.gather(client.refresh_channel_message(1), bot.plant.callback(new)), 10
+                )
+                assert not task.done() and set(cache.pending) == {first}
+                confirmed = client._receipts[1]
+                assert confirmed.image == second and confirmed.content == hashlib.sha256(april).digest()
+                edit.assert_awaited_once()
+                (file,) = edit.await_args.kwargs["attachments"]
+                assert file.fp.getvalue() == reply(new) == april
+            finally:
+                release.set()
+                await task
+            assert reply(old) == march and client._receipts[1] == confirmed
+            assert client.state(1) == state and not cache.pending
+            assert cache.peak == cache.misses == 2 and cache.hits + cache.shared == 1
+            assert {key: data for key, (_, data) in cache.entries.items()} == {first: march, second: april}
+            ch.send.assert_not_awaited()
+        finally:
+            await client._close_storage()
+
+    asyncio.run(exercise())
+    assert (_stored_bodies(str(path)), archives(path)) == prior
+    assert clearwater.verify(path, KEY) == (1, 0)

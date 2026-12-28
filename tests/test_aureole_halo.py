@@ -45,26 +45,45 @@ def test_successors_lose_only_the_mutated_allele_including_across_actual_death()
             ] == [index]
 
 
-def check(sig, full):
+def test_each_field_keeps_all_128_levels_without_changing_the_other_eight():
+    # Distinguish the continuous coordinates from their eventual quantization
+    # to strokes. Two distinct angles, for instance, can wrap to the same ray.
+    seed = SEEDS[27]
+    original = astuple(shape(seed))
+    for i, initial in enumerate(original):
+        fixed = seed & ~(127 << (7 * i))
+        values = []
+        for allele in range(128):
+            traits = astuple(shape(fixed | (allele << (7 * i))))
+            assert traits[:i] + traits[i + 1 :] == original[:i] + original[i + 1 :]
+            values.append(traits[i])
+        assert values[0] <= initial <= values[-1]
+        assert all(a < b for a, b in pairwise(values))
+
+
+def check(sig):
     assert all(map(math.isfinite, astuple(sig)))
     assert 4 / 176 - 1e-10 <= sig.gap <= 10.4 / 176 + 1e-10
     assert 0 < sig.oval <= 0.023001
     assert 0 < sig.third <= 0.009001
     assert all(120 < channel < 256 for channel in sig.gold())
     rings = sig.contours()
-    assert len(rings) == 4 and len({len(c) for c in rings}) == 1
+    assert len(rings) == 4 and all(len(c) == 385 for c in rings)
     assert all(c[0] == c[-1] for c in rings)
+    assert sig.contours() == rings
     for points in zip(*rings, strict=True):
+        # Nesting between samples requires matching rays as well as ordered radii.
+        x, y = points[0]
+        for u, v in points[1:]:
+            assert x * u + y * v > 0 and abs(x * v - y * u) < 1e-14
         radii = [math.hypot(*p) for p in points]
         assert 0.959 < min(radii) <= max(radii) < 1.26
         for a, b in pairwise(radii):
             assert 0.014 < b - a < 0.074
-    if full:
-        assert sig.contours() == rings
-        for orbit in rings:
-            for (x, y), (u, v) in pairwise(orbit):
-                assert x * v - y * u > 0
-                assert math.hypot(x - u, y - v) < 0.025
+    for orbit in rings:
+        for (x, y), (u, v) in pairwise(orbit):
+            assert x * v - y * u > 0
+            assert math.hypot(x - u, y - v) < 0.025
 
 
 def test_extreme_genotypes_close_four_nested_rings_with_a_positive_clearance():
@@ -72,15 +91,15 @@ def test_extreme_genotypes_close_four_nested_rings_with_a_positive_clearance():
     for bits in range(512):
         seed = sum(127 << (7 * i) for i in range(9) if bits & (1 << i))
         sig = shape(seed)
-        check(sig, False)
+        check(sig)
         signatures.add(sig)
     assert len(signatures) == 512
 
 
 @given(st.integers(0, (1 << 63) - 1))
 @settings(max_examples=28, deadline=None)
-def test_interior_alleles_follow_the_same_counterclockwise_order(seed):
-    check(shape(seed), True)
+def test_interior_alleles_follow_the_same_positive_angular_order(seed):
+    check(shape(seed))
 
 
 def test_geometry_never_touches_the_crop_and_foil_is_an_independent_decision():
