@@ -5,11 +5,13 @@ import hashlib
 import io
 from pathlib import Path
 
+import pytest
 from PIL import Image, features
 
 import flow
 import render
 import structure as s
+from scripts import lumenflow_diagnostics
 
 GALLERY = Path(__file__).resolve().parents[1] / "assets/reviews/lumenflow"
 
@@ -17,6 +19,21 @@ GALLERY = Path(__file__).resolve().parents[1] / "assets/reviews/lumenflow"
 def entries(name):
     with (GALLERY / name).open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
+
+
+def test_light_diagnostic_accepts_the_actual_png_and_rejects_one_wrong_channel():
+    body = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
+    with Image.open(GALLERY / "hero-first.png") as original:
+        trace = lumenflow_diagnostics.inspect(body, 1.0, 0.0, original)
+        assert trace.visible.getbbox()
+        changed = original.copy()
+        wrong_size = Image.frombytes("RGB", original.size[::-1], original.tobytes())
+        wrong_mode = Image.frombytes("YCbCr", original.size, original.tobytes())
+    r, g, b = changed.getpixel((0, 0))
+    changed.putpixel((0, 0), (r, g ^ 1, b))
+    for different in (changed, wrong_size, wrong_mode):
+        with pytest.raises(ValueError, match="portrait"):
+            lumenflow_diagnostics.inspect(body, 1.0, 0.0, different)
 
 
 def test_review_files_match_their_index_and_full_portraits_replay_from_the_recorded_lives():

@@ -105,7 +105,11 @@ def inspect(p: s.Structure, m: float, voice: float, expected: Image.Image) -> Di
         portrait.expose(
             frame, layers, marks, m, s.root_spread(voice), render._parch(render._bloom_color(g), m)
         )
-    assert frame.finish() == expected
+    # Pillow equality also compares Python classes and container metadata.
+    # A decoded PNG and a working RGB image have different classes.
+    final = frame.finish()
+    if final.mode != expected.mode or final.size != expected.size or final.tobytes() != expected.tobytes():
+        raise ValueError("Diagnostic trace differs from the public portrait")
     return Diagnostic(
         _potential(layers),
         frame.surface.resize(SIZE, Image.Resampling.LANCZOS),
