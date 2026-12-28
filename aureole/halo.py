@@ -117,4 +117,4 @@ def paint(room: Image.Image, frame: Frame, trait: Signature, seed: int) -> None:
     small = mask.reduce(4)
     halo = small.filter(ImageFilter.BoxBlur(2.45)).point(lambda i: i * 1.60)
     glow = ImageChops.add(small.point(lambda i: i * 0.35), halo).resize(_FOIL, Image.Resampling.BILINEAR)
-    room.paste(trait.gold(), (0, 0, *_FOIL), ImageChops.screen(mask, glow))
+    room.paste(Image.new("RGB", _FOIL, trait.gold()), (0, 0), ImageChops.screen(mask, glow))

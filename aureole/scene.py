@@ -93,8 +93,7 @@ def focus(plate: Plate, placement: Frame) -> Subject:
     work, box = placement.crop(bounds)
     diffuse = Image.new("RGB", SIZE)
     x, y, u, v = placement.box
-    if plate.visible.getbbox():
-        diffuse.paste(composition.scatter(plate.visible, (u - x, v - y)), (x, y))
+    diffuse.paste(composition.scatter(plate.visible, (u - x, v - y)), (x, y))
     return Subject(placement, box, plate.transfer(work), diffuse)
 
 

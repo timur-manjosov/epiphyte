@@ -3,7 +3,7 @@
 import math
 from dataclasses import replace
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 import render
 import structure as s
@@ -185,3 +185,31 @@ def test_filtered_body_has_no_ringing_outside_the_range_of_a_flat_material_edge(
     identical_room = Image.new("RGB", (170, 170), pigment)
     delta = ImageChops.difference(identical_room, exposed.over(identical_room))
     assert max(hi for _, hi in delta.getextrema()) <= 2
+
+
+def test_scatter_bounds_the_two_filters_without_losing_a_single_edge_sample(monkeypatch):
+    seen = []
+    original = Image.Image.filter
+
+    def observe(image, kernel):
+        if isinstance(kernel, ImageFilter.GaussianBlur):
+            seen.append(image.width * image.height)
+        return original(image, kernel)
+
+    monkeypatch.setattr(Image.Image, "filter", observe)
+    for location in ((404, 825), (0, 0), (879, 1112), (135, 0), (0, 260), (958, 100)):
+        plate = Image.new("RGB", (960, 1200))
+        plate.paste(Image.new("RGB", (81, 88), (18, 188, 255)), location)
+        small = plate.reduce(4)
+        near = small.filter(ImageFilter.GaussianBlur(1.16)).point(composition._NEAR)
+        far = small.filter(ImageFilter.GaussianBlur(6.25)).point(composition._FAR)
+        reference = ImageChops.screen(near, far)
+        reference.paste((0, 0, 0), (0, 0, *reference.size), composition._WINDOW)
+        seen.clear()
+        for size in (SIZE, (408, 510)):
+            expected = reference.resize(size, Image.Resampling.BILINEAR)
+            assert composition.scatter(plate, size) == expected
+        assert len(seen) == 4 and max(seen) < small.width * small.height // 10
+    seen.clear()
+    assert not composition.scatter(Image.new("RGB", plate.size)).getbbox()
+    assert not seen

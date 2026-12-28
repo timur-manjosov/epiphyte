@@ -2,7 +2,7 @@
 
 Each draw deposits an RGBA surface and a separate, unassociated source.
 An opaque surface without a source erases all direct light behind it.
-Only visible sources enter the two bounded, frame-wide diffusion passes.
+Only visible sources enter the two bounded diffusion passes.
 """
 
 from __future__ import annotations
@@ -74,10 +74,21 @@ _WINDOW = _falloff()
 def scatter(visible: Image.Image, size: tuple[int, int] = SIZE) -> Image.Image:
     """A narrow penumbra and a slower falloff, both at bounded raster cost."""
     small = visible.reduce(SAMPLE * 2)
-    near = small.filter(ImageFilter.GaussianBlur(1.16)).point(_NEAR)
-    far = small.filter(ImageFilter.GaussianBlur(6.25)).point(_FAR)
-    diffuse = ImageChops.screen(near, far)
-    diffuse.paste((0, 0, 0), (0, 0, *diffuse.size), _WINDOW)
+    bounds = small.getbbox()
+    if not bounds:
+        return Image.new("RGB", size)
+    # Pillow's three extended box passes for sigma 6.25 each reach at
+    # most seven samples. Clip only at the original boundary, where
+    # extending the edge pixel is exactly the uncropped operation.
+    x, y, u, v = bounds
+    pad = 3 * 7
+    box = max(0, x - pad), max(0, y - pad), min(small.width, u + pad), min(small.height, v + pad)
+    sources = small.crop(box)
+    near = sources.filter(ImageFilter.GaussianBlur(1.16)).point(_NEAR)
+    far = sources.filter(ImageFilter.GaussianBlur(6.25)).point(_FAR)
+    diffuse = Image.new("RGB", small.size)
+    diffuse.paste(ImageChops.screen(near, far), box)
+    diffuse.paste(Image.new("RGB", small.size), (0, 0), _WINDOW)
     return diffuse.resize(size, Image.Resampling.BILINEAR)
 
 
@@ -148,5 +159,7 @@ class Plate(Canvas):
         material = self.surface.crop(box)
         extinction = self.visible.crop(box)
         lit = ImageChops.screen(material, extinction)
-        extinction.paste((255, 255, 255), (0, 0, *lit.size), self.coverage.crop(box))
+        # A cropped constant image uses Pillow's image-to-image blending
+        # path, with the same byte rounding as a masked solid fill.
+        extinction.paste(Image.new("RGB", lit.size, "white"), (0, 0), self.coverage.crop(box))
         return Transfer(material, lit, extinction)

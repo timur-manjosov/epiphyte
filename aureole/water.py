@@ -178,7 +178,7 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
     x = round(frame.water_x)
     for mask, colour in ((_SHEEN, (90, 176, 168)), (_GLINT, (182, 200, 152))):
         rx, ry = mask.width // 2, mask.height // 2
-        surface.paste(colour, (x - rx, _BAND - ry, x + rx, _BAND + ry), mask)
+        surface.paste(Image.new("RGB", mask.size, colour), (x - rx, _BAND - ry), mask)
     mask = Image.new("L", (_WIDTH * _SAMPLE, height * _SAMPLE))
     draw = ImageDraw.Draw(mask)
     for i, wave in enumerate(waves(frame, seed)):
@@ -190,6 +190,6 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
             last = point
     rims = mask.reduce(_SAMPLE)
     mist = rims.filter(ImageFilter.BoxBlur((2.5, 1.5)))
-    surface.paste((118, 202, 192), (0, 0, *surface.size), mist.point(lambda i: i * 1.70))
-    surface.paste((241, 220, 170), (0, 0, *surface.size), rims)
+    surface.paste(Image.new("RGB", surface.size, (118, 202, 192)), (0, 0), mist.point(lambda i: i * 1.70))
+    surface.paste(Image.new("RGB", surface.size, (241, 220, 170)), (0, 0), rims)
     room.paste(surface, bounds)
