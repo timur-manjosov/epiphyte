@@ -21,24 +21,21 @@ import flow
 import structure as s
 
 BASE = "c87b8cb6fa48c45d0a54cf82208c45dd19946e0b"
-SOURCE = "d3b35a2fbe1fc6df8e3b6c82e180668a349116bec7e9493b6737eac2b83e56ec"
+SOURCE = "c53ac0422c58c44fe0fb557d5cebe2321903fc638f661f587b531aa74c22ce8d"
 
 
 def verify(root: Path) -> Path:
     """Catch a stale export or a mixed painter before starting a comparison."""
     root = root.resolve()
-    paths = [p.relative_to(root) for p in (root / "jadeweave").glob("*.py")]
-    paths.extend(
-        Path(p)
-        for p in (
-            "flow.py",
-            "render.py",
-            "structure.py",
-            "firstlight.py",
-            "scripts/jadeweave_study.py",
-            "bench/jadeweave_cost.py",
-        )
+    # Include the mock transport and its imports as well as both painters.
+    patterns = (
+        "*.py",
+        "jadeweave/*.py",
+        "scripts/jadeweave_study.py",
+        "bench/jadeweave*.py",
+        "bench/clearwater_cost.py",
     )
+    paths = [p.relative_to(root) for pattern in patterns for p in root.glob(pattern)]
     checksum = hashlib.sha256()
     for path in sorted(paths):
         checksum.update(path.as_posix().encode() + b"\0" + (root / path).read_bytes())

@@ -1,5 +1,8 @@
 """Generate review plates from synthetic trajectories. Use a new directory.
 
+Run the archived 1.3 edition at c87b8cb for the historical labels and art.
+The Lumenflow study reuses the synthetic cases and evidence writer below.
+
     python scripts/jadeweave_review.py DEST [--full RAW_PNG_DIR]
 
 All labels, crops, overlays and JPEGs are confined to this offline review.
@@ -53,7 +56,7 @@ def plate(title: str, note: str, width: int, height: int) -> Image.Image:
     """An ink border, a scale rule and an unambiguous reading key."""
     page = Image.new("RGB", (width + 2 * PAD, height + HEAD + PAD), INK)
     label(page, PAD, 30, title, 36, IVORY, width - 290)
-    label(page, PAD + width - 237, 42, "EPIPHYTE    /    JADEWEAVE   1.3", 16, GOLD, 237)
+    label(page, PAD + width - 237, 42, "EPIPHYTE    /    LUMENFLOW   1.4", 16, GOLD, 237)
     label(page, PAD, 78, note, 19, MUTED, width)
     draw = ImageDraw.Draw(page)
     draw.line((PAD, 108, width + PAD, 108), "#26444b", 2)
@@ -116,15 +119,33 @@ class Gallery:
             version = "nord/1"
             data = render.render_legacy(p, m, g, voice, wind).getvalue()
         elif method == "flat":
-            version = "study/flat-1"
+            version = "study/flat-2"
             data = study.flat(p, m, voice, wind)
         elif method == "native":
             assert not (voice or wind)
-            version = "study/native-1"
+            version = "study/native-2"
             data = study.native(p, m)
         else:
             assert method == "public"
             data = render.render(p, m, g, voice, wind).getvalue()
+        assert not keep or method == "public"
+        return self.record(key, life, m, title, voice, wind, version, data, keep)
+
+    def record(
+        self,
+        key: str,
+        life: Life,
+        m: float,
+        title: str,
+        voice: float,
+        wind: bool,
+        version: str,
+        data: bytes,
+        keep: bool,
+    ) -> Frame:
+        """Index a rendered PNG, including an independently replayed comparison."""
+        p = life.plant
+        g = s.genome_from_seed(p.seed)
         with Image.open(io.BytesIO(data)) as png:
             assert png.format == "PNG" and png.size == SIZE and png.mode == "RGB"
             image = png.copy()
@@ -134,7 +155,6 @@ class Gallery:
         if self.full:
             (self.full / file).write_bytes(data)
         if keep:
-            assert method == "public"
             (self.folder / file).write_bytes(data)
         germ = s.is_germ(p)
         tip_count = len(p.active_tips)
@@ -227,7 +247,7 @@ class Gallery:
 
 @dataclass(frozen=True)
 class Case:
-    """One row, also a paired Nord and Jadeweave example."""
+    """One row, also a paired Nord and current portrait example."""
 
     life: Life
     amount: float
@@ -292,7 +312,7 @@ def compare(gallery: Gallery, rows: list[Case]) -> None:
         pairs = []
         for j, case in enumerate(rows[6 * batch : 6 * batch + 6]):
             i = 6 * batch + j + 1
-            for method, name in (("nord", "Nord"), ("public", "Jadeweave")):
+            for method, name in (("nord", "Nord"), ("public", "Lumenflow")):
                 key = f"pair-{i:02}-{name.lower()}"
                 pairs.append(
                     gallery.capture(
@@ -348,7 +368,7 @@ def growth(gallery: Gallery) -> None:
             f"growth-{group + 1}",
             f"Out of Firstlight     /     {group + 1} of 2",
             "Read two rows per life. Water is 0.00 at birth and 1.00 thereafter. "
-            "The first extension switches to Jadeweave.",
+            "The first extension switches to Lumenflow.",
             frames,
             4,
             364,
@@ -438,7 +458,7 @@ def lifecycle(gallery: Gallery, rows: list[Case]) -> None:
     gallery.grid(
         "states",
         "What survives",
-        "Different histories. Warm ash marks dead wood. Only living tips carry "
+        "Different histories. Silver marks dead wood. Only living tips carry "
         "foliage. The last three frames form one lineage.",
         frames,
         4,
