@@ -65,7 +65,11 @@ class Field:
     def leaf(self, node: int, depth: float, grain: float) -> float:
         """A fan's existing pose and grain give each rib a stable exposure."""
         near = max(0.0, min(1.0, 0.48 + 0.86 * depth))
-        return self.wood(node) * (0.60 + 0.29 * near + 0.11 * math.cos(2.4 * grain))
+        return (
+            self.power
+            * min(1.0, self.support[node] / (REST + TIP_SHARE * (1 - REST)))
+            * (0.56 + 0.30 * near + 0.14 * math.cos(2.4 * grain))
+        )
 
     def root(self) -> float:
         """Aerial fibres draw only from the host's actual basal tissue."""

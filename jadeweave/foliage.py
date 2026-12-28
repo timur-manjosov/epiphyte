@@ -8,6 +8,8 @@ from itertools import pairwise
 
 from PIL import Image, ImageChops, ImageDraw
 
+from jadeweave.anatomy import Point
+from jadeweave.composition import Canvas, Ink, radiance
 from jadeweave.leaves import Blade
 from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 
@@ -58,8 +60,8 @@ def _relief() -> tuple[Image.Image, Image.Image]:
         for v, spot, crest, a, b, c in columns:
             pearl = glint * spot + ridge * crest + 22 * math.sin(wave - a)
             satin = 7 * math.sin(b + coarse) + 2.4 * math.sin(c - fine)
-            value = v + light + pearl + satin
-            values.append(max(1, min(242, round(value * 0.945))))
+            value = round((v + light + pearl + satin) * 0.945)
+            values.append(1 if value < 1 else 242 if value > 242 else value)
     tile = Image.frombytes("L", (2 * HALF, ROWS), bytes(values))
     return tile.crop((0, 0, HALF, ROWS)), tile.crop((HALF, 0, 2 * HALF, ROWS))
 
@@ -77,31 +79,31 @@ def membranes(hue: float, water: float, passenger: bool) -> list[bytes]:
     else:
         wet = ramp(
             (0, (5, 29, 47)),
-            (35, (10, 68, 77)),
-            (71, (24, 113, 116)),
-            (108, (40, 160, 147)),
-            (148, (81 + round(49 * hue), 196, 163)),
-            (191, (143 + round(53 * hue), 230, 193)),
-            (231, (199, 244, 211)),
-            (255, (254, 238, 173)),
+            (35, (8, 48, 62)),
+            (71, (8, 76, 91)),
+            (108, (15, 129, 123)),
+            (148, (41 + round(42 * hue), 169, 141)),
+            (191, (103 + round(44 * hue), 208, 166)),
+            (231, (163, 235, 190)),
+            (255, (227, 233, 163)),
         )
     dry = ramp((0, (23, 37, 51)), (106, (106, 125, 104)), (225, (199, 202, 160)), (255, (248, 227, 170)))
     dyes = [mix(d, c, 0.23 + 0.77 * water) for c, d in zip(wet, dry, strict=True)]
     # Zero is transparent. The highest levels are reserved for veins and rims.
     colours = [dyes[round(i * 255 / 242)] for i in range(243)]
-    colours += [(195, 249, 213)] * 7 + [(255, 234, 162)] * 6
+    colours += [(147, 226, 182)] * 7 + [(245, 220, 154)] * 6
     alpha = [round(234 - 45 * math.sin(i / 255 * math.pi) ** 2) for i in range(256)]
     for i in range(61):
         alpha[i] = round(alpha[i] * (i / 61) ** 0.65)
-    return [pigment(colours, alpha, 0.64 + grade * 0.072) for grade in range(6)]
+    return [pigment(colours, alpha, 0.52 + grade * 0.096) for grade in range(6)]
 
 
-def _tile(blade: Blade) -> Image.Image:
+def _tile(blade: Blade) -> tuple[Image.Image, list[Point], list[Point]]:
     # Fit the outline, seam and lighting to the same nonuniform grid.
     # Spend more strips near the two cusps. A strip is one inverse bilinear
     # patch of each half of the lamina, bounded in that half's coordinates.
     n = max(3, round(blade.length * SAMPLE))
-    count = 8 + round(math.sqrt(n))
+    count = max(7, round(1.26 * math.sqrt(n)))
     xs: list[tuple[int, float, float, float]] = []
     for i in range(count + 1):
         row = round(n * (1 - math.cos(math.pi * i / count)) / 2)
@@ -112,6 +114,9 @@ def _tile(blade: Blade) -> Image.Image:
     half = math.ceil(max(max(-v[1], v[3]) for v in xs)) + 4
     size = 2 * half, n + 4
     panels = []
+    # Small blades can point-sample the intrinsic satin texture.
+    # Both their relief and the rim still turn with bilinear filtering.
+    method = Image.Resampling.NEAREST if n < 160 else Image.Resampling.BILINEAR
     for side in (1, 2):
         mesh = []
         for a, b in pairwise(xs):
@@ -136,7 +141,7 @@ def _tile(blade: Blade) -> Image.Image:
             )
             mesh.append(((half + left, 2 + y0, half + right, 2 + y1), quad))
         source = _relief()[side - 1 if blade.face > 0 else 2 - side]
-        panels.append(source.transform(size, Image.Transform.MESH, mesh, Image.Resampling.BILINEAR))
+        panels.append(source.transform(size, Image.Transform.MESH, mesh, method))
     tile = ImageChops.lighter(*panels)
     draw = ImageDraw.Draw(tile)
     for side in (1, 3):
@@ -148,13 +153,22 @@ def _tile(blade: Blade) -> Image.Image:
         if n > 115:
             start = round(len(xs) * (0.18 + 0.07 * blade.grain))
             draw.line(curve[start : start + len(xs) // 2], rim, round(1 + n * 0.008))
-    draw.line([(half + v[2], 2 + v[0]) for v in xs], 248, max(1, round(n * 0.008)))
-    return tile
+    midrib = [(half + v[2], 2.0 + v[0]) for v in xs]
+    draw.line(midrib, 173, max(1, round(n * 0.006)))
+    bounds = [(x, float(y)) for y, left_edge, _, right_edge in xs for x in (left_edge, right_edge)]
+    return tile, midrib, bounds
 
 
-def _threads(tile: Image.Image, blade: Blade) -> None:
+Thread = tuple[list[Point], int, int]
+
+
+def _threads(tile: Image.Image, blade: Blade, power: float) -> list[Thread]:
     draw = ImageDraw.Draw(tile)
     cx, n = tile.width / 2, tile.height - 4
+
+    # Relief includes rims and bright inclusions. Only actual veins
+    # contribute to this second field, in the same intrinsic coordinates.
+    rays: list[Thread] = []
 
     def xy(t: float, u: float) -> tuple[float, float]:
         return cx + SAMPLE * blade.offset(t, u), 2 + n * t
@@ -171,29 +185,70 @@ def _threads(tile: Image.Image, blade: Blade) -> None:
         span = 0.27 + 0.063 * math.sin(i + blade.twist * 3)
         sign = 1 if i % 2 else -1
         vein = []
-        for j in range(9):
-            v = j / 8
+        detail = 5 if n < 132 else 8
+        for j in range(detail + 1):
+            v = j / detail
             vein.append(xy(t + span * v, sign * 0.91 * v * v * (2.45 - 1.45 * v)))
-        draw.line(vein, 245, max(1, round(n * 0.0038)))
+        width = max(1, round(n * 0.0038))
+        draw.line(vein, 184, width)
+        if power:
+            rays.append((vein, round(power * (218 - 9 * i)), max(1, round(n * 0.006))))
         if n >= 168:
-            draw.line(
-                [xy(t + span * (0.5 + 0.55 * j / 6), sign * (0.393 + 0.19 * j / 6)) for j in range(7)], 225, 1
-            )
+            offshoot = [xy(t + span * (0.5 + 0.55 * j / 6), sign * (0.393 + 0.19 * j / 6)) for j in range(7)]
+            draw.line(offshoot, 218, 1)
+            if power:
+                rays.append((offshoot, round(108 * power), 1))
+    return rays
 
 
-def paint_leaf(image: Image.Image, blade: Blade, fields: list[bytes]) -> None:
+def _transmit(
+    size: tuple[int, int],
+    threads: list[Thread],
+    midrib: list[Point],
+    power: float,
+    ink: Ink,
+    axis: Point,
+    origin: Point,
+) -> Image.Image:
+    # Project each shared vein just once. The blade's material alpha
+    # clips the light to the actual membrane at deposition.
+    c, s = axis
+    x, y = origin
+    mask = Image.new("L", size)
+    rays = ImageDraw.Draw(mask)
+    for points, level, width in threads:
+        rays.line([(x + c * u + s * v, y + s * u - c * v) for u, v in points], level, width)
+    rib = [(x + c * u + s * v, y + s * u - c * v) for u, v in midrib]
+    # The sheath and narrower, brighter core both taper towards the apex.
+    thickness = max(1.69, (midrib[-1][1] - 2) * 0.018)
+    rays.line(rib[: len(rib) * 3 // 5], round(110 * power), round(thickness * 2.85))
+    rays.line(rib, round(179 * power), max(1, round(thickness * 0.7)))
+    rays.line(rib[: len(rib) * 3 // 4], round(251 * power), round(thickness))
+    rays.line(rib[: len(rib) * 2 // 5], round(255 * power), round(thickness * 1.7))
+    return radiance(mask, ink.leaf)
+
+
+def paint_leaf(image: Canvas, blade: Blade, fields: list[bytes], ink: Ink, node: int) -> None:
     """Map two panels and their veins into a tight, rotated local rectangle."""
     grade = max(0, min(5, round(blade.depth * 4 + 3.55)))
-    tile = _tile(blade)
-    _threads(tile, blade)
+    tile, rib, contour = _tile(blade)
+    power = ink.field.leaf(node, blade.depth, blade.grain)
+    threads = _threads(tile, blade, power)
     c, s = math.cos(blade.angle), math.sin(blade.angle)
     ox, oy = blade.origin
     half = tile.width / 2
     length = tile.height - 4
-    width, height = abs(c) * half + 4, abs(s) * half + 4
-    left = math.floor(ox * SAMPLE - width + min(0, s * length))
-    top = math.floor(oy * SAMPLE - height - max(0, c * length))
-    size = (math.ceil(2 * width + abs(s) * length) + 1, math.ceil(2 * height + abs(c) * length) + 1)
+    # Project both edges before rotation so the affine sampler can skip
+    # the large empty corners. Allow for the rim stroke and filter support.
+    horiz = [c * u + s * v for u, v in contour]
+    vert = [s * u - c * v for u, v in contour]
+    padding = 4 + math.ceil(length * 0.005)
+    left = math.floor(ox * SAMPLE + min(horiz)) - padding
+    top = math.floor(oy * SAMPLE + min(vert)) - padding
+    size = (
+        math.ceil(max(horiz) - min(horiz)) + 2 * padding + 1,
+        math.ceil(max(vert) - min(vert)) + 2 * padding + 1,
+    )
     x, y = left - ox * SAMPLE, top - oy * SAMPLE
     inverse = (c, s, half + x * c + y * s, s, -c, 2 + x * s - y * c)
     turned = tile.transform(size, Image.Transform.AFFINE, inverse, Image.Resampling.BILINEAR)
@@ -206,4 +261,9 @@ def paint_leaf(image: Image.Image, blade: Blade, fields: list[bytes]) -> None:
     top += bounds[1]
     turned = turned.crop(bounds)
     patch = tint(turned, fields[grade])
-    image.paste(patch, (left, top), patch)
+    source = None
+    if power:
+        dx = ox * SAMPLE - left - c * half - 2 * s
+        dy = oy * SAMPLE - top - s * half + 2 * c
+        source = _transmit(patch.size, threads, rib, power, ink, (c, s), (dx, dy))
+    image.deposit(patch, (left, top), source)

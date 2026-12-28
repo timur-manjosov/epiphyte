@@ -313,6 +313,7 @@ class Section:
     nx: float
     ny: float
     radius: float
+    owner: int = 0  # distal retained node of this span, zero for a separate basal cap
 
 
 def _tangent(line: list[Point], i: int, width: float) -> Point:
@@ -346,6 +347,7 @@ def sections(arm: Arm) -> list[Section]:
     start = nodes[ids[0]].parent_id
     before = _unit(layer.at(start), points[0]) if start is not None else (0.0, 0.0)
     centres = [points[0]]
+    owners = [ids[1]]
     widths = [radius(layer, body.ends[ids[1]])]
     forks: dict[int, float] = {}
     bend = (body.genome.angle_jitter - 6.5) / 2.5
@@ -355,6 +357,7 @@ def sections(arm: Arm) -> list[Section]:
         curve = span(a, b, before, after, bend)
         before = _unit(a, b)
         centres.extend(curve)
+        owners.extend([ids[j]] * len(curve))
         if body.protected[ids[j]]:
             forks[len(centres) - 1] = layer.distal[ids[j]]
         end = radius(layer, body.ends[ids[j]])
@@ -371,6 +374,6 @@ def sections(arm: Arm) -> list[Section]:
         taper = 1 - math.exp(-distance / (4.6 * r + 5.0))
         radius_here = max(0.45, r * (0.11 + 0.89 * taper**0.72))
         dx, dy = _tangent(centres, j, radius_here)
-        result.append(Section(px, py, -dy, dx, radius_here))
+        result.append(Section(px, py, -dy, dx, radius_here, owners[j]))
     result.reverse()
     return result
