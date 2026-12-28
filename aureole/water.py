@@ -1,0 +1,177 @@
+"""An optical reflection of this exposure and the pool's own grazing light."""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from math import cos, sin, tau
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+from aureole import atmosphere
+from aureole.scene import Frame, Subject
+from jadeweave import SIZE
+from jadeweave.composition import Box
+
+_WIDTH, _HEIGHT = SIZE
+_BAND = 72
+_SAMPLE = 3
+_ARC = tuple((tau * i / 192, cos(tau * i / 192), sin(tau * i / 192)) for i in range(192))
+
+
+def compression(frame: Frame) -> float:
+    """Map each complete working cell to three reflected rows."""
+    return 3 / frame.cell
+
+
+def offsets(frame: Frame, seed: int) -> list[int]:
+    """Two long undulations and a shorter capillary wave, in display pixels."""
+    stream = random.Random(f"aureole:1:drift:{seed}")
+    a, b, c = (stream.uniform(0, tau) for _ in range(3))
+    return [
+        round(1.7 * sin(j * 0.25 + a) + 2.4 * sin(j * 0.61 + b) + 1.2 * cos(j * 1.65 + c))
+        for j in range(_HEIGHT - frame.water_y)
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class Reflection:
+    """Only illuminated tissue can contribute to light. Material can be silver."""
+
+    top: int
+    material: Image.Image
+    light: Image.Image
+
+    def paint(self, room: Image.Image) -> None:
+        """Consume no pixels above the water plane."""
+        box = (0, self.top, _WIDTH, _HEIGHT)
+        result = ImageChops.screen(room.crop(box), ImageChops.add(self.material, self.light))
+        room.paste(result, box)
+
+
+def _project(source: Image.Image, box: Box, frame: Frame) -> Image.Image:
+    # First integrate exact 2 x 10 working-pixel cells. Both divide the
+    # 40-pixel crop lattice, so extension of roots cannot move a leaf.
+    x, y, u, v = box
+    scale = compression(frame)
+    compressed = source.reduce((2, 10)).resize((u - x, round((v - y) * scale)), Image.Resampling.BILINEAR)
+    result = Image.new("RGB", (_WIDTH, _HEIGHT - frame.water_y))
+    result.paste(
+        compressed.transpose(Image.Transpose.FLIP_TOP_BOTTOM), (x, round((frame.water_y - v) * scale))
+    )
+    return result
+
+
+def _attenuation(height: int) -> Image.Image:
+    # Hold the tip reflection back near the surface and soften the distant crown.
+    falloff = Image.new("L", (1, height))
+    levels = []
+    for j in range(height):
+        t = j / (height - 1)
+        ramp = min(1.0, t * 5)
+        fade = max(0.0, min(1.0, (1 - t) * 2.8))
+        facets = 0.89 + 0.11 * cos(1.8 * j + 2.2 * sin(0.37 * j))
+        levels.append(round(255 * (0.18 + 0.19 * ramp) * (1 - 0.77 * t * t) * fade * facets))
+    falloff.putdata(levels)
+    return falloff.resize((_WIDTH, height), Image.Resampling.NEAREST).point(
+        [round(c * i) for c in (0.78, 0.93, 1.0) for i in range(256)], "RGB"
+    )
+
+
+def _refract(strip: Image.Image, drift: list[int], attenuation: Image.Image) -> Image.Image:
+    if strip.getbbox() is None:
+        return strip
+    rippled = Image.new("RGB", strip.size)
+    for j, dx in enumerate(drift):
+        rippled.paste(strip.crop((0, j, _WIDTH, j + 1)), (dx, j))
+    # Blur preferentially along the surface. Keep the narrow vertical foreshortening.
+    soft = rippled.filter(ImageFilter.BoxBlur((2.25, 0.66)))
+    return ImageChops.multiply(soft, attenuation)
+
+
+def reflect(subject: Subject, seed: int) -> Reflection:
+    """Reflect the lit exposure, without ever seeing the room or the halo."""
+    frame = subject.frame
+    source = subject.source
+    material = _project(source.material, subject.box, frame)
+    lit = _project(source.lit, subject.box, frame)
+    # Subtract the projected material after screening. This is the actual
+    # increment, not a second application of the visible source.
+    scale = compression(frame)
+    diffuse = subject.diffuse.resize(
+        (_WIDTH, round(frame.water_y * scale)), Image.Resampling.BILINEAR, box=(0, 0, _WIDTH, frame.water_y)
+    ).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    spill = Image.new("RGB", lit.size)
+    spill.paste(diffuse.point([round(i * 0.40) for i in range(256)] * 3))
+    light = ImageChops.subtract(ImageChops.screen(lit, spill), material)
+    drift = offsets(frame, seed)
+    gains = _attenuation(lit.height)
+    return Reflection(frame.water_y, _refract(material, drift, gains), _refract(light, drift, gains))
+
+
+@dataclass(frozen=True, slots=True)
+class Wave:
+    """One rim on the water. Geometry and grazing highlights are separate."""
+
+    x: float
+    y: float
+    radius: float
+    slope: float
+    phase: float
+    gleam: float
+    strength: float
+
+    def samples(self) -> list[tuple[float, float, int]]:
+        """Closed, gently varied ellipses, in final pixels and opacity bytes."""
+        points = []
+        for a, c, s in _ARC:
+            radius = self.radius * (1 + 0.012 * sin(3 * a + self.phase) + 0.006 * cos(5 * a - self.phase))
+            grazing = (0.5 + 0.5 * cos(3 * a + self.gleam + 0.92 * sin(5 * a + self.phase))) ** 2
+            value = round(self.strength * (0.10 + 0.9 * grazing) * (0.84 + 0.16 * s))
+            points.append((self.x + radius * c, self.y + radius * self.slope * s, value))
+        points.append(points[0])
+        return points
+
+
+def waves(frame: Frame, seed: int) -> list[Wave]:
+    """One quiet pool, with eight bounded rims for every organism."""
+    stream = random.Random(f"aureole:1:pool:{seed}")
+    phase = stream.uniform(0, tau)
+    size = 0.85 + 0.15 * frame.radius / 176
+    return [
+        Wave(
+            frame.water_x,
+            frame.water_y,
+            r * size,
+            0.127 + 0.005 * i,
+            phase + i * 0.41,
+            stream.uniform(0, tau),
+            189 * (1 - 0.086 * i),
+        )
+        for i, r in enumerate((37, 62, 83, 117, 129, 186, 258, 345))
+    ]
+
+
+def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
+    """Wash only the pool band. Let the outer circles run off the canvas."""
+    top = frame.water_y - _BAND
+    height = 2 * _BAND
+    bounds = (0, top, _WIDTH, top + height)
+    surface = room.crop(bounds)
+    sheen = atmosphere.field((520, 134)).point(lambda i: i * 0.30)
+    x = round(frame.water_x)
+    surface.paste((83, 165, 163), (x - 260, _BAND - 67, x + 260, _BAND + 67), sheen)
+    mask = Image.new("L", (_WIDTH * _SAMPLE, height * _SAMPLE))
+    draw = ImageDraw.Draw(mask)
+    for i, wave in enumerate(waves(frame, seed)):
+        last = None
+        for u, v, opacity in wave.samples():
+            point = (u * _SAMPLE, (v - top) * _SAMPLE)
+            if last is not None:
+                draw.line((last, point), fill=opacity, width=4 if i in (1, 3) else 3)
+            last = point
+    rims = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur((0.42, 0.22)))
+    mist = rims.filter(ImageFilter.BoxBlur((2.5, 1.5)))
+    surface.paste((118, 202, 192), (0, 0, *surface.size), mist.point(lambda i: i * 1.35))
+    surface.paste((241, 220, 170), (0, 0, *surface.size), rims)
+    room.paste(surface, bounds)

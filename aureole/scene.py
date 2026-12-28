@@ -65,7 +65,7 @@ def frame(envelope: Envelope) -> Frame:
     # more closely. Neither tracks the current extent of the aerial fibres.
     centre = (240 + 0.045 * dx, 238 + 0.038 * dy)
     radius = 151 + 0.061 * (envelope.width + envelope.height) / 2
-    return Frame(17, 2, centre, radius, 240 + 0.61 * dx, 508)
+    return Frame(17, 2, centre, radius, 240 + 0.76 * dx, 508)
 
 
 @dataclass(frozen=True, slots=True)

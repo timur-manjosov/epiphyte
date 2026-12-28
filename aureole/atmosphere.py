@@ -14,9 +14,14 @@ from jadeweave.material import Colour, ramp
 _SPOT = Image.radial_gradient("L").point(lambda v: 255 * max(0, 1 - (v / 178) ** 2) ** 3)
 
 
+def field(size: tuple[int, int]) -> Image.Image:
+    """Resize a private elliptic light mask for the room or pool."""
+    return _SPOT.resize(size, Image.Resampling.BILINEAR)
+
+
 def _glaze(image: Image.Image, x: int, y: int, rx: int, ry: int, colour: Colour) -> None:
     mask = Image.new("L", image.size)
-    mask.paste(_SPOT.resize((2 * rx, 2 * ry), Image.Resampling.BILINEAR), (x - rx, y - ry))
+    mask.paste(field((2 * rx, 2 * ry)), (x - rx, y - ry))
     lamp = mask.point([round(i * c / 255) for c in colour for i in range(256)], "RGB")
     image.paste(ImageChops.screen(image, lamp))
 
