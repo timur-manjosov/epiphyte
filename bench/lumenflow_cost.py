@@ -306,11 +306,18 @@ def profile(
     total: defaultdict[str, float] = defaultdict(float)
     stack = ["setup"]
     calls: Counter[str] = Counter()
+    visible = 0
 
     def timed(fn: Callable[..., Any], name: str) -> Callable[..., Any]:
         def measured(*args: Any, **kwargs: Any) -> Any:
+            nonlocal visible
+            # The optional finer measurement subtracts only a paste onto
+            # this canvas's visible source. Do not retain the canvas.
+            if name == "visible_paste" and (stack[-1] != "occlusion" or id(args[0]) != visible):
+                return fn(*args, **kwargs)
             calls[name] += 1
             if name == "occlusion":
+                visible = id(args[0].visible)
                 patch = args[1]
                 calls["tile_pixels"] += patch.width * patch.height
             if name == "leaf_mesh_and_affine":

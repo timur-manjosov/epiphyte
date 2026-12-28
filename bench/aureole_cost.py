@@ -69,13 +69,16 @@ def reset() -> None:
 def profile(tag: str, n: int) -> Report:
     """Time exclusive spans. Nested coverage excludes the two original paste operations."""
     from aureole import atmosphere, halo, scene, water
-    from jadeweave import composition
+    from jadeweave import composition, foliage, wood
 
     return lumen.profile(
         tag,
         n,
         (
-            (composition, "radiance", "direct_sources"),
+            # Each painter binds the palette converter at import time.
+            (foliage, "radiance", "leaf_radiance"),
+            (wood, "radiance", "wood_radiance"),
+            (Image.Image, "paste", "visible_paste"),
             (composition.Plate, "__init__", "allocation"),
             (composition.Plate, "deposit", "coverage"),
             (composition.Plate, "transfer", "transfer"),
@@ -284,6 +287,8 @@ def run() -> None:
     n = args.repeat if args.repeat is not None else count
     if n < 1:
         parser.error("Use a positive repeat count")
+    if task != "series" and any(tag in PHASES for tag in args.tags):
+        parser.error("Use series for explicit phase comparisons")
     if task != "study" and not args.base:
         parser.error("Supply --base with the trusted Lumenflow export")
     base = verify(args.base) if args.base else CURRENT

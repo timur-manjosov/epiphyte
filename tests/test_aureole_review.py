@@ -44,7 +44,9 @@ def test_timing_probes_replay_the_production_painter_and_count_one_body(monkeypa
     ):
         assert calls[stage] == 1
         assert row["stages"][stage]["n"] == 2
-    assert calls["coverage"] == calls["occlusion"] > 1
+    assert calls["coverage"] == calls["occlusion"] == calls["visible_paste"] > 1
+    assert calls["vein_sources"] == calls["leaf_radiance"] == 5
+    assert calls["wood_radiance"] == 1
     case, voice = aureole_cost.fixture("first")
     png = flow.paint(case.p, case.water, voice, (), False)
     assert row["png_sha256"] == hashlib.sha256(png).hexdigest()
@@ -168,3 +170,60 @@ def test_normalized_lineage_distinguishes_patina_from_inherited_geometry(monkeyp
     assert family.normal(a) == family.normal(a, foil=a)
     with pytest.raises(AssertionError):
         family.compare(book, a, hue, 8, control=False)
+
+
+def test_quarter_plate_preserves_every_measured_plane_and_has_no_raw_overlays(monkeypatch, tmp_path):
+    import csv
+
+    from PIL import Image
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_review as review
+    import jadeweave_review as jade
+
+    output, full = tmp_path / "plate", tmp_path / "all"
+    output.mkdir()
+    full.mkdir()
+    book = review.Book(tmp_path, output, full)
+    item = jade.Case(jade.start(1).advance(2, 1), 0.75, "Young plant")
+    review.phases(book, [(item, 1.0)])
+    book.finish()
+    with (output / "manifest.csv").open() as source:
+        exposures = list(csv.DictReader(source))
+    with (output / "diagnostics.csv").open() as source:
+        measurements = list(csv.DictReader(source))
+    assert len(exposures) == len(measurements) == 4
+    assert len({r["png_sha256"] for r in exposures}) == 4
+    assert len({r["halo_sha256"] for r in exposures}) == 1
+    assert len({r["fingerprint"] for r in exposures}) == 4
+    assert len({tuple((k, v) for k, v in r.items() if k != "file") for r in measurements}) == 1
+    for q, r in enumerate(exposures):
+        assert (full / r["file"]).read_bytes() == flow.paint(item.life.plant, 0.75, 1.0, (), False, q)
+    with Image.open(output / "phases.jpg") as sheet:
+        assert sheet.size[0] > 4 * 320 and sheet.height >= 550
+    with pytest.raises(ValueError):
+        review.generate(tmp_path / "should-not-exist", tmp_path, None)
+    assert not (tmp_path / "should-not-exist").exists()
+
+
+def test_small_pairs_show_the_two_distinct_inputs_at_exact_scale(monkeypatch, tmp_path):
+    from PIL import Image
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_review as review
+    import jadeweave_review as jade
+
+    book = review.Book(tmp_path, tmp_path, None)
+    a = Image.linear_gradient("L").resize((480, 600)).convert("RGB")
+    b = a.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    frames = [jade.Frame(image, "Growth", "case") for image in (a, b)]
+    review.small_pairs(book, frames * 12)
+    with Image.open(tmp_path / "paired-small.png") as page:
+        x = review.PAD
+        for width in (120, 96, 48):
+            height = width * 5 // 4
+            y = review.HEAD + (150 - height) // 2
+            for image in (a, b):
+                assert page.crop((x, y, x + width, y + height)) == jade.resize(image, width)
+                x += width + 6
+            x += 12
