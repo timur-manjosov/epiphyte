@@ -22,7 +22,10 @@ def emission(moisture: float) -> float:
     if not math.isfinite(moisture):
         raise ValueError("Expected finite moisture")
     m = min(1.0, max(0.0, moisture))
-    return 1.6 * m / (0.6 + m)
+    # Round E(m) only once. Separate floating products and sums can
+    # reverse adjacent readings. For m = p/q the exact curve is 8p/(3q+5p).
+    p, q = m.as_integer_ratio()
+    return (8 * p) / (3 * q + 5 * p)
 
 
 def support(plant: Structure, pause: Checkpoint = None) -> tuple[float, ...]:

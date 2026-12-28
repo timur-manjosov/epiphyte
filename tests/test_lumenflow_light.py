@@ -2,10 +2,11 @@
 
 import math
 from dataclasses import replace
+from fractions import Fraction
 from itertools import pairwise
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 import structure as s
@@ -122,6 +123,36 @@ def test_monotone_sources_at_fixed_state_including_around_thresholds():
     for invalid in (-math.inf, math.inf, math.nan):
         with pytest.raises(ValueError):
             levels(invalid)
+
+
+@example(0.0)
+@example(math.nextafter(0.0, 1.0))
+@example(0.062)
+@example(math.nextafter(1.0, 0.0))
+@example(1.0)
+@given(st.floats(0.0, 1.0))
+def test_grown_emission_rounds_the_exact_curve_once(m):
+    # Independent reference, including subnormals and both endpoints.
+    x = Fraction(m)
+    exact = Fraction(8, 5) * x / (Fraction(3, 5) + x)
+    assert light.emission(m) == float(exact)
+
+
+def test_adjacent_moisture_readings_cannot_dim_any_grown_source():
+    plant = tree([None, 0, 0], [LIVE, DEAD, TIP])
+    plant = replace(plant, stats=replace(plant.stats, bloom_intensity=0.8))
+    (host,) = anatomy.analyse(plant, s.genome_from_seed(plant.seed))
+
+    def levels(m):
+        f = light.field(host, m)
+        return f.power, f.wood(2), f.root(), f.leaf(2, 0.1, 0.2), f.blossom(2)
+
+    # In binary64 even the pair starting at 0.062 used to reverse.
+    for i in range(1000):
+        m = i / 1000
+        newer = math.nextafter(m, 1)
+        for low, high in zip(levels(m), levels(newer), strict=True):
+            assert 0 <= low <= high <= 1, (m, newer)
 
 
 def test_all_allele_corners_bound_the_response_and_tint():

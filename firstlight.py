@@ -7,6 +7,7 @@ compositor uses display-referred (sRGB byte) ramps, never a biological RNG.
 from __future__ import annotations
 
 import io
+import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,7 +16,6 @@ from math import cos, exp, pi, sin, tau
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from jadeweave.light import emission as emission
 from structure import genome_from_seed
 
 SIZE = (480, 600)
@@ -76,6 +76,15 @@ def identity(seed: int) -> Identity:
         4 + 8 * (g.leaf_density - 0.7),
         g.bloom_hue,
     )
+
+
+# Keep v1's evaluation order for every background, reflection and low-water seed.
+def emission(moisture: float) -> float:
+    """A normalized saturating response. No emission at zero, no thresholds."""
+    if not math.isfinite(moisture):
+        raise ValueError("Expected finite moisture")
+    m = min(1.0, max(0.0, moisture))
+    return 1.6 * m / (0.6 + m)
 
 
 # The radial table reaches 255 only at its corners. Stop inside the
