@@ -162,18 +162,26 @@ def families(book: Book) -> None:
 
 def _match(book: Book, germ: bool) -> None:
     old, new = book.frames[-2:]
-    for field in ("body_digest", "moisture", "spread", "wind"):
-        assert old[field] == new[field]
+    for field in ("body_digest", "moisture", "voice", "spread", "wind"):
+        assert old[field] == new[field], field
+    for field in ("patches", "tiles_sha256", "visible_sha256"):
+        assert old[field] == new[field] and bool(new[field]) != germ, (old["file"], field)
     for field in ("png_sha256", "rgb_sha256", "fingerprint", "renderer"):
         assert (old[field] == new[field]) == germ, (old["file"], field)
 
 
-def pair(book: Book, key: str, case: Case, voice: float = 0.0) -> tuple[Frame, Frame]:
-    """Run both editions on exactly one simulation snapshot."""
+def pair(book: Book, key: str, case: Case, voice: float = 0.0) -> tuple[Frame, Frame, Image.Image | None]:
+    """Run both editions on one snapshot. Isolate byte rounding from the new camera."""
     left = book.frame(key + "-before", case, voice=voice, method="before")
-    right = book.frame(key + "-aureole", case, voice=voice)
+    if s.is_germ(case.life.plant):
+        right = book.frame(key + "-aureole", case, voice=voice)
+        neutral = None
+    else:
+        right, trace = book.observe(key + "-aureole", case, voice=voice)
+        neutral, errors = trace.neutral(left.image)
+        book.neutral.append(dict(file=book.frames[-1]["file"], reference=book.frames[-2]["file"], **errors))
     _match(book, s.is_germ(case.life.plant))
-    return left, right
+    return left, right, neutral
 
 
 def growth(book: Book) -> None:
@@ -199,7 +207,7 @@ def growth(book: Book) -> None:
             name = "Seed heads" if j == 7 and s.has_seeded(plant) else stages[j]
             case = Case(life, water, name)
             key = f"life-{run}-{j + 1}"
-            old, new = pair(book, key, case)
+            old, new, _ = pair(book, key, case)
             n = len(plant.nodes)
             note = f"Step {t:,}    /    {n:,} {'node' if n == 1 else 'nodes'}"
             frames.append(Frame(old.image, "1.4    " + name, note))

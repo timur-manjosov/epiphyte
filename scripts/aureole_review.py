@@ -109,11 +109,37 @@ def comparisons(book: Book, rows: list[Case], old: Life) -> None:
         (Case(_young().advance(250, 0), 0.66, "Dead wood"), 1.0),
     ]
     frames = []
+    controls = sheet(
+        "Return to the old room",
+        "Matched 240 x 170 crops at 2x. The same 1.4 background, lens and scatter isolate 8-bit rounding.",
+        3 * 498 - 18,
+        4 * 410 + 14,
+    )
+    for i, heading in enumerate(
+        ("1.4    /    original", "1.5    /    neutral control", "Absolute error x64")
+    ):
+        label(controls, PAD + i * 498, HEAD, heading, 21, GOLD)
+    crops = {3: (133, 87), 8: (120, 67), 11: (135, 287), 12: (121, 186)}
     for i, (case, v) in enumerate(examples, 1):
         n = len(case.life.plant.nodes)
         note = f"{n:,} nodes    /    m {case.amount:.2f}    /    v {v:.2f}"
-        for tag, shot in zip(("1.4", "1.5"), lineage.pair(book, f"pair-{i:02}", case, v), strict=True):
+        a, b, neutral = lineage.pair(book, f"pair-{i:02}", case, v)
+        for tag, shot in zip(("1.4", "1.5"), (a, b), strict=True):
             frames.append(Frame(shot.image, f"{tag}    {case.subject}", note))
+        if i in crops:
+            assert neutral is not None
+            x, y = crops[i]
+            row = HEAD + 44 + 410 * list(crops).index(i)
+            delta = ImageChops.difference(a.image, neutral)
+            for col, image in enumerate((a.image, neutral, _boost(delta, 64))):
+                crop = image.crop((x, y, x + 240, y + 170))
+                controls.paste(crop.resize((480, 340), Image.Resampling.NEAREST), (PAD + col * 498, row))
+            label(controls, PAD, row + 355, f"{i:02}    {case.subject}    /    ({x}, {y})", 19, JADE, 480)
+            label(controls, PAD + 498, row + 355, note, 18, MUTED, 480)
+            label(
+                controls, PAD + 996, row + 355, f"Whole portrait peak    {audit.peak(delta)} / 255", 18, MUTED
+            )
+    book.save("neutral.png", controls)
     for k in range(2):
         book.layout(
             f"paired-{k + 1}",

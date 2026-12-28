@@ -44,6 +44,7 @@ class Book(jade.Gallery):
         self.diagnostics: list[dict[str, object]] = []
         self.lineage: list[dict[str, object]] = []
         self.seeds: list[dict[str, object]] = []
+        self.neutral: list[dict[str, object]] = []
 
     def signature(self, seed: int) -> dict[str, object]:
         """Normalized geometry and the two other traits, independent of placement."""
@@ -78,9 +79,10 @@ class Book(jade.Gallery):
         before = flow._body(p)
         assert not keep or method == "aureole"
         assert not exposure or method == "aureole"
+        witness = exposure.witness if exposure else {}
         if method == "before":
             version = render.FIRSTLIGHT if s.is_germ(p) else "lumenflow/1"
-            stamp, png = baseline.earlier(self.base, p, m, voice, wind)
+            stamp, png, witness = baseline.earlier(self.base, p, m, voice, wind)
         elif method == "aureole":
             version = render.projection(p)
             stamp = flow.fingerprint(p, m, voice, (), wind, phase)
@@ -105,6 +107,9 @@ class Book(jade.Gallery):
             fingerprint=stamp.hex(),
             halo_sha256=self.signature(p.seed)["halo_sha256"] if current else "",
             retained_png=int(keep),
+            patches=witness.get("patches", ""),
+            tiles_sha256=witness.get("tiles_sha256", ""),
+            visible_sha256=witness.get("visible_sha256", ""),
         )
         return out
 
@@ -160,6 +165,7 @@ class Book(jade.Gallery):
         self.index()
         for name, rows in (
             ("diagnostics", self.diagnostics),
+            ("neutral", self.neutral),
             ("signatures", list(self.signatures.values())),
             ("lineage", self.lineage),
             ("firstlight", self.seeds),

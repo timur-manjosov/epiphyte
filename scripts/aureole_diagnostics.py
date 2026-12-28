@@ -6,12 +6,13 @@ import hashlib
 from dataclasses import dataclass
 from unittest.mock import patch
 
-from PIL import Image, ImageChops, ImageFilter
+from aureole_witness import deposits
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 import firstlight
 import flow
 from aureole import atmosphere, halo, scene, water
-from jadeweave import SIZE, composition
+from jadeweave import SIZE, composition, material
 from structure import Structure
 
 
@@ -37,6 +38,26 @@ class Exposure:
     drift: list[int]
     gains: Image.Image
     mirror: water.Reflection
+    witness: dict[str, object]
+
+    def neutral(self, previous: Image.Image) -> tuple[Image.Image, dict[str, object]]:
+        """Put the separated exposure back into 1.4's room and original camera."""
+        lit = self.plate.transfer().over(material.backdrop())
+        direct = lit.resize(SIZE, Image.Resampling.LANCZOS)
+        replay = ImageChops.screen(direct, composition.scatter(self.plate.visible))
+        delta = ImageChops.difference(previous, replay)
+        r, g, b = delta.split()
+        same = ImageChops.lighter(ImageChops.lighter(r, g), b).histogram()[0]
+        mean = sum(ImageStat.Stat(delta).mean) / 3
+        worst = peak(delta)
+        if worst > 8 or mean > 0.25:
+            raise ValueError("Unexpected change on the neutral 1.4 background")
+        return replay, dict(
+            neutral_sha256=digest(replay),
+            peak_error=worst,
+            mean_error=mean,
+            changed_pixels=delta.width * delta.height - same,
+        )
 
     @property
     def compressed(self) -> Image.Image:
@@ -161,6 +182,7 @@ def expose(plant: Structure, m: float, voice: float, wind: bool, phase: int) -> 
         return mirror
 
     with (
+        deposits() as witness,
         patch.object(scene, "focus", focus_once),
         patch.object(water, "_refract", observe),
         patch.object(water, "reflect", mirror_once),
@@ -170,4 +192,5 @@ def expose(plant: Structure, m: float, voice: float, wind: bool, phase: int) -> 
     (mirror,) = mirrors
     (material, drift, gains), (light, other, attenuation) = strips
     assert drift == other and gains is attenuation
-    return Exposure(png, plate, body, material, light, drift, gains, mirror)
+    assert witness["visible_sha256"] == digest(plate.visible)
+    return Exposure(png, plate, body, material, light, drift, gains, mirror, witness)

@@ -69,14 +69,16 @@ def test_offline_treatments_change_the_room_but_leave_no_style_switch_or_body_ch
         pass
 
 
-def test_measured_planes_reconstruct_the_actual_portrait_and_never_count_the_sky():
+def test_measured_planes_reconstruct_the_actual_portrait_and_never_count_the_sky(monkeypatch):
     import io
     from dataclasses import replace
 
     from PIL import Image, ImageChops
 
     from aureole import atmosphere, halo, scene, water
-    from scripts import aureole_diagnostics as audit
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_diagnostics as audit
 
     p = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
     for m in (0, 1):
@@ -227,3 +229,57 @@ def test_small_pairs_show_the_two_distinct_inputs_at_exact_scale(monkeypatch, tm
                 assert page.crop((x, y, x + width, y + height)) == jade.resize(image, width)
                 x += width + 6
             x += 12
+
+
+def test_neutral_control_compares_ordered_material_and_source_tiles_to_the_old_room(monkeypatch):
+    from PIL import Image, ImageChops
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_diagnostics as audit
+    from aureole_witness import deposits
+    from lumenflow_diagnostics import replay
+
+    plant = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
+    sample = audit.expose(plant, 1, 0, False, 2)
+    with deposits() as witness:
+        previous = replay(plant, 1)
+    assert sample.witness == witness and witness["patches"] == 6
+    assert witness["visible_sha256"] == audit.digest(sample.plate.visible)
+    with Image.open(previous) as old:
+        neutral, record = sample.neutral(old)
+        assert record["peak_error"] == audit.peak(ImageChops.difference(neutral, old))
+        assert record["neutral_sha256"] == audit.digest(neutral)
+        assert 0 < record["mean_error"] < 0.1
+        assert record["changed_pixels"] < 480 * 600 // 5
+        with pytest.raises(ValueError, match="neutral"):
+            sample.neutral(Image.new("RGB", old.size))
+    spread = audit.expose(plant, 1, 1, False, 2)
+    assert spread.witness["tiles_sha256"] != witness["tiles_sha256"]
+    assert spread.witness["visible_sha256"] != witness["visible_sha256"]
+
+
+def test_comparison_rejects_mismatched_deposits_even_for_correct_final_pixels(monkeypatch, tmp_path):
+    import csv
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_review as review
+    import jadeweave_review as jade
+    from aureole_witness import deposits
+    from lumenflow_diagnostics import replay
+
+    case = jade.Case(jade.start(1).advance(2, 1), 0.75, "Young plant")
+    book = review.Book(tmp_path, tmp_path, None)
+    with deposits() as witness:
+        old = replay(case.life.plant, case.amount).getvalue()
+    monkeypatch.setattr(review.baseline, "earlier", lambda *_: (bytes(32), old, witness))
+    a, _, control = review.lineage.pair(book, "first", case)
+    assert control and control.size == a.image.size
+    assert book.frames[-1]["tiles_sha256"] == book.frames[-2]["tiles_sha256"] == witness["tiles_sha256"]
+    book.save("control.png", control)
+    book.finish()
+    with (tmp_path / "neutral.csv").open() as source:
+        (row,) = csv.DictReader(source)
+    assert row["file"] == "first-aureole.png" and row["reference"] == "first-before.png"
+    witness["tiles_sha256"] = "0" * 64
+    with pytest.raises(AssertionError, match="tiles_sha256"):
+        review.lineage.pair(book, "other", case)
