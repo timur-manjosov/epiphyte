@@ -17,6 +17,7 @@ from dataclasses import astuple
 import PIL
 from PIL import features
 
+import aureole
 import render
 import structure
 from jadeweave import portrait
@@ -107,7 +108,7 @@ def _shared_body(plant: structure.Structure) -> bytes:
 
     The owner retains the object until removal, so its id cannot be reused.
     No identity or result is cached here. Each caller still builds a full
-    semantic key with its own water, wind and spread.
+    semantic key with its own water, wind, spread and room phase.
     """
     work: Future[bytes] = Future()
     with _body_lock:
@@ -130,7 +131,12 @@ def _shared_body(plant: structure.Structure) -> bytes:
 
 
 def fingerprint(
-    plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
+    plant: structure.Structure,
+    water: float,
+    voice: float,
+    rings: tuple[structure.Ring, ...],
+    wind: bool,
+    phase: int = 0,
 ) -> bytes:
     """Version each projection separately. A grown body includes both genome seeds."""
     domain = render.projection(plant, rings)
@@ -138,16 +144,23 @@ def fingerprint(
         return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
     if domain == render.FIRSTLIGHT:
         return digest((VERSION, domain, plant.seed, water))
+    aureole.check_phase(phase)
     water, spread = portrait.readings(water, voice)
-    return digest((VERSION, domain, GROWN_RUNTIME, _shared_body(plant).hex(), water, spread, wind))
+    return digest((VERSION, domain, GROWN_RUNTIME, _shared_body(plant).hex(), water, spread, wind, phase))
 
 
 def paint(
-    plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
+    plant: structure.Structure,
+    water: float,
+    voice: float,
+    rings: tuple[structure.Ring, ...],
+    wind: bool,
+    phase: int = 0,
 ) -> bytes:
+    """Render the very same inputs as the semantic key, including queued jobs."""
     if render.projection(plant, rings) == render.RINGS:
         return render.render_rings(rings, plant.seed).getvalue()
-    return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind).getvalue()
+    return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind, phase).getvalue()
 
 
 class RenderCache:

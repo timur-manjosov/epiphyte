@@ -839,7 +839,10 @@ def alt_text(
         moisture.Stage.DRY,
     ):
         condition = "pale and dry"
-    sentences = [f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue."]
+    sentences = [
+        f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue.",
+        "Fine gold rings frame it above dark water that reflects its shape.",
+    ]
     if state.mood is not voice.Mood.DEAD:
         dead = structure.NodeState.DEAD
         if any(node.state is dead for node in plant.nodes):

@@ -9,7 +9,7 @@ import pytest
 from PIL import Image, features
 
 import flow
-import render
+import jadeweave
 import structure as s
 from scripts import lumenflow_diagnostics
 
@@ -25,7 +25,7 @@ def test_dense_canopy_keeps_every_sample_with_a_smaller_lossless_stream():
     seed = (1 << 63) - 1
     body = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, 45, 0.8, 0.5, 0.5, 0.5)
     assert len(body.nodes) == 218 and len(body.active_tips) == 16
-    data = flow.paint(body, 1.0, 0.0, (), False)
+    data = lumenflow_diagnostics.replay(body, 1.0).getvalue()
     previous = io.BytesIO()
     with Image.open(io.BytesIO(data)) as frame:
         assert frame.mode == "RGB" and frame.size == (480, 600)
@@ -84,9 +84,11 @@ def test_review_files_match_their_index_and_full_portraits_replay_from_the_recor
             drivers = map(float, (breadth, rhythm, warmth, depth))
             body = s.grow(body, genome, float(water), int(n), *drivers)
         assert flow._body(body).hex() == p["body_digest"]
-        assert render.projection(body) == p["renderer"] == "lumenflow/1"
+        assert jadeweave.VERSION == p["renderer"] == "lumenflow/1" and not s.is_germ(body)
         assert len(body.nodes) == int(p["nodes"]) and body.step_count == int(p["step"])
-        data = flow.paint(body, float(p["moisture"]), float(p["voice"]), (), bool(int(p["wind"])))
+        data = lumenflow_diagnostics.replay(
+            body, float(p["moisture"]), float(p["voice"]), bool(int(p["wind"]))
+        ).getvalue()
         path = GALLERY / p["file"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == p["png_sha256"]
         with Image.open(path) as image:

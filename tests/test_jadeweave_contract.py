@@ -12,12 +12,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+import aureole
 import firstlight
 import flow
 import jadeweave
 import presentation
 import render
 import structure as s
+from scripts.lumenflow_diagnostics import replay
 from test_persistence import _live, _pixel_digest
 
 RINGS = (s.Ring(2025, 0.61, True),)
@@ -42,16 +44,16 @@ def test_archive_witnesses_are_additive():
             "5c534231e43e435d107aa637fb0bffe5a1ce93a55a3c58cf8514e18123ea5da4",
         ]
     p = _live(0x5A5A1234)
-    g = s.genome_from_seed(p.seed)
-    assert _pixel_digest(render.render(p, 0.8, g)) == (
+    # Preserve the three Lumenflow witnesses in their original neutral room.
+    assert _pixel_digest(replay(p, 0.8)) == (
         "e10bd5a3ed8587730f8e54aecbf79591df9871c6a8de7a5ed28c420932c68ee7"
     )
-    assert _pixel_digest(render.render(p, 0.1, g, 1.0, True)) == (
+    assert _pixel_digest(replay(p, 0.1, 1.0, True)) == (
         "2c11e21a2a1079a6488c18769235fc394b77755eaab96c02385052f47765f5c3"
     )
     g = s.genome_from_seed(SEED)
     flowers = s.grow(s.germinate(SEED), g, 0.7, 360, 0.8, 0.5, 1)
-    assert _pixel_digest(render.render(flowers, 0.86, g)) == (
+    assert _pixel_digest(replay(flowers, 0.86)) == (
         "a2a70fb82ce72fe55caa6e3a6f60813a24ef7ce34fadbdd8752df443f9067a41"
     )
 
@@ -80,7 +82,7 @@ sys.stdout.buffer.write(flow.paint(p,0.83,0.89,(),True))
 def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkeypatch):
     seed = s.germinate(1)
     p = s.grow(seed, s.genome_from_seed(1), 1, 2)
-    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "lumenflow/1"
+    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "aureole/1"
     assert render.projection(seed, RINGS) == render.projection(p, RINGS) == "rings/1"
     assert flow.paint(seed, 0.81, 1, (), True) == firstlight.portrait(1, 0.81).getvalue()
     assert flow.paint(p, 0.81, 1, RINGS, True) == render.render_rings(RINGS, 1).getvalue()
@@ -90,13 +92,15 @@ def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkey
     nord = flow.digest((flow.VERSION, "nord/1", flow._body(p).hex(), 0.81, s.root_spread(0.0), False))
     current = key(p)
     grown = flow.GROWN_RUNTIME, flow._body(p).hex(), 0.81, s.root_spread(0.0), False
-    assert current == flow.digest((flow.VERSION, "lumenflow/1", *grown))
+    assert current == flow.digest((flow.VERSION, "aureole/1", *grown, 0))
+    assert jadeweave.VERSION == "lumenflow/1"
+    assert current != flow.digest((flow.VERSION, jadeweave.VERSION, *grown))
     assert current != nord and current != flow.digest((flow.VERSION, "jadeweave/1", *grown))
     assert key(seed) == expected_seed and key(p, rings=RINGS) == expected_rings
     with monkeypatch.context() as change:
         change.setattr(render, "FIRSTLIGHT", "firstlight/next")
         assert key(seed) != expected_seed and key(p) == current and key(seed, rings=RINGS) == expected_rings
-    monkeypatch.setattr(jadeweave, "VERSION", "jadeweave/later")
+    monkeypatch.setattr(aureole, "VERSION", "aureole/later")
     assert key(seed) == expected_seed and key(p, rings=RINGS) == expected_rings
     assert key(p) != current
     another = key(p)

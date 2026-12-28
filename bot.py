@@ -101,7 +101,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Literal, TypeVar
+from typing import Literal, NamedTuple, TypeVar
 
 import aiohttp
 import discord
@@ -109,12 +109,14 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from discord import app_commands
 from discord.ext import tasks
 
+import aureole
 import flow
 import identity
 import ledger
 import moisture
 import observation
 import presentation
+import render
 import storage
 import structure
 import voice
@@ -378,18 +380,30 @@ def permission_warning(channel: discord.TextChannel) -> str | None:
     )
 
 
-def _describe(
-    plant: structure.Structure,
-    moisture_value: float,
-    roots: float,
-    rings: tuple[structure.Ring, ...],
-    wind: bool,
-) -> tuple[bytes, discord.Embed, str]:
+def _quarter(wall: float) -> int:
+    """Map this reading's UTC date to four phases, without rounding into tomorrow."""
+    observation.timestamp(wall)
+    date = datetime.datetime.fromtimestamp(math.floor(wall), datetime.UTC)
+    return (date.month - 1) // 3
+
+
+class _Drawing(NamedTuple):
+    """Everything the key and the painter need. No raw clock or viewer identity."""
+
+    plant: structure.Structure
+    water: float
+    voice: float
+    rings: tuple[structure.Ring, ...]
+    wind: bool
+    phase: int
+
+
+def _describe(drawing: _Drawing) -> tuple[bytes, discord.Embed, str]:
     """Read the same immutable snapshot for either surface, off the event loop."""
     return (
-        flow.fingerprint(plant, moisture_value, roots, rings, wind),
-        build_plant_embed(moisture_value, plant, rings),
-        presentation.alt_text(plant, moisture_value, rings),
+        flow.fingerprint(*drawing),
+        build_plant_embed(drawing.water, drawing.plant, drawing.rings),
+        presentation.alt_text(drawing.plant, drawing.water, drawing.rings),
     )
 
 
@@ -2491,6 +2505,20 @@ class EpiphyteClient(discord.Client):
         task.add_done_callback(finished)
         return await asyncio.shield(task)
 
+    def _drawing(self, state: storage.GuildState, now: float) -> _Drawing:
+        """Take one synchronous reading after defer or public reconciliation."""
+        guild = state.guild_id
+        rings = self._cross_section(guild, now)
+        phase = _quarter(now) if render.projection(state.structure, rings) == aureole.VERSION else 0
+        return _Drawing(
+            state.structure,
+            self._display(state, now),
+            self._voice_activity(guild, now),
+            rings,
+            self._wind(guild, now),
+            phase,
+        )
+
     async def _render_bytes(
         self,
         plant: structure.Structure,
@@ -2498,10 +2526,11 @@ class EpiphyteClient(discord.Client):
         voice_activity: float = 0.0,
         rings: tuple[structure.Ring, ...] = (),
         wind: bool = False,
+        phase: int = 0,
         *,
         key: bytes | None = None,
     ) -> bytes:
-        args = plant, moisture_value, voice_activity, rings, wind
+        args = _Drawing(plant, moisture_value, voice_activity, rings, wind, phase)
         if key is None:
             key = await self._read_portrait(lambda: flow.fingerprint(*args))
         return await self._cache.get(key, lambda: flow.paint(*args))
@@ -2748,24 +2777,19 @@ class EpiphyteClient(discord.Client):
                 force_edit = True
         state = self._states[guild]
         now = time.time()
-        water = self._display(state, now)
-        plant = state.structure
-        rings = self._cross_section(guild, now)
-        roots = self._voice_activity(guild, now)
-        wind = self._wind(guild, now)
-
-        image, embed, description = await asyncio.to_thread(_describe, plant, water, roots, rings, wind)
+        drawing = self._drawing(state, now)
+        image, embed, description = await asyncio.to_thread(_describe, drawing)
         alt = flow.digest(description)
         panel = flow.digest(("panel/v1", embed.to_dict(), PLANT_IMAGE_FILENAME))
         confirmed = previous.status == "sent" and state.message_id is not None
         content = previous.content
         png = None
         if not confirmed or image != previous.image or alt != previous.alt:
-            png = await self._render_bytes(plant, water, roots, rings, wind, key=image)
+            png = await self._render_bytes(*drawing, key=image)
             content = hashlib.sha256(png).digest()
         latest = self._states[guild]
         if (
-            latest.structure is not plant
+            latest.structure is not drawing.plant
             or latest.last_update != state.last_update
             or latest.moisture != state.moisture
             or self._shut_down
@@ -2796,7 +2820,7 @@ class EpiphyteClient(discord.Client):
             return
         if state.message_id is None:
             if png is None:
-                png = await self._render_bytes(plant, water, roots, rings, wind, key=image)
+                png = await self._render_bytes(*drawing, key=image)
                 receipt = replace(receipt, content=hashlib.sha256(png).digest())
             await self._route(state, ledger.Receipt("creating"))
             message = await channel.send(
@@ -2923,20 +2947,11 @@ async def plant(interaction: discord.Interaction) -> None:
 
     await interaction.response.defer(ephemeral=True, thinking=True)
     state = client.state(guild_id) or state
-    now = time.time()
-    display_moisture = client._display(state, now)
-    # Deliberately the same cross-section reading the living message uses: on the
-    # one day a year the record is on show, a snapshot that quietly showed the
-    # plant instead would have the two surfaces disagreeing about what the server
-    # is currently being shown.
-    rings = client._cross_section(guild_id, now)
-    body = state.structure
-    roots = client._voice_activity(guild_id, now)
-    drawing = body, display_moisture, roots, rings, client._wind(guild_id, now)
+    drawing = client._drawing(state, time.time())
 
     def snapshot() -> tuple[bytes, discord.Embed, str, discord.Embed]:
         # Both the alt text and the instruments can scan every node.
-        return (*_describe(*drawing), build_instrument_embed(display_moisture, body, rings))
+        return (*_describe(drawing), build_instrument_embed(drawing.water, drawing.plant, drawing.rings))
 
     key, face, description, readings = await client._read_portrait(snapshot)
     png = await client._render_bytes(*drawing, key=key)

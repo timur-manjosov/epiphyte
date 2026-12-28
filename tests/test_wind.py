@@ -25,7 +25,7 @@ argument whose *value* is momentary.
 
 import inspect
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 # render/Pillow are imported for the final section only — see the module
 # docstring for why those two claims cannot be stated in pure logic.
@@ -34,6 +34,8 @@ import moisture
 import render
 import storage
 import structure
+from aureole import scene
+from scripts.lumenflow_diagnostics import replay
 from structure import (
     WIND_LINGER_SECONDS,
     genome_from_seed,
@@ -261,9 +263,19 @@ def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
         if still.getpixel((x, y)) != blown.getpixel((x, y))
     ]
     assert changed, "a gust that changes nothing is not a gust"
-    # Nothing moves at the foot of the plant or in the soil: the earth line sits
-    # at render.HEIGHT - 90, and the lean is zero at the base by construction.
-    assert max(y for _, y in changed) < render.HEIGHT - 90
+    # Keep the original bound for Lumenflow. Aureole also reflects the moved
+    # branches below the water plane, leaving a still strip above that plane.
+    body, genome = _body()
+    old = [Image.open(replay(body, TENDED, wind=w)).convert("RGB") for w in (False, True)]
+    assert ImageChops.difference(*old).getbbox()[3] <= render.HEIGHT - 90
+    dye = render._parch(render._bloom_color(genome), TENDED)
+    subjects = [scene.capture(body, TENDED, genome, 0, w, dye) for w in (False, True)]
+    assert subjects[0].frame == subjects[1].frame
+    plane = subjects[0].frame.water_y
+    direct = [s.over(Image.new("RGB", still.size)) for s in subjects]
+    assert ImageChops.difference(*direct).getbbox()[3] < plane - 50
+    assert max(y for _, y in changed if y < plane) < plane - 50
+    assert any(y > plane for _, y in changed)
 
 
 def test_a_sprout_is_left_out_of_the_weather():

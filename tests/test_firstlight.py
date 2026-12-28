@@ -17,12 +17,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 from PIL import Image, ImageStat
 
+import aureole
 import firstlight as art
-import jadeweave
 import presentation
 import render
 import structure
-from jadeweave import portrait
+from aureole import portrait
 from test_persistence import _pixel_digest
 
 SEED = 0x2BADCAFECA7DADEE
@@ -140,11 +140,11 @@ def test_first_real_extension_selects_the_grown_path() -> None:
         "e863ff03cca447028a0dbe78494b7ce135bd6c57edb375977363bf76714e7dcc",
         "3b3af75bf89a947b919a228437266a0d41ec97549ee58168b4a166417517ef48",
     )
-    assert render.projection(grown) == jadeweave.VERSION
+    assert render.projection(grown) == aureole.VERSION
     for m in (0, 1):
         actual = render.render(grown, m, genome, 0.8, True)
         dye = render._parch(render._bloom_color(genome), m)
-        assert actual.getvalue() == portrait.portrait(grown, m, genome, 0.8, True, dye).getvalue()
+        assert actual.getvalue() == portrait.portrait(grown, m, genome, 0.8, True, dye, 0).getvalue()
         assert _pixel_digest(actual) != nord[m]
         assert _pixel_digest(render.render_legacy(grown, m, genome, 0.8, True)) == nord[m]
     assert json.dumps(structure.serialize(grown)) == before

@@ -143,6 +143,7 @@ def test_worker_handoffs_preserve_the_streamed_host_guest_and_integer_identity(m
 def test_defer_precedes_one_bounded_snapshot_read_off_the_event_loop(monkeypatch, cancel):
     p = s.grow(s.germinate(42), s.genome_from_seed(42), 0.7, 100)
     wall = 1_798_761_600.0
+    monkeypatch.setattr(bot, "time", Time())  # the same January instant as the frozen reading
     old = storage.GuildState(1, p, 0.75, wall, 100, 55, clock=observation.Clock(wall))
     client = bot.EpiphyteClient()
     client._states[1] = old
