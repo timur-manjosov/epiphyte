@@ -47,7 +47,7 @@ def test_archive_witnesses_are_additive():
         "e10bd5a3ed8587730f8e54aecbf79591df9871c6a8de7a5ed28c420932c68ee7"
     )
     assert _pixel_digest(render.render(p, 0.1, g, 1.0, True)) == (
-        "ff9218291229e87f4290ab07f4f475c4cecd91796c885294a6de996308db04db"
+        "2c11e21a2a1079a6488c18769235fc394b77755eaab96c02385052f47765f5c3"
     )
     g = s.genome_from_seed(SEED)
     flowers = s.grow(s.germinate(SEED), g, 0.7, 360, 0.8, 0.5, 1)

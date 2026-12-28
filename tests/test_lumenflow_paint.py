@@ -254,3 +254,40 @@ def test_all_allele_corners_bound_roots_and_their_coverage():
                 assert all(12 < x < SIZE[0] - 12 and 12 < y < SIZE[1] - 12 for x, y in f.path)
                 assert all(math.isfinite(x + y) for x, y in f.path)
                 assert all(v[1] > u[1] for u, v in pairwise(f.path))
+
+
+def test_fading_root_does_not_cut_a_hole_in_an_earlier_fibre(monkeypatch):
+    p = tree([None, 0], [LIVE, TIP])
+    (layer,) = anatomy.project(anatomy.analyse(p, s.genome_from_seed(p.seed)), 1, False)
+    field = light.field(layer.body, 1)
+    x, y = layer.at(0)
+    # The front fibre crosses the rear one in its last, transparent span.
+    back = roots.Fibre(tuple((x, y + 20 * i) for i in range(6)), 6, 1)
+    front = roots.Fibre(((x, y), (x + 12, y + 14), (x, y + 26), (x, y + 36)), 4, 0.6)
+
+    def paint(paths):
+        monkeypatch.setattr(roots, "fibres", lambda *_: paths)
+        image = composition.Canvas(material.backdrop())
+        roots.paint(image, layer, 1, field)
+        at = round(x * material.SAMPLE), round((y + 31) * material.SAMPLE)
+        return image.visible.getpixel(at), image.surface.getpixel(at)
+
+    assert paint([back])[0] != (0, 0, 0)
+    assert paint([back, front]) == paint([back])
+
+
+def test_lateral_fibres_leave_along_the_local_descent_at_all_allele_corners():
+    for pattern in range(512):
+        seed = sum(127 << (7 * i) for i in range(9) if pattern & (1 << i))
+        g = s.genome_from_seed(seed)
+        p = s.grow(s.germinate(seed), g, 1, 45, 0.8, 0.5, 0.5, 0.5)
+        (layer,) = anatomy.project(anatomy.analyse(p, g), 1, True)
+        paths = roots.fibres(layer, 1)
+        for side, main in zip(paths[::2], paths[1::2], strict=True):
+            i = main.path.index(side.path[0])
+            x, y = main.path[i - 1]
+            u, v = main.path[i + 1]
+            a, b = side.path[0]
+            c, d = side.path[1]
+            # The continuous tangent is exact. The renderer samples at 1/16.
+            assert abs(math.atan2(u - x, v - y) - math.atan2(c - a, d - b)) < math.radians(20)

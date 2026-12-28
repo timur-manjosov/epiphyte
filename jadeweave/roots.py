@@ -40,7 +40,7 @@ def fibres(layer: Layer, spread: float) -> list[Fibre]:
     if round(_ALPHA * gain) == 0:
         return []
     x, y = layer.at(0)
-    # At full extension |lean| + curl + both lateral terms < 1.6.
+    # At full extension |lean| + curl + lateral offset < 1.6.
     # Reserve 14 pixels on each side and 17 below for tips and filtering.
     width = min(64, (min(x, SIZE[0] - x) - 14) / 1.6) * spread**0.79
     depth = min(132, SIZE[1] - y - 17) * spread**0.86
@@ -65,11 +65,24 @@ def fibres(layer: Layer, spread: float) -> list[Fibre]:
         length = (y + depth - v) * rng.uniform(0.34, 0.70)
         sign = -1 if rng.random() < 0.5 else 1
         drift = sign * rng.uniform(0.12, 0.245)
+        # A cubic leaves along the local tangent. Its first handle fits
+        # an ellipse of radii width/4 and length/3. All four controls
+        # stay within 0.31 widths and have strictly increasing heights.
+        dx = path[k + 1][0] - path[k - 1][0]
+        dy = path[k + 1][1] - path[k - 1][1]
+        step = 1 / math.hypot(4 * dx / width, 3 * dy / length)
+        bow = drift + 0.065 * math.cos(phase + 2)
         twin = []
         for j in range(17):
             t = j / 16
-            dx = drift * t + 0.065 * math.sin(math.pi * t) * math.cos(phase + 4 * t)
-            twin.append((u + width * dx, v + length * t))
+            a = 3 * t * (1 - t) ** 2 * step
+            b = 3 * t * t * (1 - t)
+            twin.append(
+                (
+                    u + a * dx + width * (b * bow + t**3 * drift),
+                    v + a * dy + length * (b * (2 / 3) + t**3),
+                )
+            )
         weight = heft * (1 - 0.34 * abs(direction)) * rng.uniform(0.85, 1.0)
         result.append(Fibre(tuple(twin), weight * 0.25, gain * 0.64))
         result.append(Fibre(tuple(path), weight, gain * rng.uniform(0.85, 1.0)))
@@ -81,20 +94,22 @@ def paint(image: Canvas, layer: Layer, spread: float, field: Field) -> None:
     paths = fibres(layer, spread)
     if not paths:
         return
-    points = [p for f in paths for p in f.path]
-    left = math.floor((min(x for x, _ in points) - 9) * SAMPLE)
-    top = math.floor((min(y for _, y in points) - 9) * SAMPLE)
-    w = math.ceil((max(x for x, _ in points) + 9) * SAMPLE) - left
-    h = math.ceil((max(y for _, y in points) + 9) * SAMPLE) - top
-    patch = Image.new("RGBA", (w, h))
-    colour = ImageDraw.Draw(patch)
     power = field.root()
-    source = Image.new("RGB", (w, h)) if power else None
-    rays = ImageDraw.Draw(source) if source is not None else None
     dead = layer.body.plant.nodes[0].state is NodeState.DEAD
     shade = (70, 92, 115) if dead else mix((111, 105, 73), (57, 134, 135), field.power)
     gleam = (183, 202, 214) if dead else mix((203, 199, 151), (139, 218, 180), field.power)
     for fibre in paths:
+        # Deposit each fibre in turn. Drawing the whole fan into a single
+        # RGBA tile would punch transparent holes at crossing tips.
+        points = fibre.path
+        left = math.floor((min(x for x, _ in points) - 9) * SAMPLE)
+        top = math.floor((min(y for _, y in points) - 9) * SAMPLE)
+        w = math.ceil((max(x for x, _ in points) + 9) * SAMPLE) - left
+        h = math.ceil((max(y for _, y in points) + 9) * SAMPLE) - top
+        patch = Image.new("RGBA", (w, h))
+        colour = ImageDraw.Draw(patch)
+        source = Image.new("RGB", (w, h)) if power else None
+        rays = ImageDraw.Draw(source) if source is not None else None
         last = None
         for j, (x, y) in enumerate(fibre.path):
             t = j / (len(fibre.path) - 1)
@@ -117,4 +132,4 @@ def paint(image: Canvas, layer: Layer, spread: float, field: Field) -> None:
                     rays.polygon(quad, (round(85 * a), round(166 * a), round(131 * a)))
                     rays.polygon(lane, (round(255 * a), round(223 * a), round(119 * a)))
             last = section
-    image.deposit(patch, (left, top), source)
+        image.deposit(patch, (left, top), source)
