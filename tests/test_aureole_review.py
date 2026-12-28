@@ -65,3 +65,106 @@ def test_offline_treatments_change_the_room_but_leave_no_style_switch_or_body_ch
     assert flow.paint(*args) == original == designs["aureole"]
     with pytest.raises(ValueError), aureole_study.study("unknown"):
         pass
+
+
+def test_measured_planes_reconstruct_the_actual_portrait_and_never_count_the_sky():
+    import io
+    from dataclasses import replace
+
+    from PIL import Image, ImageChops
+
+    from aureole import atmosphere, halo, scene, water
+    from scripts import aureole_diagnostics as audit
+
+    p = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
+    for m in (0, 1):
+        expected = flow.paint(p, m, 1, (), True, 2)
+        original = scene.focus, water.reflect, water._refract, halo.paint
+        trace = audit.expose(p, m, 1, True, 2)
+        assert original == (scene.focus, water.reflect, water._refract, halo.paint)
+        assert expected == trace.png
+        assert trace.subject.source.material.getbbox()
+        assert bool(trace.plate.visible.getbbox()) == bool(m)
+        assert bool(trace.mirror.light.getbbox()) == bool(m)
+        assert trace.compressed.getbbox() and trace.compressed.size == trace.mirror.light.size
+        assert not trace.compressed.crop((0, 0, 77, trace.compressed.height)).getbbox()
+        assert trace.plane(trace.plate.coverage).size == (480, 600)
+        assert trace.shifted() != trace.compressed
+        table = trace.metrics()
+        assert table["coverage_box"]
+        assert (table["direct_peak"] > 0) == bool(m)
+        with Image.open(io.BytesIO(expected)) as image:
+            trace.verify(image, p.seed, 2)
+            # A one-byte addition at the zero-gain edge is invisible in
+            # the final portrait, but would still falsify the source.
+            false_source = trace.material.copy()
+            false_source.putpixel((0, false_source.height - 1), (1, 0, 0))
+            with pytest.raises(ValueError, match="source"):
+                replace(trace, material=false_source).verify(image, p.seed, 2)
+            changed = image.copy()
+            changed.putpixel((20, 20), (0, 0, 0))
+            with pytest.raises(ValueError, match="portrait"):
+                trace.verify(changed, p.seed, 2)
+            delta = ImageChops.difference(atmosphere.room(2), image)
+            assert delta.getbbox()
+
+
+def test_gallery_tracks_unedited_pixels_phase_sources_and_ancestry(monkeypatch, tmp_path):
+    import csv
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_book as album
+    import jadeweave_review as jade
+
+    output, full = tmp_path / "plates", tmp_path / "all"
+    output.mkdir()
+    full.mkdir()
+    book = album.Book(tmp_path, output, full)
+    with pytest.raises(ValueError, match="empty"):
+        book.finish()
+    life = jade.start(1).advance(2, 1)
+    item = jade.Case(life, 0.75, "First extension")
+    frame, exposure = book.observe("test", item, voice=0.51, phase=3, keep=True)
+    data = flow.paint(life.plant, 0.75, 0.51, (), False, 3)
+    assert data == (full / "test.png").read_bytes() == (output / "test.png").read_bytes()
+    assert data == exposure.png and frame.image.size == (480, 600)
+    key = flow.fingerprint(life.plant, 0.75, 0.51, (), False, 3)
+    book.frame("sleep", jade.Case(jade.start(1), 0.0, "Dormant"), phase=1)
+    book.frame("study", item, method="vellum")
+    book.finish()
+    with (output / "manifest.csv").open() as source:
+        grown, seed, study = csv.DictReader(source)
+    assert grown["renderer"] == "aureole/1" and grown["phase"] == "3"
+    assert grown["fingerprint"] == key.hex() and grown["origin"] == "simulation"
+    assert grown["png_sha256"] == hashlib.sha256(data).hexdigest()
+    assert grown["halo_sha256"] and not seed["halo_sha256"] and not study["halo_sha256"]
+    assert seed["renderer"] == "firstlight/2" and not seed["phase"]
+    assert study["renderer"] == "study/vellum-1" and not study["fingerprint"]
+    with (output / "diagnostics.csv").open() as source:
+        (row,) = csv.DictReader(source)
+    assert row["file"] == grown["file"] and int(row["direct_peak"]) > 0
+    assert (full / "study.png").exists() and not (output / "study.png").exists()
+
+
+def test_normalized_lineage_distinguishes_patina_from_inherited_geometry(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_book as album
+    import aureole_lineage as family
+    from jadeweave_study import SEEDS
+
+    book = album.Book(tmp_path, tmp_path, None)
+    a = SEEDS[44]
+    b = s.mutate(a)
+    report = family.compare(book, a, b, 0, control=False)
+    assert report["gene"] == "branch_angle" and report["trait"] == "lean"
+    assert report["origin"] == "successor" and report["rms_px"] > 0
+    assert len(report["retained"].split()) == 8
+    hue = a ^ (127 << (7 * 8))
+    edited = family.compare(book, a, hue, 8, control=True)
+    assert edited["trait"] == "tint" and edited["rms_px"] == 0
+    assert edited["origin"] == "constructed"
+    assert book.signature(a)["contours_sha256"] == book.signature(hue)["contours_sha256"]
+    assert family.normal(a) != family.normal(a, foil=b)
+    assert family.normal(a) == family.normal(a, foil=a)
+    with pytest.raises(AssertionError):
+        family.compare(book, a, hue, 8, control=False)

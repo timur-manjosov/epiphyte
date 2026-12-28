@@ -39,14 +39,16 @@ record, digest, water, voice, wind = json.load(sys.stdin)
 plant = structure.deserialize(record)
 assert flow._body(plant).hex() == digest
 assert render.projection(plant) == ('firstlight/2' if structure.is_germ(plant) else 'lumenflow/1')
+sys.stdout.buffer.write(flow.fingerprint(plant, water, voice, (), wind))
 sys.stdout.buffer.write(flow.paint(plant, water, voice, (), wind))
 """
 
 
-def earlier(root: Path, plant: s.Structure, water: float, voice: float = 0.0, wind: bool = False) -> bytes:
-    """Compare the exact serialized body in a previously verified local export."""
+def earlier(root: Path, plant: s.Structure, water: float, voice: float, wind: bool) -> tuple[bytes, bytes]:
+    """Return a key and PNG for the same serialized body from a verified export."""
     request = s.serialize(plant), flow._body(plant).hex(), water, voice, wind
-    return subprocess.check_output(
+    result = subprocess.check_output(
         [sys.executable, "-I", "-c", _REPLAY, str(root)],
         input=json.dumps(request, allow_nan=False).encode(),
     )
+    return result[:32], result[32:]
