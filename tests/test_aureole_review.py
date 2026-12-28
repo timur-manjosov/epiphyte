@@ -309,3 +309,48 @@ def test_selected_life_pairs_keep_the_actual_current_png_on_each_side_of_growth(
         assert (tmp_path / f"{step}-aureole.png").read_bytes() == flow.paint(*args)
         assert not (tmp_path / f"{step}-before.png").exists()
         assert [r["retained_png"] for r in book.frames[-2:]] == [0, 1]
+
+
+def test_jadeweave_native_control_uses_one_sampling_grid_through_the_mirror(monkeypatch):
+    from aureole import scene
+    from scripts import jadeweave_study
+
+    body = jadeweave_study.start(1).advance(2, 1).plant
+    original = scene.focus
+    seen = []
+
+    def observe(plate, placement):
+        bounds = 0, 0, *plate.surface.size
+        seen.append(plate.surface.size)
+        assert placement.crop(bounds) == (bounds, placement.box)
+        return original(plate, placement)
+
+    monkeypatch.setattr(scene, "focus", observe)
+    normal = flow.paint(body, 1.0, 0, (), False)
+    native = jadeweave_study.native(body, 1.0)
+    assert native != normal and native == jadeweave_study.native(body, 1.0)
+    assert flow.paint(body, 1.0, 0, (), False) == normal
+    assert seen == [(960, 1200), (480, 600), (480, 600), (960, 1200)]
+
+
+def test_cold_jadeweave_probe_also_releases_the_new_four_room_table(monkeypatch):
+    from aureole import atmosphere
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
+    import jadeweave_cost
+
+    for q in range(4):
+        atmosphere.room(q)
+    assert atmosphere._sky.cache_info().currsize == 4
+    jadeweave_cost.reset()
+    assert atmosphere._sky.cache_info().currsize == 0
+
+
+def test_previous_stage_probe_still_attributes_the_current_room_and_composition(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
+    import jadeweave_cost
+
+    case = jadeweave_cost.scenario("first")
+    expected = case.draw("jadeweave")()
+    actual = jadeweave_cost._stages(case, "jadeweave", expected)
+    assert {"analysis", "projection_and_setup", "composition", "room", "resample", "png"} <= set(actual)

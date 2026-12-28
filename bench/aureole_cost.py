@@ -65,12 +65,8 @@ BATCHES = {
 
 
 def reset() -> None:
-    """Drop the lazy constant tables. Module imports and body loading stay outside."""
+    """Use each revision's own lazy tables. Imports and body loading stay outside."""
     jc.reset()
-    if ROOT == CURRENT:
-        from aureole import atmosphere
-
-        atmosphere._sky.cache_clear()
 
 
 def profile(tag: str, n: int) -> Report:

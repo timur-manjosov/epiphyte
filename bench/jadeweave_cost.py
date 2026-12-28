@@ -11,7 +11,9 @@ No measurement is a test threshold.
 
 Run the c87b8cb edition to reproduce the original 1.3 results. Here the
 historical "jadeweave" comparison slot runs the current production painter.
-Use lumenflow_cost.py for a comparison across complete revisions.
+The single-sample control changes the anatomical grid only. The room and
+its final output dimensions stay fixed. For a comparison across complete
+revisions of 1.4 and 1.5 use aureole_cost.py.
 """
 
 from __future__ import annotations
@@ -50,6 +52,8 @@ import jadeweave_study as study
 import flow
 import render
 import structure as s
+from aureole import atmosphere, scene
+from aureole import portrait as room_portrait
 from jadeweave import anatomy, composition, foliage, leaves, material, organs, portrait, roots, wood
 
 Report = dict[str, Any]
@@ -138,7 +142,8 @@ def scenario(tag: str) -> Case:
 
 
 def reset() -> None:
-    """Empty both constant material tables. RenderCache is separate."""
+    """Empty the current sky and both constant material tables, separate from RenderCache."""
+    atmosphere._sky.cache_clear()
     material._sky.cache_clear()
     foliage._relief.cache_clear()
 
@@ -310,10 +315,12 @@ def _stages(case: Case, mode: str, expected: bytes) -> dict[str, float]:
             (anatomy, "branches", "runs"),
             (wood, "sections", "branch_geometry"),
             (leaves, "blade", "leaf_geometry"),
-            (portrait, "paint", "composition"),
+            (portrait, "expose", "composition"),
+            (scene, "focus", "composition"),
+            (room_portrait, "paint", "composition"),
             (wood, "paint_arm", "wood"),
             (foliage, "paint_leaf", "crown"),
-            (material, "backdrop", "room"),
+            (atmosphere, "room", "room"),
             (Image.Image, "resize", "resample"),
         ]
     with ExitStack() as stack:

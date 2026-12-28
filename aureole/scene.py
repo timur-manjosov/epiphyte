@@ -6,17 +6,16 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops
 
-from jadeweave import SIZE, anatomy, composition, portrait
+from jadeweave import SIZE, anatomy, composition, material, portrait
 from jadeweave.anatomy import Envelope, Point
 from jadeweave.composition import Box, Plate, Transfer
-from jadeweave.material import SAMPLE, Colour
+from jadeweave.material import Colour
 from structure import Genome, Structure
 
 # Work in cells of twenty Jadeweave pixels. Each maps to an integral number
 # of scene pixels. A changing damage rectangle never shifts the sample grid.
 _CELL = 20
 _COLS, _ROWS = SIZE[0] // _CELL, SIZE[1] // _CELL
-_TILE = _CELL * SAMPLE
 WATER_Y = 508
 
 
@@ -48,12 +47,14 @@ class Frame:
         # This also covers radius-one Hamming in the direct view.
         px, py = 4, 20
         a, b, c, d = bounds
-        x = max(0, (a - px) // _TILE)
-        y = max(0, (b - py) // _TILE)
-        u = min(_COLS, (c + px + _TILE - 1) // _TILE)
-        v = min(_ROWS, (d + py + _TILE - 1) // _TILE)
+        # The offline native-resolution study also changes the material grid.
+        tile = _CELL * material.SAMPLE
+        x = max(0, (a - px) // tile)
+        y = max(0, (b - py) // tile)
+        u = min(_COLS, (c + px + tile - 1) // tile)
+        v = min(_ROWS, (d + py + tile - 1) // tile)
         left = self.box[0]
-        return (x * _TILE, y * _TILE, u * _TILE, v * _TILE), (
+        return (x * tile, y * tile, u * tile, v * tile), (
             left + x * self.cell,
             self.top + y * self.cell,
             left + u * self.cell,
@@ -107,6 +108,6 @@ def capture(
     pause = portrait.share_worker
     layers = anatomy.project(anatomy.analyse(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
-    plate = Plate((SIZE[0] * SAMPLE, SIZE[1] * SAMPLE))
+    plate = Plate((SIZE[0] * material.SAMPLE, SIZE[1] * material.SAMPLE))
     portrait.expose(plate, layers, marks, water, spread, bloom)
     return focus(plate, frame(layers[0].envelope))
