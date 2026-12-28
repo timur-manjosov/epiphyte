@@ -37,10 +37,17 @@ sys.path.insert(
 )
 
 import jadeweave_cost as jc
+
+# The target's own case library has now resolved its subjects and renderer.
+# Use a single measurement harness in both workers, including the finer
+# source/occlusion boundaries that the original 1.4 probe didn't expose.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import lumenflow_cost as lumen
 from lumenflow_cost import Clock, Report, fixture
 
 import flow
+import jadeweave
 import render
 import structure as s
 
@@ -68,17 +75,24 @@ def reset() -> None:
 
 def profile(tag: str, n: int) -> Report:
     """Time exclusive spans. Nested coverage excludes the two original paste operations."""
-    from aureole import atmosphere, halo, scene, water
     from jadeweave import composition, foliage, wood
+
+    # Each painter binds the palette converter at import time.
+    common = (
+        (foliage, "radiance", "leaf_radiance"),
+        (wood, "radiance", "wood_radiance"),
+        (Image.Image, "paste", "visible_paste"),
+    )
+    if ROOT != CURRENT:
+        return lumen.profile(tag, n, common, reset)
+
+    from aureole import atmosphere, halo, scene, water
 
     return lumen.profile(
         tag,
         n,
         (
-            # Each painter binds the palette converter at import time.
-            (foliage, "radiance", "leaf_radiance"),
-            (wood, "radiance", "wood_radiance"),
-            (Image.Image, "paste", "visible_paste"),
+            *common,
             (composition.Plate, "__init__", "allocation"),
             (composition.Plate, "deposit", "coverage"),
             (composition.Plate, "transfer", "transfer"),
@@ -203,8 +217,11 @@ def worker(task: str, tag: str, variant: str, jobs: int, n: int) -> None:
 
         voice = float(tag in ROOTED)
     phase = int(tag[-1]) if tag in PHASES else 0
-    assert Path(render.__file__).resolve().parent == ROOT
-    assert Path(lumen.__file__).resolve().parents[1] == ROOT
+    assert Path(lumen.__file__).resolve().parents[1] == CURRENT
+    for mod in (flow, render, s):
+        assert mod.__file__ and Path(mod.__file__).resolve().parent == ROOT
+    for mod in (jc, jadeweave, lumen.lives):
+        assert mod.__file__ and Path(mod.__file__).resolve().parents[1] == ROOT
     inputs = case.metadata() | dict(seed=case.p.seed, voice=voice, spread=s.root_spread(voice), wind=False)
     gc.collect()
     print(
@@ -223,9 +240,9 @@ def worker(task: str, tag: str, variant: str, jobs: int, n: int) -> None:
     )
     assert input() == "go"
     if task == "profile":
-        # Reuse the loaded instance in the historical profiler as well.
+        # Reuse the loaded instance in both workers.
         with patch.object(lumen, "fixture", return_value=(case, voice)):
-            result = profile(tag, n) if ROOT == CURRENT else lumen.profile(tag, n)
+            result = profile(tag, n)
         result.pop("inputs")  # keep the more detailed identity above
     elif task == "parallel":
         assert not voice
@@ -315,6 +332,22 @@ def run() -> None:
                 print(tag, name, jobs, result["extra_kib"], file=sys.stderr, flush=True)
                 group[name] = result
             assert all(item["inputs"] == result["inputs"] for item in group.values())
+            if task == "profile" and tag not in lumen.SEEDS:
+                previous, now = (group[name]["calls"] for name in ("before", "after"))
+                for stage in (
+                    "anatomy",
+                    "projection",
+                    "optical_graph",
+                    "marks_and_sort",
+                    "tile_pixels",
+                    "mesh_pixels",
+                    "affine_pixels",
+                    "leaf_radiance",
+                    "wood_radiance",
+                    "visible_paste",
+                ):
+                    assert previous.get(stage) == now.get(stage), (tag, stage)
+                assert previous["occlusion"] == previous["visible_paste"] == now["coverage"]
             rows.append(dict(tag=tag, jobs=jobs, **group))
     print(
         json.dumps(
