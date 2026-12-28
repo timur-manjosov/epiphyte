@@ -17,6 +17,7 @@ from PIL import features
 
 import render
 import structure
+from jadeweave import portrait
 
 VERSION = ("clearwater/1", PIL.__version__, render.WIDTH, render.HEIGHT)
 GROWN_RUNTIME = (sys.implementation.name, tuple(sys.version_info), features.version_codec("zlib"))
@@ -104,9 +105,8 @@ def fingerprint(
         return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
     if domain == render.FIRSTLIGHT:
         return digest((VERSION, domain, plant.seed, water))
-    return digest(
-        (VERSION, domain, GROWN_RUNTIME, _body(plant).hex(), water, structure.root_spread(voice), wind)
-    )
+    water, spread = portrait.readings(water, voice)
+    return digest((VERSION, domain, GROWN_RUNTIME, _body(plant).hex(), water, spread, wind))
 
 
 def paint(

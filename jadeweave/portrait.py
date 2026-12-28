@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import time
 from dataclasses import dataclass
 
@@ -113,15 +114,24 @@ def share_worker() -> None:
     time.sleep(0)
 
 
+def readings(moisture: float, voice: float) -> tuple[float, float]:
+    """Keep exact water and derived spread identical for painting and cache keys."""
+    # Check before either clamp. min(1.0, NaN) silently gives full strength.
+    if not math.isfinite(moisture) or not math.isfinite(voice):
+        raise ValueError("Expected finite portrait readings")
+    return moisture, structure.root_spread(voice)
+
+
 def portrait(
     plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
 ) -> io.BytesIO:
     """Return one lossless, rewound RGB portrait of a validated grown organism."""
-    water = max(0.0, min(1.0, moisture))
+    water, spread = readings(moisture, voice)
+    water = max(0.0, min(1.0, water))
     bodies = anatomy.analyse(plant, genome, share_worker)
     layers = anatomy.project(bodies, water, wind, share_worker)
     marks = arrange(layers, water, share_worker)
-    image = paint(layers, marks, water, structure.root_spread(voice), bloom)
+    image = paint(layers, marks, water, spread, bloom)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", compress_level=2)
     buffer.seek(0)

@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import math
 import threading
 from contextlib import closing
 from dataclasses import replace
@@ -23,6 +24,20 @@ import presentation
 import storage
 import structure as s
 from test_persistence import _stored_bodies
+
+
+def test_nonfinite_readings_cannot_become_full_light_or_full_roots():
+    seed = s.germinate(1)
+    plant = s.grow(seed, s.genome_from_seed(1), 1, 2)
+    assert not s.is_germ(plant)
+    for bad in (math.nan, math.inf, -math.inf):
+        for operation in (flow.fingerprint, flow.paint):
+            with pytest.raises(ValueError):
+                operation(seed, bad, 0.0, (), False)
+            with pytest.raises(ValueError):
+                operation(plant, bad, 0.0, (), False)
+            with pytest.raises(ValueError):
+                operation(plant, 1.0, bad, (), False)
 
 
 @pytest.mark.parametrize(
