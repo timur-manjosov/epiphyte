@@ -283,3 +283,29 @@ def test_comparison_rejects_mismatched_deposits_even_for_correct_final_pixels(mo
     witness["tiles_sha256"] = "0" * 64
     with pytest.raises(AssertionError, match="tiles_sha256"):
         review.lineage.pair(book, "other", case)
+
+
+def test_selected_life_pairs_keep_the_actual_current_png_on_each_side_of_growth(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_review as review
+    import jadeweave_review as jade
+    from aureole_witness import deposits
+    from lumenflow_diagnostics import replay
+
+    book = review.Book(tmp_path, tmp_path, None)
+    for step in (1, 2):
+        case = jade.Case(jade.start(1).advance(step, 1), 1.0, "Opening")
+        args = (case.life.plant, case.amount, 0.0, (), False)
+        if step == 1:
+            previous = flow.fingerprint(*args), flow.paint(*args), {}
+        else:
+            with deposits() as witness:
+                portrait = replay(*args[:2]).getvalue()
+            previous = bytes(32), portrait, witness
+        monkeypatch.setattr(review.baseline, "earlier", Mock(return_value=previous))
+        review.lineage.pair(book, str(step), case, keep=True)
+        assert (tmp_path / f"{step}-aureole.png").read_bytes() == flow.paint(*args)
+        assert not (tmp_path / f"{step}-before.png").exists()
+        assert [r["retained_png"] for r in book.frames[-2:]] == [0, 1]

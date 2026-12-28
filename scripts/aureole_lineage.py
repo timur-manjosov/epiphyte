@@ -170,14 +170,16 @@ def _match(book: Book, germ: bool) -> None:
         assert (old[field] == new[field]) == germ, (old["file"], field)
 
 
-def pair(book: Book, key: str, case: Case, voice: float = 0.0) -> tuple[Frame, Frame, Image.Image | None]:
+def pair(
+    book: Book, key: str, case: Case, voice: float = 0.0, *, keep: bool = False
+) -> tuple[Frame, Frame, Image.Image | None]:
     """Run both editions on one snapshot. Isolate byte rounding from the new camera."""
     left = book.frame(key + "-before", case, voice=voice, method="before")
     if s.is_germ(case.life.plant):
-        right = book.frame(key + "-aureole", case, voice=voice)
+        right = book.frame(key + "-aureole", case, voice=voice, keep=keep)
         neutral = None
     else:
-        right, trace = book.observe(key + "-aureole", case, voice=voice)
+        right, trace = book.observe(key + "-aureole", case, voice=voice, keep=keep)
         neutral, errors = trace.neutral(left.image)
         book.neutral.append(dict(file=book.frames[-1]["file"], reference=book.frames[-2]["file"], **errors))
     _match(book, s.is_germ(case.life.plant))
@@ -207,7 +209,9 @@ def growth(book: Book) -> None:
             name = "Seed heads" if j == 7 and s.has_seeded(plant) else stages[j]
             case = Case(life, water, name)
             key = f"life-{run}-{j + 1}"
-            old, new, _ = pair(book, key, case)
+            # Keep two frames beside hero-first for the README. Together
+            # they show one continuous life at steps 1, 2 and 402.
+            old, new, _ = pair(book, key, case, keep=run == 1 and j in (1, 6))
             n = len(plant.nodes)
             note = f"Step {t:,}    /    {n:,} {'node' if n == 1 else 'nodes'}"
             frames.append(Frame(old.image, "1.4    " + name, note))

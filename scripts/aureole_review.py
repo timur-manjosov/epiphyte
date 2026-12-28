@@ -512,6 +512,10 @@ def generate(folder: Path, base: Path, full: Path | None) -> None:
     lineage.orbits(book, rows)
     lineage.families(book)
     lineage.growth(book)
+    # The first hero also serves as step two of the opening triptych.
+    frames = {row["file"]: row for row in book.frames}
+    for key in ("body_digest", "fingerprint", "png_sha256"):
+        assert frames["hero-first.png"][key] == frames["life-1-3-aureole.png"][key]
     diagnostics(book, [(rows[2], 1.0), (dead, 1.0), (rows[11], 1.0)])
     special(book, rows)
     phases(book, [(rows[0], 0.0), (rows[5], 1.0), (rows[9], 0.90), (dead, 1.0)])
