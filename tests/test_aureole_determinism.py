@@ -56,7 +56,7 @@ def test_overlapping_unrelated_readings_keep_their_own_light_and_water():
 
     state = random.getstate()
     saved = [s.serialize(p) for p in (first, scar, dry)]
-    masks = (atmosphere._SPOT, *atmosphere._DUST, water._SHEEN)
+    masks = (atmosphere._SPOT, *atmosphere._DUST, water._SHEEN, water._GLINT)
     original = [mask.tobytes() for mask in masks]
     expected = [run(i) for i in range(len(work))]
     assert len({key for key, _ in expected}) == len({png for _, png in expected}) == len(work)

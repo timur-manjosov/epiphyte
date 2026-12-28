@@ -22,6 +22,10 @@ def test_a_deep_cool_room_with_separate_working_surfaces():
         assert all(r < g and r < b < 150 for r, g, b in (high, middle, mist, bottom))
         assert min(sum(middle), sum(mist)) > max(sum(high), sum(bottom))
     assert sum(a.getpixel((240, 240))) > sum(a.getpixel((20, 240)))
+    # Give fine branches value contrast at the crown in every light.
+    for phase in range(4):
+        grey = atmosphere.room(phase).convert("L")
+        assert grey.getpixel((240, 240)) + 25 < grey.getpixel((240, 405))
 
     def alter(i):
         image = atmosphere.room()

@@ -185,6 +185,25 @@ def test_a_mineral_occluder_extinguishes_both_reflected_lighting_terms():
     assert before.light.getbbox() and not after.light.getbbox()
 
 
+def test_silver_canopy_survives_foreshortening_without_a_second_focal_point():
+    # Project flat white tissue over the full height. Read the actual gain,
+    # including grazing facets, at the root tips, trunk and far crown.
+    frame = scene.frame(anatomy.Envelope(420, 400, (240, 450)))
+    plate = composition.Plate((960, 1200))
+    plate.deposit(Image.new("RGBA", (90, 1160), "white"), (440, 16))
+    mirror = water.reflect(scene.focus(plate, frame), 42)
+    assert not mirror.light.getbbox()
+    profile = [mirror.material.getpixel((240, j)) for j in range(mirror.material.height)]
+    assert all(r <= g <= b < 0.4 * 255 for r, g, b in profile)
+    assert profile[-1] == (0, 0, 0)
+    roots, trunk, crown, end = [
+        sum(b for _, _, b in profile[a:z]) / ((z - a) * 255)
+        for a, z in ((4, 9), (20, 33), (59, 67), (81, 87))
+    ]
+    assert 0 < end < roots < trunk
+    assert 0.22 < crown < trunk
+
+
 def test_static_sheen_and_room_are_unchanged_under_overlapping_paints():
     from concurrent.futures import ThreadPoolExecutor
 

@@ -17,7 +17,23 @@ _WIDTH, _HEIGHT = SIZE
 _BAND = 72
 _SAMPLE = 3
 _ARC = tuple((tau * i / 128, cos(tau * i / 128), sin(tau * i / 128)) for i in range(128))
-_SHEEN = atmosphere.field((520, 134)).point(lambda i: i * 0.30)
+
+
+def _wash(size: tuple[int, int], gain: float, variation: float) -> Image.Image:
+    """Horizontal glints of room light, independent of any tissue or emission."""
+    stream = random.Random("aureole:1:caustic")
+
+    def streaks(w: int, h: int) -> Image.Image:
+        noise = Image.frombytes("L", (w, h), stream.randbytes(w * h))
+        return noise.resize(size, Image.Resampling.BICUBIC)
+
+    facets = ImageChops.add(streaks(9, 21), streaks(23, 51), scale=2)
+    light = facets.point(lambda i: round(255 * gain * (1 - variation + 2 * variation * (i / 255) ** 2)))
+    return ImageChops.multiply(atmosphere.field(size), light)
+
+
+_SHEEN = _wash((520, 134), 0.31, 0.50)
+_GLINT = _wash((300, 76), 0.42, 0.43)
 
 
 def compression(frame: Frame) -> float:
@@ -70,12 +86,12 @@ def _attenuation(height: int) -> Image.Image:
     for j in range(height):
         t = j / (height - 1)
         ramp = min(1.0, t * 5)
-        fade = max(0.0, min(1.0, (1 - t) * 2.8))
+        fade = min(1.0, (1 - t) * 3.45)
         facets = 0.89 + 0.11 * cos(1.8 * j + 2.2 * sin(0.37 * j))
-        levels.append(round(255 * (0.18 + 0.19 * ramp) * (1 - 0.77 * t * t) * fade * facets))
+        levels.append(round(255 * (0.19 + 0.20 * ramp) * (1 - 0.39 * t * t) * fade * facets))
     falloff.putdata(levels)
     return falloff.resize((_WIDTH, height), Image.Resampling.NEAREST).point(
-        [round(c * i) for c in (0.78, 0.93, 1.0) for i in range(256)], "RGB"
+        [round(c * i) for c in (0.82, 0.96, 1.0) for i in range(256)], "RGB"
     )
 
 
@@ -147,9 +163,9 @@ def waves(frame: Frame, seed: int) -> list[Wave]:
             0.127 + 0.005 * i,
             phase + i * 0.41,
             stream.uniform(0, tau),
-            189 * (1 - 0.086 * i),
+            170 * (1 - 0.086 * i),
         )
-        for i, r in enumerate((37, 62, 83, 117, 129, 186, 258, 345))
+        for i, r in enumerate((31, 56, 87, 98, 143, 192, 258, 345))
     ]
 
 
@@ -160,7 +176,9 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
     bounds = (0, top, _WIDTH, top + height)
     surface = room.crop(bounds)
     x = round(frame.water_x)
-    surface.paste((83, 165, 163), (x - 260, _BAND - 67, x + 260, _BAND + 67), _SHEEN)
+    for mask, colour in ((_SHEEN, (90, 176, 168)), (_GLINT, (182, 200, 152))):
+        rx, ry = mask.width // 2, mask.height // 2
+        surface.paste(colour, (x - rx, _BAND - ry, x + rx, _BAND + ry), mask)
     mask = Image.new("L", (_WIDTH * _SAMPLE, height * _SAMPLE))
     draw = ImageDraw.Draw(mask)
     for i, wave in enumerate(waves(frame, seed)):
@@ -168,10 +186,10 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
         for u, v, opacity in wave.samples():
             point = (u * _SAMPLE, (v - top) * _SAMPLE)
             if last is not None:
-                draw.line((last, point), fill=opacity, width=4 if i in (1, 3) else 3)
+                draw.line((last, point), fill=opacity, width=3 if i in (1, 2, 4, 6) else 2)
             last = point
-    rims = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur((0.42, 0.22)))
+    rims = mask.reduce(_SAMPLE)
     mist = rims.filter(ImageFilter.BoxBlur((2.5, 1.5)))
-    surface.paste((118, 202, 192), (0, 0, *surface.size), mist.point(lambda i: i * 1.35))
+    surface.paste((118, 202, 192), (0, 0, *surface.size), mist.point(lambda i: i * 1.70))
     surface.paste((241, 220, 170), (0, 0, *surface.size), rims)
     room.paste(surface, bounds)

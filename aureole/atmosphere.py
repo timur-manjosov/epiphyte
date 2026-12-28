@@ -30,10 +30,10 @@ def _glaze(image: Image.Image, x: int, y: int, rx: int, ry: int, colour: Colour)
 
 # Colour of the broad upper field and of the narrowest horizontal veil.
 _LIGHT = (
-    ((13, 46, 54), (12, 20, 19)),
-    ((14, 50, 51), (16, 25, 22)),
-    ((20, 48, 47), (22, 23, 15)),
-    ((17, 41, 52), (15, 16, 21)),
+    ((19, 53, 50), (12, 20, 19)),
+    ((20, 57, 47), (16, 25, 22)),
+    ((26, 55, 43), (22, 23, 15)),
+    ((23, 48, 48), (15, 16, 21)),
 )
 
 
@@ -57,8 +57,7 @@ def _sky(phase: int) -> Image.Image:
         )
     )
     sky = sky.resize((w, h))
-    _glaze(sky, 79, 82, 129, 137, air)
-    _glaze(sky, 81, 81, 83, 94, (18, 38, 30))
+    _glaze(sky, 79, 82, 117, 129, air)
     _glaze(sky, 79, 123, 152, 32, (14, 23, 21))
     _glaze(sky, 87, 135, 139, 7, veil)
     _glaze(sky, 81, 165, 137, 51, (13, 28, 31))
