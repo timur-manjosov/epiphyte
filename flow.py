@@ -91,7 +91,7 @@ def _body(plant: structure.Structure) -> bytes:
 def fingerprint(
     plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
 ) -> bytes:
-    """Preserve seed and ring receipts. A grown body includes both genome seeds."""
+    """Version each projection separately. A grown body includes both genome seeds."""
     domain = render.projection(plant, rings)
     if domain == render.RINGS:
         return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
