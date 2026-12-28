@@ -8,6 +8,10 @@
 Linux /proc supplies sampled resident memory. Workers use this script in fresh
 interpreters. No runner imports a Discord client or opens a production database.
 No measurement is a test threshold.
+
+Run the c87b8cb edition to reproduce the original 1.3 results. Here the
+historical "jadeweave" comparison slot runs the current production painter.
+Use lumenflow_cost.py for a comparison across complete revisions.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ import jadeweave_study as study
 import flow
 import render
 import structure as s
-from jadeweave import anatomy, foliage, leaves, material, organs, portrait, wood
+from jadeweave import anatomy, composition, foliage, leaves, material, organs, portrait, roots, wood
 
 Report = dict[str, Any]
 Clock = time.perf_counter
@@ -210,6 +214,7 @@ def worker(mode: str, tag: str, jobs: int, repeat: int) -> None:
     if mode == "single":
         # Offline, fresh interpreter only. There is no product quality switch.
         material.SAMPLE = foliage.SAMPLE = organs.SAMPLE = wood.SAMPLE = 1
+        composition.SAMPLE = roots.SAMPLE = 1
     case = scenario(tag)
     info = case.metadata()
     gc.collect()
