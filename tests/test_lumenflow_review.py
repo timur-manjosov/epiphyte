@@ -1,0 +1,89 @@
+"""Check the evidence independently of the offline plate layout code."""
+
+import csv
+import hashlib
+import io
+from pathlib import Path
+
+from PIL import Image, features
+
+import flow
+import render
+import structure as s
+
+GALLERY = Path(__file__).resolve().parents[1] / "assets/reviews/lumenflow"
+
+
+def entries(name):
+    with (GALLERY / name).open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def test_review_files_match_their_index_and_full_portraits_replay_from_the_recorded_lives():
+    plates = entries("plates.csv")
+    assert {p["image"] for p in plates} == {p.name for p in GALLERY.iterdir() if p.suffix in (".png", ".jpg")}
+    for info in plates:
+        path = GALLERY / info["image"]
+        assert path.stat().st_size == int(info["bytes"])
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == info["sha256"]
+        with Image.open(path) as frame:
+            assert frame.size == (int(info["width"]), int(info["height"]))
+            frame.verify()
+
+    portraits = [p for p in entries("manifest.csv") if int(p["retained_png"])]
+    assert {p["file"] for p in portraits} == {
+        p.name for p in GALLERY.iterdir() if p.name.startswith(("hero-", "large-")) and p.suffix == ".png"
+    }
+    assert len(portraits) >= 8
+    for p in portraits:
+        assert p["origin"] == "simulation"
+        first, *steps = p["simulation_steps_m_breadth_rhythm_warmth_depth"].split(" / ")
+        assert first == "germinate " + p["seed_hex"]
+        body = s.germinate(int(p["seed_hex"], 16))
+        genome = s.genome_from_seed(body.seed)
+        for step in steps:
+            action, n, water, breadth, rhythm, warmth, depth = step.split()
+            assert action == "grow"
+            drivers = map(float, (breadth, rhythm, warmth, depth))
+            body = s.grow(body, genome, float(water), int(n), *drivers)
+        assert flow._body(body).hex() == p["body_digest"]
+        assert render.projection(body) == p["renderer"] == "lumenflow/1"
+        assert len(body.nodes) == int(p["nodes"]) and body.step_count == int(p["step"])
+        data = flow.paint(body, float(p["moisture"]), float(p["voice"]), (), bool(int(p["wind"])))
+        path = GALLERY / p["file"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == p["png_sha256"]
+        with Image.open(path) as image:
+            assert hashlib.sha256(image.tobytes()).hexdigest() == p["rgb_sha256"]
+            with Image.open(io.BytesIO(data)) as fresh:
+                assert image == fresh
+        if features.version_codec("zlib") == "1.3.1":
+            assert data == path.read_bytes()
+
+
+def test_index_pairs_share_actual_body_and_display_inputs():
+    rows = entries("manifest.csv")
+    frames = {p["file"]: p for p in rows}
+    assert len(frames) == len(rows)
+    inputs = ("body_digest", "moisture", "voice", "spread", "wind", "origin")
+    for p in rows:
+        name = p["file"]
+        if not name.endswith("-before.png"):
+            continue
+        suffix = "-after.png" if name.startswith("light-") else "-lumenflow.png"
+        current = frames[name.removesuffix("-before.png") + suffix]
+        assert all(p[k] == current[k] for k in inputs)
+        assert (p["renderer"], current["renderer"]) in {
+            ("firstlight/1", "firstlight/2"),
+            ("jadeweave/1", "lumenflow/1"),
+        }
+    checks = entries("firstlight.csv")
+    assert len(checks) == 72 and sum(int(p["unchanged"]) for p in checks) == 48
+    for row in checks:
+        a, b = frames[row["v1"]], frames[row["v2"]]
+        assert all(a[k] == b[k] for k in inputs)
+        assert a["png_sha256"] == row["v1_sha256"] and b["png_sha256"] == row["v2_sha256"]
+        assert (
+            (a["rgb_sha256"] == b["rgb_sha256"])
+            == (int(row["pixels"]) == 0)
+            == (float(row["moisture"]) <= 0.4)
+        )
