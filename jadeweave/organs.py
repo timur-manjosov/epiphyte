@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from PIL import Image, ImageDraw
 
 from jadeweave.anatomy import Layer, Point
+from jadeweave.composition import Canvas, Origin
 from jadeweave.material import PARCHMENT, SAMPLE, Colour, mix
 
 _OUTLINE = (41, 58, 60)
@@ -71,10 +72,30 @@ def _position(layer: Layer, node: int, fruit: bool) -> Position:
     return Position(layer.x[node] * SAMPLE, layer.y[node] * SAMPLE, angle, layer.length * SAMPLE)
 
 
-def blossom(image: Image.Image, layer: Layer, node: int, dye: Colour) -> None:
+def _tile(centre: Position) -> tuple[Position, Image.Image, Origin]:
+    # The longest petal reaches 0.31 + 1.35 * 0.235 of one blade.
+    margin = math.ceil(0.7 * centre.size) + 2 * SAMPLE
+    left, top = math.floor(centre.x) - margin, math.floor(centre.y) - margin
+    local = Position(centre.x - left, centre.y - top, centre.angle, centre.size)
+    return local, Image.new("RGBA", (2 * margin, 2 * margin)), (left, top)
+
+
+def _nectar(image: Image.Image, eye: Point, radius: float, power: float) -> Image.Image:
+    """Concentrate warmth inside the cup and at the bases of the stamens."""
+    source = Image.new("RGB", image.size)
+    glow = ImageDraw.Draw(source)
+    for k in range(10, 0, -1):
+        fraction = k / 10
+        intensity = power * (1 - 0.89 * fraction**2) ** 2
+        colour = (round(253 * intensity), round(136 * intensity), round(28 * intensity))
+        glow.circle(eye, radius * fraction, colour)
+    return source
+
+
+def blossom(image: Canvas, layer: Layer, node: int, dye: Colour, power: float) -> None:
     """Open five petals and a small eye with the inherited hue and size law."""
-    stem = _position(layer, node, False)
-    draw = ImageDraw.Draw(image)
+    stem, patch, at = _tile(_position(layer, node, False))
+    draw = ImageDraw.Draw(patch)
     x, y = stem.at(0, 0.31)
     size = stem.size * 0.235 * (0.6 + 0.4 * layer.body.plant.stats.bloom_intensity)
     _joint(draw, (stem.x, stem.y), (x, y), -size * 0.11, size * 0.112)
@@ -88,13 +109,16 @@ def blossom(image: Image.Image, layer: Layer, node: int, dye: Colour) -> None:
     for angle in (-1.20, 1.14):
         _petal(draw, Position(x, y, stem.angle + angle, size * 0.95), mix(dye, _IVORY, 0.15), 0.29)
     r = 0.20 * size
-    draw.ellipse((x - r, y - r, x + r, y + r), _IVORY, _POLLEN)
+    draw.ellipse((x - r, y - r, x + r, y + r), (252, 224, 146), (183, 142, 93))
+    eye = stem.at(0, 0.31 + 0.16 * size / stem.size)
+    source = _nectar(patch, eye, 0.76 * size, power) if power else None
+    image.deposit(patch, at, source)
 
 
-def head(image: Image.Image, layer: Layer, node: int) -> None:
+def head(image: Canvas, layer: Layer, node: int) -> None:
     """Three small, pale nutlets on a splayed stalk. No bloom is required."""
-    draw = ImageDraw.Draw(image)
-    stem = _position(layer, node, True)
+    stem, patch, at = _tile(_position(layer, node, True))
+    draw = ImageDraw.Draw(patch)
     base = stem.at(0, 0.09)
     _joint(draw, (stem.x, stem.y), base, 0, stem.size * 0.021)
     for sign, length in ((-1, 0.26), (1, 0.27), (0, 0.35)):
@@ -108,3 +132,4 @@ def head(image: Image.Image, layer: Layer, node: int) -> None:
         ]
         draw.polygon(outline, (226, 221, 193), _OUTLINE, width=max(1, round(SAMPLE * 0.75)))
         draw.line([seed.at(-0.07, 0.29), seed.at(0.03, 0.85)], _IVORY, SAMPLE)
+    image.deposit(patch, at)

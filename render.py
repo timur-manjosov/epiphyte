@@ -270,7 +270,7 @@ def _parch(color: Color, vitality: float) -> Color:
 
 
 RINGS = "rings/1"
-FIRSTLIGHT = "firstlight/1"
+FIRSTLIGHT = "firstlight/2"
 
 
 def projection(plant: Structure, rings: tuple[Ring, ...] = ()) -> str:

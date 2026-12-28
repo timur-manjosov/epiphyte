@@ -441,7 +441,8 @@ def _dead_wood_field(plant: structure.Structure) -> Field:
     Moisture says how bad the weather is; this says how much of the body is
     already gone for good, which is the part that will still be legible next month.
     """
-    lost = sum(1 for node in plant.nodes if node.state is structure.NodeState.DEAD)
+    dead = structure.NodeState.DEAD
+    lost = sum(1 for node in plant.nodes if node.state is dead)
     return Field("Wood lost", f"{lost} of {len(plant.nodes)}")
 
 
@@ -789,7 +790,7 @@ _ALT_CONDITION: dict[voice.Mood, str] = {
     voice.Mood.DRY: "muted green and dry",
     voice.Mood.WITHERED: "faded and dry",
     voice.Mood.PARCHED: "parched and dull",
-    voice.Mood.DEAD: "entirely pale dead wood",
+    voice.Mood.DEAD: "entirely pale dead wood with a silver sheen",
 }
 
 
@@ -807,11 +808,9 @@ def alt_text(
     fans and reproductive organs, scars and the guest. The cross-section
     replaces the whole description on the day it is shown.
 
-    Deliberately left out, for the same reasons :mod:`voice` never mentions
-    them: the root system (Phase 17's dimension is meant to stay unannounced,
-    and it is a fraction of a percent of the picture) and the wind (weather,
-    not part of the plant). No measurements either; those are on the readings
-    panel.
+    As in :mod:`voice`, the aerial roots remain unannounced and passing
+    weather stays out of the description. Measurements belong on the
+    readings panel.
 
     Returns
     -------
@@ -842,19 +841,20 @@ def alt_text(
         condition = "pale and dry"
     sentences = [f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue."]
     if state.mood is not voice.Mood.DEAD:
-        if structure.dead_node_count(plant):
-            sentences.append("Some of its tissue is pale dead wood.")
+        dead = structure.NodeState.DEAD
+        if any(node.state is dead for node in plant.nodes):
+            sentences.append("Silvery dead wood marks the stems.")
         if not plant.active_tips:
             sentences.append("The living stem has no growing tips.")
         elif leaves.count(structure.genome_from_seed(plant.seed), moisture_value):
-            sentences.append("Translucent, folded leaves open at the growing tips.")
+            sentences.append("Fine veins shine in translucent, folded leaves at the growing tips.")
         else:
             sentences.append("The stems are leafless.")
     if state.blooming:
         flowers = sum(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
         if flowers:
             sentences.append(
-                "A flower with a pale centre is open." if flowers == 1 else "Open flowers have pale centres."
+                "A flower glows at its centre." if flowers == 1 else "The flowers have glowing centres."
             )
     if state.seeded:
         heads = sum(leaves.fruit(plant, i) for i in plant.active_tips)

@@ -1,7 +1,8 @@
 """Shared synthetic lives and an offline material experiment for the review and bench.
 
 No production module imports this file. The study keeps the production camera,
-branches, organ selection and painter order, changing the leaf construction alone.
+branches, organ selection and painter order, changing the leaf construction.
+Reproduce historical plates at the recorded revision.
 """
 
 from __future__ import annotations
@@ -16,7 +17,19 @@ from PIL import Image, ImageDraw
 
 import render
 import structure as s
-from jadeweave import SIZE, anatomy, foliage, leaves, material, organs, portrait, wood
+from jadeweave import (
+    SIZE,
+    anatomy,
+    composition,
+    foliage,
+    leaves,
+    light,
+    material,
+    organs,
+    portrait,
+    roots,
+    wood,
+)
 
 STANDARD = 0x5A5A_1234_ABCD_0F0F
 GIANTS = (2688, 8760, 17520)
@@ -68,7 +81,7 @@ def native(plant: s.Structure, water: float) -> bytes:
     material._sky.cache_clear()
     try:
         with ExitStack() as context:
-            for module in (material, foliage, organs, wood):
+            for module in (material, composition, foliage, organs, roots, wood):
                 context.enter_context(patch.object(module, "SAMPLE", 1))
             return render.render(plant, water, s.genome_from_seed(plant.seed)).getvalue()
     finally:
@@ -115,27 +128,30 @@ def flat(plant: s.Structure, water: float, voice: float = 0.0, wind: bool = Fals
     genome = s.genome_from_seed(plant.seed)
     bodies = anatomy.analyse(plant, genome, portrait.share_worker)
     layers = anatomy.project(bodies, water, wind, portrait.share_worker)
-    image = material.backdrop()
-    draw = ImageDraw.Draw(image, "RGBA")
+    image = composition.Canvas(material.backdrop())
+    draw = ImageDraw.Draw(image.surface, "RGBA")
     spread = s.root_spread(voice)
-    wood.roots(image, layers[0], spread)
+    inks = [composition.pigments(light.field(layer.body, water)) for layer in layers]
+    roots.paint(image, layers[0], spread, inks[0].field)
     dyes = [wood.pigments(water, layer.body.passenger) for layer in layers]
     for mark in portrait.arrange(layers, water, portrait.share_worker):
         m, layer = mark.shape, mark.layer
         guest = layer.body.passenger
         if isinstance(m, anatomy.Arm):
-            wood.paint_arm(image, m, dyes[guest], spread)
+            wood.paint_arm(image, m, dyes[guest], spread, inks[guest])
         elif isinstance(m, leaves.Blade):
             _fan(draw, m, water, guest)
         elif isinstance(m, portrait.Crown):
             if m.flower:
-                organs.blossom(image, layer, mark.node, render._parch(render._bloom_color(genome), water))
+                organs.blossom(
+                    image, layer, mark.node, render._parch(render._bloom_color(genome), water), 0.0
+                )
             if m.fruit:
                 organs.head(image, layer, mark.node)
         else:
-            wood.paint_base(image, layer, dyes[guest], spread)
+            wood.paint_base(image, layer, dyes[guest], spread, inks[guest])
     out = io.BytesIO()
-    image.resize(SIZE, Image.Resampling.LANCZOS).save(out, format="PNG", compress_level=2)
+    image.surface.resize(SIZE, Image.Resampling.LANCZOS).save(out, format="PNG", compress_level=2)
     return out.getvalue()
 
 

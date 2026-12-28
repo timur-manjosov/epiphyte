@@ -21,13 +21,242 @@ the Firstlight merge above and `bffd4714a17b97712cd6c032c571fdfa6462f2b7`.
 The fetched `origin/main` named that merge at the start of 1.3. Its tree
 was `8e98dbda6afecda9a117e5f520ec99541f4ecd2c`.
 
-**Aureveil 1.3 Jadeweave · READY FOR REVIEW**.
-`feat/aureveil-1-3-jadeweave` starts at that exact Clearwater merge.
-The [design, visual evidence and measurements](JADEWEAVE.md) await
-technical and artistic review against `main`. The maintainer reports
-that production still predates Firstlight. No 1.3 merge, tag, production
-access, production migration or deployment. The deployment hold and
-[cumulative upgrade and restore](../DEPLOY.md#firstlight-upgrade) still apply.
+**Aureveil 1.3 Jadeweave · MERGED**.
+[PR #15](https://github.com/timur-manjosov/epiphyte/pull/15) merged as
+`c87b8cb6fa48c45d0a54cf82208c45dd19946e0b`. Its parents are the
+Clearwater merge above and `36e288f55faa01c77f8a2f9f79c5ff9b078ecf0c`,
+the clean supplied 1.3 head. Both the merge and that head have tree
+`7dca0235269ccd27ab32d64936b34578caafc6d8`. The fetched `origin/main`,
+Git ancestry through all four merges and the GitHub merge record agree.
+
+**Aureveil 1.4 Lumenflow · READY FOR REVIEW**.
+`feat/aureveil-1-4-lumenflow` starts at that exact Jadeweave merge.
+The [design and evidence](LUMENFLOW.md) accompany the feature PR to
+`main`. Technical and artistic approval belong to the maintainer.
+No 1.4 merge, tag, access to production, migration or deployment.
+The deployment hold through the review of 1.7 Lucent and the
+[cumulative stopped upgrade and restore](../DEPLOY.md#firstlight-upgrade)
+still apply.
+
+## Lumenflow changes
+
+* [The 1.4 commission](ROADMAP.md) covers the living portrait, the
+  high-water seed, their delivery and offline evidence. This supersedes
+  the earlier pause at 1.3 and the original Nord live view in
+  [CLAUDE.md](../CLAUDE.md). The historical renderer stays as evidence.
+  Follow [AGENTS.md](../AGENTS.md) and actual offline tests beyond
+  the early pure-logic description in [CONTRIBUTING](../CONTRIBUTING.md).
+  The handoff is one feature PR. No per-finding issues.
+* `lumenflow/1` lights the Jadeweave body. Keep structural width based
+  on all ends. Count optical support only through living connections
+  with a reverse pass. For `k` connected tips a living node receives
+  `1 − 0.74 × 0.54^k`. Dead segments contribute zero. A resting stem can
+  glow. Zero moisture turns off all biological light. The passenger
+  has its own field and light can transmit through a foreground leaf.
+  For grown sources, round `E = 8p / (3q + 5p)` only once for input
+  `m = p/q`. This prevents a small decrease at adjacent binary64
+  readings. All 102,074 pairs checked preserved order. The seed uses
+  the same curve with v1's exact evaluation order for compatibility.
+* Use the existing sections, folded blades and flower decisions.
+  The central vessel, secondary veins, seven pairs of hanging fibres
+  and small warm cups share occlusion and two bounded scatter fields.
+  The voice threshold is unchanged. The fan starts at the host base,
+  tapers to transparency and disappears at zero spread. Dead wood
+  reflects silver. No tissue gains a date of death or a new signal.
+* `firstlight/2` compresses the lamp between the fibres of an already
+  bright core, after the water has sampled v1. The original 72 exposures
+  retain 48 identical PNGs through moisture 0.40. All 24 at 0.75
+  and 1 change only inside `[197, 280) × [205, 293)`. Across those 24
+  there are 70,842 changed pixel positions. At full water the mean count
+  of core pixels with luma ≥254 fell from 232.25 to 0.83.
+* Keep ring precedence, `rings/1`, the Nord `nord/85070cc` capture
+  path, existing archive bytes and the streamed body digest. Only
+  the live seed and grown keys change domain. [Clearwater](CLEARWATER.md)
+  still compares the confirmed attachment, text and panel separately.
+  Both grown code paths reject nonfinite readings before clamping.
+  Otherwise a NaN could look like full water or full root spread.
+  Pass the same private snapshot to the worker for both faces, image
+  key and alt text. Retain the permit until the worker completes,
+  including on cancellation. Yield during long hashes. Overlapping
+  workers on one frozen body share its active traversal. They still
+  build separate keys for distinct exposures and retain no digest
+  after the traversal. Different bodies proceed independently. The existing
+  pool, queue, cache and retry limits remain in place.
+* No change to growth, coordinates, moisture, treatment of time,
+  HMAC scope, gateway intents, biological transactions, locks, storage,
+  commands or dependencies. Viewing stays passive. No additional key,
+  schema change or upgrade procedure for 1.4.
+
+## Lumenflow verification
+
+The tests use the same local Python, Pillow, SQLite and tool versions
+as [the 1.3 record](#jadeweave-verification) below. All data are
+synthetic. No Discord connection or production files. The GitHub
+preflight and handoff are separate. From the project root, after
+activating `.venv` and unsetting the token and key file, run
+
+```sh
+python -m mypy
+ruff check .
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
+ruff format --check firstlight.py flow.py jadeweave/ scripts/lumenflow_*.py scripts/jadeweave_*.py bench/lumenflow_*.py bench/jadeweave_cost.py tests/test_lumenflow*.py tests/test_jadeweave_contract.py tests/test_jadeweave_scene.py
+python -m pytest -q -ra tests/test_lumenflow*.py --tb=short
+python -m pytest -q -ra tests/test_firstlight.py tests/test_jadeweave*.py tests/test_history.py tests/test_persistence.py tests/test_rings.py tests/test_restart.py tests/test_clearwater*.py tests/test_alt_text.py tests/test_bot.py tests/test_shutdown_e2e.py --tb=short
+python -m pytest -q -ra
+git diff --check c87b8cb6fa48c45d0a54cf82208c45dd19946e0b
+```
+
+Baseline 1.3 had 1,504 passes in 124.01 s. On `b51ff09` the five new
+files had 45 passes in 40.96 s. The targeted preservation run had
+399 in 75.75 s. The complete run had 1,549 in 185.03 s, with no
+failures or skips.
+Each run reported discord.py's existing Python 3.13 deprecation warning
+for `audioop`. Mypy passed on 37 source files. Ruff passed, with 29
+files also checked for formatting. Import and diff checks passed.
+
+The [reproduction commands](LUMENFLOW.md#reproduction) cover the historical
+renderers, two salted gallery runs and all seven new benchmark modes.
+The original Firstlight and Jadeweave reviews are unchanged. The old
+export reproduces all three 1.3 golden portraits. Current tests check
+their decoded RGB witnesses separately from the new ones. Nord history,
+succession, annual rings, restarts and offline delivery retain their tests.
+
+A separate reverse replay broke each growth interval into smaller
+steps and round-tripped each body through JSON. Two local interpreters
+reproduced the 950 manifest entries byte for byte and the 21 diagnostic
+planes in decoded RGB. The diagnostic now accepts a PNG opened directly
+as well as the working RGB class. It rejects a one-channel change, wrong
+dimensions or wrong mode. Across both trees, 108 calls to Nord agreed
+in bytes, and 40 annual cross-sections agreed in bytes and keys.
+Every live comparison used a new key, including unchanged seed pixels.
+In two synthetic succession controls with matched capture times,
+both portraits, all three events and the successor were identical
+across revisions, field for field.
+
+### Lumenflow visual review
+
+Two fresh processes with different hash seeds produced identical
+[41-file galleries](../assets/reviews/lumenflow) and 971 lossless
+images each, including 21 diagnostic planes. I inspected the private
+square emblem and banner. No private art is in the tree. Three optical
+designs on twelve common states gave Lumenflow better separation of
+the bright ribs in a dense fan than Opal and a more legible resting
+stem than Filaments. The [review](LUMENFLOW.md#visual-review) includes
+72 grown portraits, 12 direct pairs, six voice levels, silver, nectar,
+the seed matrix, four growth sequences and all 512 genetic corners.
+Review the loss of the seed scene at first growth. At 48 px the old
+guest and fine scar ends can disappear. On the oldest hosts the
+longest roots can draw attention away from the crown.
+
+### Lumenflow measurements
+
+The [paired trials](LUMENFLOW.md#measured-cost) use the local 1.3
+export as the control. The first 24 pairs and the next 48 met the
+eight main size targets. Three of the four seed cases in the second
+series exceeded 250 ms p95. Filtering disjoint dust regions and skipping
+empty margins left every tested v2 PNG identical, including a further
+512 genetic extremes. In the [third series](LUMENFLOW.md#third-paired-series)
+all four seed p95s were under 228 ms. Across 72 interleaved calls the
+seed p95 fell from 283.6 ms on v1 to 229.5 ms on v2.
+
+In the third 48-pair series **the 218-node crown missed its target**.
+It took 335.2 ms p95 against 300 ms, within the 400 ms review limit.
+The two earlier 1.4 p95s were 293.3 and 277.4 ms. Sixteen fans of
+ten leaves each cost much more to sample than the optical graph.
+The 2,092-node fruit case reached 466.0 ms p95. At 71,472 nodes plus
+8,260 guest nodes the p95 was 855.6 ms. At this scale body analysis,
+projection and edge runs dominate. PNG p95 was 253.9 KiB across 716
+grown Lumenflow exposures.
+
+In that series two large paints added 83.45 MiB sampled peak RSS. Loop p95
+was 5.91 → 6.98 ms, with a new maximum of 43.57 ms. With eight competing
+private reads, scheduled-to-defer p95 fell from 179.07 to 26.69 ms.
+Reply p95 rose from 2.62 to 3.10 s. Long individual pauses remain.
+Across 21 ticks on 16 guilds, median biology took 231.79 → 227.18 ms
+and the median through ordinary delivery rose from 2.05 to 2.27 s.
+Four individual 1.4 ticks exceeded 3 s. The median of seven run
+medians stayed below 2.4 s. In each run the three unchanged passes
+saved all 48 paints and uploads even after clearing cached bytes.
+These are local mock timings.
+
+An additional 120 pairs on each of the dense and fruit cases gave
+306.2 and 303.8 ms p95 on 1.4. Equivalent variations of the blade
+operations gave little benefit. A change to the grown PNG encoder
+saved 16,311,535 bytes across 716 exposures. All 971 RGB images still
+match. The new median / p95 / max sizes are 197.5 / 232.2 / 264.3 KiB
+for all 716 grown exposures and 142.5 / 194.6 / 205.2 KiB for the
+72 grown matrix frames. The 72 seed v2 frames retain their previous
+267.6 / 275.8 / 278.8 KiB. No changes to the archive encoders.
+
+Also run the established probes separately in each tree with a fresh
+external output path for the first command. The last line represents
+five runs per tree in alternating pair order.
+
+```sh
+python bench/bench.py "$out"
+python bench/seed_cost.py render
+python bench/continuity.py 11888
+python bench/clearwater_cost.py 16
+python bench/jadeweave_cost.py art --repeat 2
+python bench/jadeweave_cost.py series first dense 71472 --repeat 6
+python bench/jadeweave_delivery.py
+```
+
+In the first round, the existing mixed probe gave 1.87 → 2.16 s as the median of five
+per-run medians with its own observation times. The 16-guild synthetic
+tick used 80 statements, 16 commits and no Discord calls on both
+sides. Continuity replayed the same 11,926-node body with the same
+41,444-byte Nord picture. The private evidence includes raw samples,
+an extra matched seed probe and seven paired repeats of the one-year
+ticker in `bench/compare_loop_lag.py` (median p95 3.46 → 3.45 ms).
+Generated pictures and performance results still require human review
+and later validation under deployment conditions.
+
+### Measurements of the handoff code
+
+The [fourth series](LUMENFLOW.md#handoff-measurements) on `b51ff09`
+used 48 fresh alternating pairs for each of the 23 subjects. Only
+the dense 218-node crown missed a size target. The measured p95
+was **305.2 → 330.4 ms** against 300 ms. The two sides had four
+and three individual calls above 300 ms respectively. None
+reached 400 ms in this series. In 120 further pairs, each edition
+had seven calls above 300 ms, including one above 400 ms. The p95
+went from 313.89 to 303.21 ms, below the 400 ms review limit.
+The maximum went from 466.83 to 535.04 ms. The median paired
+increase was 6.18 ms. The missed 300 ms goal needs a decision.
+The 71,472-node host with its guest took 639.0 → 754.1 ms median,
+852.9 → 942.0 ms p95.
+All four seed p95s were under 208 ms in 1.4.
+
+With the largest body, one or two parallel paints added 44.86 or
+83.41 MiB of sampled peak RSS. The double load gave 6.40 → 5.94 ms
+loop p95, 11.88 → 11.71 ms p99 and 52.30 → 96.04 ms maximum.
+Seven of 12 rounds had pauses over 30 ms. With another eight private
+commands the scheduled-to-defer p95 was 218.74 → 6.82 ms and reply
+p95 was 2.80 → 2.30 s. Individual wakes reached 201.94 ms under
+that extra load. At 218 nodes the reply p95 rose by about 73 ms.
+
+In the 16-guild trial the median across 21 ticks went from 199.15
+to 194.86 ms for biology and 1,837.06 to 2,270.53 ms through
+delivery. The median of seven run medians went from 1,806.41 to
+2,360.38 ms. One tick reached 3,246.34 ms with 2,994.30 ms covered
+by paint calls. The unchanged passes saved all 48 renders and uploads
+per run. This leaves little margin for more work at the 2.4 s goal.
+
+The latest repetition of the original seed test gave 278.39 →
+241.30 ms p95 on 72 timed draws. The original 16-guild and continuity
+tools retained their SQL counts, stored body size in nodes and Nord
+file size. The original mixed trial gave 2.19 → 2.02 s through
+delivery, again using five run medians and each run's own clock.
+The separate one-year ticker probe gave a median p95 of
+4.76 → 4.33 ms in seven pairs. Use the common observation clock
+above for the delivery budget.
+
+## Earlier Jadeweave record
+
+The 1.3 changes and results below describe the previous live portrait.
+See [Lumenflow](LUMENFLOW.md) for the current domains, materials,
+measurements and reproduction commands.
 
 ## Jadeweave changes
 
@@ -529,13 +758,13 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Review the [Jadeweave portraits](JADEWEAVE.md#visual-review) and the
-technical change together. Keep deployment on hold. Rehearse the full
-stopped upgrade, key recovery, permissions, capacity, and client behaviour
-on controlled test installations before any future rollout. The next
-planned update is **1.4 Lumenflow**. It needs separate authorization after
-human approval and a verified Jadeweave merge. No work on Lumenflow or
-Aureole has started.
+Review the [Lumenflow portraits](LUMENFLOW.md#visual-review) alongside
+the optical model, cold timings and private delivery changes. Keep
+deployment on hold. The next planned update is **1.5 Aureole**.
+It needs separate approval after human review and a verified 1.4 merge.
+No subsequent update has started. Rehearse the full stopped upgrade,
+key recovery, permissions, capacity and client behaviour on controlled
+test installations before any future rollout.
 
 ## Roadmap progress
 
@@ -543,8 +772,8 @@ Aureole has started.
 | --- | --- | --- |
 | 1.1 | Firstlight | MERGED |
 | 1.2 | Clearwater | MERGED |
-| 1.3 | Jadeweave | READY FOR REVIEW |
-| 1.4 | Lumenflow | PLANNED |
+| 1.3 | Jadeweave | MERGED |
+| 1.4 | Lumenflow | READY FOR REVIEW |
 | 1.5 | Aureole | PLANNED |
 | 1.6 | Vesper | PLANNED |
 | 1.7 | Lucent | PLANNED |

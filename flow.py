@@ -7,9 +7,11 @@ import hashlib
 import json
 import struct
 import sys
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from dataclasses import astuple
 
 import PIL
@@ -17,6 +19,7 @@ from PIL import features
 
 import render
 import structure
+from jadeweave import portrait
 
 VERSION = ("clearwater/1", PIL.__version__, render.WIDTH, render.HEIGHT)
 GROWN_RUNTIME = (sys.implementation.name, tuple(sys.version_info), features.version_codec("zlib"))
@@ -37,7 +40,9 @@ def digest(value: object) -> bytes:
     ).digest()
 
 
-_NODE = struct.Struct(">qqddddqq5s")
+_NODE = struct.Struct(">cqqddddqq5s")
+_TAGS = {state: state.value.encode("ascii") for state in structure.NodeState}
+_HANDOFF = 512
 
 
 def _body(plant: structure.Structure) -> bytes:
@@ -54,7 +59,12 @@ def _body(plant: structure.Structure) -> bytes:
         passenger.host_node_id if passenger else None,
     )
     checksum = hashlib.sha256(digest(header))
+    pack = _NODE.pack
     for n in plant.nodes:
+        # These small updates hold the GIL. Give the loop a turn even
+        # when several different old bodies are being read together.
+        if n.id and n.id % _HANDOFF == 0:
+            time.sleep(0)
         if (
             type(n.x) is float
             and type(n.y) is float
@@ -62,8 +72,8 @@ def _body(plant: structure.Structure) -> bytes:
             and type(n.axis_angle) is float
         ):
             checksum.update(
-                b"F"
-                + _NODE.pack(
+                pack(
+                    b"F",
                     n.id,
                     -1 if n.parent_id is None else n.parent_id,
                     n.x,
@@ -72,7 +82,7 @@ def _body(plant: structure.Structure) -> bytes:
                     n.axis_angle,
                     n.birth_step,
                     n.order,
-                    n.state.value.encode("ascii"),
+                    _TAGS[n.state],
                 )
             )
         else:
@@ -88,18 +98,48 @@ def _body(plant: structure.Structure) -> bytes:
     return checksum.digest()
 
 
+_hashing: dict[int, Future[bytes]] = {}
+_body_lock = threading.Lock()
+
+
+def _shared_body(plant: structure.Structure) -> bytes:
+    """Share one in-progress traversal of the same frozen body across workers.
+
+    The owner retains the object until removal, so its id cannot be reused.
+    No identity or result is cached here. Each caller still builds a full
+    semantic key with its own water, wind and spread.
+    """
+    work: Future[bytes] = Future()
+    with _body_lock:
+        first = _hashing.setdefault(id(plant), work)
+    if first is not work:
+        return first.result()
+    # Read inline on the owning worker, outside the lock. No other job or
+    # permit is needed to finish this traversal, including its passenger.
+    try:
+        result = _body(plant)
+    except BaseException as error:
+        work.set_exception(error)
+        raise
+    else:
+        work.set_result(result)
+        return result
+    finally:
+        with _body_lock:
+            del _hashing[id(plant)]
+
+
 def fingerprint(
     plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
 ) -> bytes:
-    """Preserve seed and ring receipts. A grown body includes both genome seeds."""
+    """Version each projection separately. A grown body includes both genome seeds."""
     domain = render.projection(plant, rings)
     if domain == render.RINGS:
         return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
     if domain == render.FIRSTLIGHT:
         return digest((VERSION, domain, plant.seed, water))
-    return digest(
-        (VERSION, domain, GROWN_RUNTIME, _body(plant).hex(), water, structure.root_spread(voice), wind)
-    )
+    water, spread = portrait.readings(water, voice)
+    return digest((VERSION, domain, GROWN_RUNTIME, _shared_body(plant).hex(), water, spread, wind))
 
 
 def paint(

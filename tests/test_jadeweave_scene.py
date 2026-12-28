@@ -11,7 +11,7 @@ from PIL import Image, ImageChops
 
 import render
 import structure as s
-from jadeweave import SIZE, anatomy, foliage, leaves, material, organs, portrait
+from jadeweave import SIZE, anatomy, composition, foliage, leaves, light, material, organs, portrait
 
 SEED = 0x5A5A1234ABCD0F0F
 
@@ -59,7 +59,7 @@ def test_partial_tipless_and_dead_have_only_real_tissue(duration):
             assert mark.shape.origin == mark.layer.at(mark.node)
     assert_margin(picture(p))
     if s.is_dead(p):
-        # Moisture may still alter posture. No colour input changes the ash.
+        # Moisture may still alter posture. No colour input changes the mineral surface.
         layers, marks = scene(p)
         assert (
             portrait.paint(layers, marks, 0, 0, (0, 0, 0)).tobytes()
@@ -71,10 +71,10 @@ def test_bloom_and_seeded_subsets_match_the_independent_nord_draws(monkeypatch):
     picked, seated = [], []
     flower, seed = organs.blossom, organs.head
 
-    def trace_flower(image, layer, node, pigment):
+    def trace_flower(image, layer, node, pigment, power):
         assert not layer.body.passenger
-        picked.append((node, pigment))
-        flower(image, layer, node, pigment)
+        picked.append((node, pigment, power))
+        flower(image, layer, node, pigment, power)
 
     def trace_head(image, layer, node):
         assert not layer.body.passenger
@@ -95,7 +95,7 @@ def test_bloom_and_seeded_subsets_match_the_independent_nord_draws(monkeypatch):
         assert_margin(picture(p, m))
         pigment = render._parch(render._bloom_color(s.genome_from_seed(p.seed)), m)
         assert sorted(picked) == [
-            (i, pigment)
+            (i, pigment, light.emission(m) * p.stats.bloom_intensity**0.5)
             for i in p.active_tips
             if s.is_blooming(p, m) and random.Random(f"bloom:{i}").random() < p.stats.bloom_intensity
         ]
@@ -224,13 +224,16 @@ def test_tight_leaf_patches_keep_every_visible_sample(monkeypatch):
     fan = [leaves.blade(layer, p.active_tips[0], k, 1, 0) for k in range(len(leaves.FAN))]
 
     def painted():
-        canvas = Image.new("RGB", (380, 380), (37, 51, 79))
+        canvas = composition.Canvas(Image.new("RGB", (380, 380), (37, 51, 79)))
         for role in (False, True):
+            ink = composition.pigments(light.field(replace(layer.body, passenger=role), 0.66))
             fields = foliage.membranes(layer.body.genome.bloom_hue, 0.66, role)
             assert all(table[3] == 0 for table in fields)  # index zero has zero alpha
             for blade in fan:
-                foliage.paint_leaf(canvas, replace(blade, origin=(95.75, 96.125)), fields)
-        return canvas.tobytes()
+                foliage.paint_leaf(
+                    canvas, replace(blade, origin=(95.75, 96.125)), fields, ink, p.active_tips[0]
+                )
+        return canvas.surface.tobytes(), canvas.visible.tobytes()
 
     tight = painted()
     monkeypatch.setattr(Image.Image, "getbbox", lambda im: (0, 0, im.width, im.height))

@@ -4,6 +4,13 @@ This records the 1.1 design. For a live writer use the [Clearwater contract](CLE
 and [cumulative upgrade](../DEPLOY.md#firstlight-upgrade). The 1.1 capture alone
 is insufficient for 1.2.
 
+**1.4 update.** [Lumenflow](LUMENFLOW.md#firstlight-refinement) changes
+only the high-water core of the live seed. This page and its plates
+record v1. A checkout of the [Jadeweave merge](https://github.com/timur-manjosov/epiphyte/commit/c87b8cb6fa48c45d0a54cf82208c45dd19946e0b)
+reproduces v1. The same seed review command in the 1.4 tree renders v2.
+The [paired records](../assets/reviews/lumenflow/firstlight.csv) give
+both sets of PNG digests. The archival capture contract below still applies.
+
 ## Continuity model
 
 The current authority remains one `plant_state` row per guild plus that
@@ -126,7 +133,8 @@ The [dispatch](../render.py) uses [the actual live tip](../structure.py).
 For a valid closed germ, the full v1 picture inputs reduce to the 63-bit
 plant seed and effective moisture. Age, wind, voice, delivery metadata and
 viewer have no effect. Firstlight originally switched to Nord on the
-first extension. [Jadeweave](JADEWEAVE.md) now draws grown bodies.
+first extension. [Jadeweave](JADEWEAVE.md) introduced grown anatomy
+and [Lumenflow](LUMENFLOW.md) lights it.
 The cross-section retains precedence on ring days. Viewing a portrait
 never advances biology. The historical capture format above stays fixed.
 
@@ -240,8 +248,9 @@ Six heroes are unmodified matrix cells. The gallery also includes
 [before and after](../assets/reviews/firstlight/comparison.png),
 [small views](../assets/reviews/firstlight/small.png), six real successor
 pairs, threshold and extreme cases, and [the original transition to Nord](../assets/reviews/firstlight/growth.png).
-The replay explicitly retains the 1.1 comparison. See the [current
-extension](../assets/reviews/jadeweave/growth-1.jpg) for the public route.
+The replay explicitly retains the 1.1 comparison. Compare the
+[1.3 extension](../assets/reviews/jadeweave/growth-1.jpg) with the
+[paired transition in 1.4](../assets/reviews/lumenflow/life-1.jpg).
 See [status](STATUS.md) for measurements and review limits. Only four
 synthetic examples ship in the repository. The production portrait contains
 no labels. Versioned renders and golden pixels supplement human review.

@@ -1,13 +1,16 @@
 """Cross-process reproducibility, version boundaries and truthful descriptions."""
 
+import hashlib
 import math
 import os
 import random
 import subprocess
 import sys
 from dataclasses import astuple, replace
+from pathlib import Path
 
 import pytest
+from PIL import Image
 
 import firstlight
 import flow
@@ -26,18 +29,30 @@ def key(p, m=0.81, v=0, rings=(), w=False):
 
 
 def test_archive_witnesses_are_additive():
+    # Exact c87b8cb rasters, replayable via scripts/lumenflow_baseline.py.
+    # Keep all three historical assertions in addition to the current ones.
+    path = Path(__file__).resolve().parents[1] / "assets/reviews/lumenflow/jadeweave-archive.png"
+    with Image.open(path) as old:
+        assert old.mode == "RGB" and old.size == (1440, 600)
+        assert [
+            hashlib.sha256(old.crop((x, 0, x + 480, 600)).tobytes()).hexdigest() for x in (0, 480, 960)
+        ] == [
+            "2d1ee59222b58ba0d823468880e14d577da5968bb45223231e35bb50dd186243",
+            "ceb6fad2a8a279a006a224a9d53ad6525df017ab05da7fba7c4e0e1d192be7fd",
+            "5c534231e43e435d107aa637fb0bffe5a1ce93a55a3c58cf8514e18123ea5da4",
+        ]
     p = _live(0x5A5A1234)
     g = s.genome_from_seed(p.seed)
     assert _pixel_digest(render.render(p, 0.8, g)) == (
-        "2d1ee59222b58ba0d823468880e14d577da5968bb45223231e35bb50dd186243"
+        "e10bd5a3ed8587730f8e54aecbf79591df9871c6a8de7a5ed28c420932c68ee7"
     )
     assert _pixel_digest(render.render(p, 0.1, g, 1.0, True)) == (
-        "ceb6fad2a8a279a006a224a9d53ad6525df017ab05da7fba7c4e0e1d192be7fd"
+        "2c11e21a2a1079a6488c18769235fc394b77755eaab96c02385052f47765f5c3"
     )
     g = s.genome_from_seed(SEED)
     flowers = s.grow(s.germinate(SEED), g, 0.7, 360, 0.8, 0.5, 1)
     assert _pixel_digest(render.render(flowers, 0.86, g)) == (
-        "5c534231e43e435d107aa637fb0bffe5a1ce93a55a3c58cf8514e18123ea5da4"
+        "a2a70fb82ce72fe55caa6e3a6f60813a24ef7ce34fadbdd8752df443f9067a41"
     )
 
 
@@ -62,19 +77,25 @@ sys.stdout.buffer.write(flow.paint(p,0.83,0.89,(),True))
         assert subprocess.check_output([sys.executable, "-c", script, salt], env=env) == image
 
 
-def test_domains_invalidate_only_grown_receipts(monkeypatch):
+def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkeypatch):
     seed = s.germinate(1)
     p = s.grow(seed, s.genome_from_seed(1), 1, 2)
-    assert render.projection(seed) == "firstlight/1" and render.projection(p) == "jadeweave/1"
+    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "lumenflow/1"
     assert render.projection(seed, RINGS) == render.projection(p, RINGS) == "rings/1"
     assert flow.paint(seed, 0.81, 1, (), True) == firstlight.portrait(1, 0.81).getvalue()
     assert flow.paint(p, 0.81, 1, RINGS, True) == render.render_rings(RINGS, 1).getvalue()
-    expected_seed = flow.digest((flow.VERSION, "firstlight/1", 1, 0.81))
+    expected_seed = flow.digest((flow.VERSION, "firstlight/2", 1, 0.81))
+    assert expected_seed != flow.digest((flow.VERSION, "firstlight/1", 1, 0.81))
     expected_rings = flow.digest((flow.VERSION, "rings/1", 1, [astuple(r) for r in RINGS]))
     nord = flow.digest((flow.VERSION, "nord/1", flow._body(p).hex(), 0.81, s.root_spread(0.0), False))
     current = key(p)
-    assert current != nord
+    grown = flow.GROWN_RUNTIME, flow._body(p).hex(), 0.81, s.root_spread(0.0), False
+    assert current == flow.digest((flow.VERSION, "lumenflow/1", *grown))
+    assert current != nord and current != flow.digest((flow.VERSION, "jadeweave/1", *grown))
     assert key(seed) == expected_seed and key(p, rings=RINGS) == expected_rings
+    with monkeypatch.context() as change:
+        change.setattr(render, "FIRSTLIGHT", "firstlight/next")
+        assert key(seed) != expected_seed and key(p) == current and key(seed, rings=RINGS) == expected_rings
     monkeypatch.setattr(jadeweave, "VERSION", "jadeweave/later")
     assert key(seed) == expected_seed and key(p, rings=RINGS) == expected_rings
     assert key(p) != current
@@ -133,6 +154,7 @@ def test_description_tracks_only_visible_organs_and_living_tips():
     assert s.has_seeded(p)
     full = presentation.alt_text(p, 0.72)
     assert all(word in full for word in ("folded", "flower", "seed head"))
+    assert "veins" in full and "glow" in full
     assert not any(word in full for word in ("soil", "wind", "root"))
     dry = presentation.alt_text(p, 0)
     assert "leafless" in dry and "seed head" in dry and "flower" not in dry
@@ -147,3 +169,4 @@ def test_description_tracks_only_visible_organs_and_living_tips():
     dead = s.grow(bare, g, 0, 600)
     assert s.is_dead(dead)
     assert "entirely pale dead wood" in presentation.alt_text(dead, 1)
+    assert "silver" in presentation.alt_text(dead, 1)

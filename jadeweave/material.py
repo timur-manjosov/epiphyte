@@ -78,4 +78,4 @@ def _sky() -> Image.Image:
         flecks = Image.frombytes("L", (nx, ny), grain.randbytes(nx * ny))
         variation = flecks.resize(size, Image.Resampling.BICUBIC)
         sky = ImageChops.screen(sky, variation.point([i // 82 for i in range(256)] * 3, "RGB"))
-    return sky.resize((SIZE[0] * SAMPLE, SIZE[1] * SAMPLE), Image.Resampling.BICUBIC)
+    return sky.resize((SIZE[0] * SAMPLE, SIZE[1] * SAMPLE), Image.Resampling.BILINEAR)

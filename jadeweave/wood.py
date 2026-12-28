@@ -1,13 +1,13 @@
-"""Cross-sectional relief for boughs, twigs, scars and the voice skirt."""
+"""Cross-sectional relief for boughs, twigs, scars and inner vessels."""
 
 from __future__ import annotations
 
 import math
-import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from jadeweave.anatomy import Arm, Layer, Section, radius, sections
+from jadeweave.composition import Canvas, Ink, radiance
 from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 from structure import NodeState
 
@@ -36,25 +36,26 @@ _TWIG = ((-1.0, 17), (-0.81, 162), (-0.43, 113), (0.06, 49), (0.72, 106))
 _DRY = ramp((0, (9, 24, 39)), (71, (52, 83, 78)), (146, (146, 151, 108)), (255, (233, 216, 157)))
 _JADE = ramp(
     (0, (6, 24, 41)),
-    (56, (13, 69, 76)),
-    (107, (39, 132, 125)),
-    (153, (95, 182, 156)),
-    (195, (164, 223, 174)),
-    (230, (222, 242, 188)),
+    (56, (11, 55, 65)),
+    (107, (28, 102, 101)),
+    (153, (71, 155, 134)),
+    (195, (123, 201, 164)),
+    (230, (191, 224, 172)),
     (255, (243, 245, 206)),
 )
 _MIST = ramp((0, (10, 22, 44)), (56, (21, 56, 85)), (150, (75, 153, 187)), (255, (200, 232, 231)))
 _OPACITY = [min(243, i * 7) for i in range(256)]
-_ASH = pigment(
+_SILVER = pigment(
     ramp(
-        (0, (15, 28, 47)),
-        (51, (73, 71, 94)),
-        (98, (141, 128, 132)),
-        (146, (206, 181, 161)),
-        (197, (223, 204, 179)),
-        (255, (238, 222, 194)),
+        (0, (12, 26, 43)),
+        (43, (39, 61, 80)),
+        (82, (79, 104, 126)),
+        (117, (135, 157, 176)),
+        (167, (187, 200, 214)),
+        (205, (212, 223, 226)),
+        (255, (243, 244, 241)),
     ),
-    _OPACITY,
+    [min(255, i * 10) for i in range(256)],
 )
 
 
@@ -79,16 +80,65 @@ def _foot(start: Section) -> list[Section]:
     ]
 
 
+def _vessel(
+    cross: list[Section],
+    ridges: list[tuple[float, float, float, float, float]],
+    ink: Ink,
+    size: tuple[int, int],
+    fine: int,
+    gain: float,
+    cut: bool,
+) -> Image.Image:
+    """Follow the pleated inner bank of the very same sampled surface.
+
+    On a run, omitted nodes have exactly one child of the same material.
+    Only a protected fork or material change can alter upstream support.
+    Use the distal owner, never the light value of the shared parent.
+    """
+    w, h = size
+    mask = Image.new("L", (w * fine, h * fine))
+    draw = ImageDraw.Draw(mask)
+    points = []
+    levels = ink.field.support
+    power = 255 * ink.field.power * min(1.0, gain)
+    # Bundle consecutive sections of equal power and apparent width.
+    # This keeps line calls proportional to visible changes on a long twig.
+    group = None
+    for q, (x, y, dx, dy, p) in zip(cross, ridges, strict=True):
+        radius_px = math.hypot(dx, dy)
+        width = min(4.05 * fine, 0.35 * radius_px)
+        value = round(power * levels[q.owner] ** 0.83 * (1 - round(p * p * 22) / 12) * min(1.0, 0.32 + width))
+        style = value, max(1, round(width))
+        if group is not None and style != group:
+            if len(points) > 1:
+                draw.line(points, *group)
+            points = points[-1:]
+        group = style
+        points.append((x + 0.78 * p * dx, y + 0.78 * p * dy))
+    if group and len(points) > 1:
+        draw.line(points, *group)
+    if cut:
+        # A living run can start on a dead parent in an older, valid graph.
+        # Leave the actual junction dark even when its centre is degenerate.
+        x, y = ridges[0][:2]
+        draw.circle((x, y), max(1.0, cross[0].radius * SAMPLE) * fine, 0)
+    if fine > 1:
+        mask = mask.resize(size, Image.Resampling.BOX)
+    return radiance(mask, ink.wood)
+
+
 def _paint(
-    image: Image.Image,
+    image: Canvas,
     cross: list[Section],
     light: float,
     phase: float,
-    ink: bytes,
+    dye: bytes,
+    ink: Ink,
     base: bool,
     spread: float,
     lateral: bool = False,
     dead: bool = False,
+    cut: bool = False,
 ) -> None:
     wide = max(q.radius for q in cross)
     reach = 2 if not base else 2 + round(wide * SAMPLE * 1.3)
@@ -145,7 +195,7 @@ def _paint(
     if fine > 1:
         field = field.resize((w, h), Image.Resampling.BICUBIC)
     elif wide > 1.25:
-        field = field.filter(ImageFilter.GaussianBlur(min(1.65, wide * 0.26)))
+        field = field.filter(ImageFilter.BoxBlur(min(2.35, wide * 0.33)))
     if wide > 3.2 and distance > 14:
         # Longitudinal fibres turn with the ridges. They catch the
         # ambient colour in narrow arcs, not beyond the limb.
@@ -157,7 +207,18 @@ def _paint(
             for i, (x, y, dx, dy, p) in enumerate(ridges):
                 f = 0.56 * math.sin(i * 0.081 + phase) + p * 0.74
                 draw.point((x + dx * f, y + dy * f), min(255, round(155 * light)))
-    patch = tint(field, ink)
+    patch = tint(field, dye)
+    if base and spread and not dead:
+        # Reveal the strands through the very end of a living basal cap.
+        sleeve = Image.new("L", (w, h), 255)
+        brush = ImageDraw.Draw(sleeve)
+        for k in range(10, 0, -1):
+            brush.circle(
+                (ridges[0][0] / fine, ridges[0][1] / fine),
+                wide * SAMPLE * 1.3 * k / 10,
+                255 - round(163 * spread * (1 - k / 11)),
+            )
+        patch.putalpha(ImageChops.multiply(patch.getchannel("A"), sleeve))
     if lateral and wide > 1.5 and distance > 3 and not dead:
         # A local sleeve lets the bark of the supporting limb show
         # through a young lateral. Never fade a scar into its parent.
@@ -168,10 +229,13 @@ def _paint(
         for i in range(12, 0, -1):
             mask.circle(joint, size * i / 12, 91 + i * 13)
         patch.putalpha(ImageChops.multiply(patch.getchannel("A"), sleeve))
-    image.paste(patch, (left, top), patch)
+    source = None
+    if not dead and ink.field.power:
+        source = _vessel(cross, ridges, ink, (w, h), fine, light, cut)
+    image.deposit(patch, (left, top), source)
 
 
-def paint_arm(image: Image.Image, arm: Arm, dye: bytes, spread: float) -> None:
+def paint_arm(image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink) -> None:
     """Lay a single run into the scene, using existing chronology for patina."""
     layer = arm.layer
     body = layer.body
@@ -189,15 +253,17 @@ def paint_arm(image: Image.Image, arm: Arm, dye: bytes, spread: float) -> None:
         sections(arm),
         light,
         phase,
-        _ASH if arm.dead else dye,
+        _SILVER if arm.dead else dye,
+        ink,
         base,
         0 if body.passenger else spread,
         lateral,
         arm.dead,
+        first.state is NodeState.DEAD and not arm.dead,
     )
 
 
-def paint_base(image: Image.Image, layer: Layer, dye: bytes, spread: float) -> None:
+def paint_base(image: Canvas, layer: Layer, dye: bytes, spread: float, ink: Ink) -> None:
     """Close a lone, collapsed or differently coloured root in its own material."""
     body = layer.body
     nodes = body.plant.nodes
@@ -215,32 +281,6 @@ def paint_base(image: Image.Image, layer: Layer, dye: bytes, spread: float) -> N
         Section(x + 0.2 * r * t * t, y - r * t, 1, 0, r * math.sqrt(1 - t * t))
         for t in (0, 0.2, 0.4, 0.6, 0.8, 0.93, 0.98, 1)
     ]
-    _paint(image, cross, 1, 0, _ASH if dead else dye, True, 0 if body.passenger else spread)
-
-
-def roots(image: Image.Image, layer: Layer, spread: float) -> None:
-    """Six short, non-emissive root shadows at the host's foot, as in Nord."""
-    if spread <= 0 or len(layer.x) <= 1:
-        return
-    rng = random.Random(f"root:{layer.body.plant.seed}")
-    x, y = layer.at(0)
-    limit = min(46, x - 5, image.width / SAMPLE - x - 5)
-    width = radius(layer, layer.body.ends[0]) * 0.45
-    draw = ImageDraw.Draw(image, "RGBA")
-    for index in range(6):
-        angle = math.radians(90 + (index * 0.4 - 1) * 54 * rng.uniform(0.75, 1.0))
-        length = limit * spread * rng.uniform(0.6, 1)
-        r = width * rng.uniform(0.5, 1.0) * math.sqrt(spread)
-        curl = 0.2 * rng.uniform(-1, 1)
-        dx, dy = math.cos(angle), math.sin(angle)
-        left = []
-        right = []
-        for j in range(17):
-            t = j / 16
-            u = length * t * (dx + curl * t + 0.09 * math.sin(math.tau * t))
-            v = length * t * dy
-            w = r * (1 - t)
-            left.append(((x + u - w * dy) * SAMPLE, (y + v + w * dx) * SAMPLE))
-            right.append(((x + u + w * dy) * SAMPLE, (y + v - w * dx) * SAMPLE))
-        draw.polygon(left + right[::-1], (10, 32, 45, round(197 * spread)))
-        draw.line(left, (132, 164, 144, round(152 * spread)), SAMPLE)
+    _paint(
+        image, cross, 1, 0, _SILVER if dead else dye, ink, True, 0 if body.passenger else spread, dead=dead
+    )

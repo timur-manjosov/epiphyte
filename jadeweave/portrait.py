@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import io
+import math
 import time
+import zlib
 from dataclasses import dataclass
 
 from PIL import Image
 
 import structure
-from jadeweave import SIZE, anatomy, foliage, leaves, material, organs, wood
+from jadeweave import anatomy, composition, foliage, leaves, light, material, organs, roots, wood
 from jadeweave.anatomy import Arm, Layer
 from jadeweave.leaves import Blade
 from jadeweave.material import Colour
@@ -69,29 +71,43 @@ def arrange(layers: list[Layer], water: float, pause: anatomy.Checkpoint = None)
 
 
 def paint(layers: list[Layer], marks: list[Mark], water: float, spread: float, bloom: Colour) -> Image.Image:
-    """Composite back to front and antialias once at the output boundary."""
-    image = material.backdrop()
-    wood.roots(image, layers[0], spread)
+    """Resolve visible sources before scattering them into the room."""
+    image = composition.Canvas(material.backdrop())
+    expose(image, layers, marks, water, spread, bloom)
+    return image.finish()
+
+
+def expose(
+    image: composition.Canvas,
+    layers: list[Layer],
+    marks: list[Mark],
+    water: float,
+    spread: float,
+    bloom: Colour,
+) -> None:
+    """Deposit material and source pairs, using the same stable painter key."""
+    inks = [composition.pigments(light.field(layer.body, water, share_worker)) for layer in layers]
+    roots.paint(image, layers[0], spread, inks[0].field)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
     dyes: dict[bool, list[bytes]] = {}
     for mark in marks:
         layer = mark.layer
         role = layer.body.passenger
+        ink = inks[role]
         shape = mark.shape
         if isinstance(shape, Arm):
-            wood.paint_arm(image, shape, bark[role], spread)
+            wood.paint_arm(image, shape, bark[role], spread, ink)
         elif isinstance(shape, Blade):
             if role not in dyes:
                 dyes[role] = foliage.membranes(layer.body.genome.bloom_hue, water, role)
-            foliage.paint_leaf(image, shape, dyes[role])
+            foliage.paint_leaf(image, shape, dyes[role], ink, mark.node)
         elif isinstance(shape, Crown):
             if shape.flower:
-                organs.blossom(image, layer, mark.node, bloom)
+                organs.blossom(image, layer, mark.node, bloom, ink.field.blossom(mark.node))
             if shape.fruit:
                 organs.head(image, layer, mark.node)
         else:
-            wood.paint_base(image, layer, bark[role], spread)
-    return image.resize(SIZE, Image.Resampling.LANCZOS)
+            wood.paint_base(image, layer, bark[role], spread, ink)
 
 
 def share_worker() -> None:
@@ -99,16 +115,27 @@ def share_worker() -> None:
     time.sleep(0)
 
 
+def readings(moisture: float, voice: float) -> tuple[float, float]:
+    """Keep exact water and derived spread identical for painting and cache keys."""
+    # Check before either clamp. min(1.0, NaN) silently gives full strength.
+    if not math.isfinite(moisture) or not math.isfinite(voice):
+        raise ValueError("Expected finite portrait readings")
+    return moisture, structure.root_spread(voice)
+
+
 def portrait(
     plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
 ) -> io.BytesIO:
     """Return one lossless, rewound RGB portrait of a validated grown organism."""
-    water = max(0.0, min(1.0, moisture))
+    water, spread = readings(moisture, voice)
+    water = max(0.0, min(1.0, water))
     bodies = anatomy.analyse(plant, genome, share_worker)
     layers = anatomy.project(bodies, water, wind, share_worker)
     marks = arrange(layers, water, share_worker)
-    image = paint(layers, marks, water, structure.root_spread(voice), bloom)
+    image = paint(layers, marks, water, spread, bloom)
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", compress_level=2)
+    # The filtered rows have long runs of near-flat colour. Restrict
+    # deflate to distance one for these portraits only.
+    image.save(buffer, format="PNG", compress_level=1, compress_type=zlib.Z_RLE)
     buffer.seek(0)
     return buffer

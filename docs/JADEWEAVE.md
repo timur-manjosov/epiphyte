@@ -2,6 +2,13 @@
 
 [Review plates](#visual-review) · [Measurements](#cost-on-the-test-host) · [Reproduction](#reproduction) · [Release status](STATUS.md)
 
+**Historical edition.** These contracts, portraits and costs describe
+1.3 at `c87b8cb`. Run the commands below from that revision for the original
+results. The 1.4 scripts use the current painter on the same anatomical
+studies. [Lumenflow](LUMENFLOW.md) retains the scaffold and the organ
+decisions, changes the live seed and grown image domains, and
+[compares both editions](LUMENFLOW.md#visual-review).
+
 One committed plant supplies the entire portrait. On the first real
 extension its seed gives way to folded leaves, ribbed stems and the scars
 that belong to that particular body. The camera, apparent depth and surface
