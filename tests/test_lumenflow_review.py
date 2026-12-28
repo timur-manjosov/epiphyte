@@ -21,6 +21,26 @@ def entries(name):
         return list(csv.DictReader(stream))
 
 
+def test_dense_canopy_keeps_every_sample_with_a_smaller_lossless_stream():
+    seed = (1 << 63) - 1
+    body = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, 45, 0.8, 0.5, 0.5, 0.5)
+    assert len(body.nodes) == 218 and len(body.active_tips) == 16
+    data = flow.paint(body, 1.0, 0.0, (), False)
+    previous = io.BytesIO()
+    with Image.open(io.BytesIO(data)) as frame:
+        assert frame.mode == "RGB" and frame.size == (480, 600)
+        assert hashlib.sha256(frame.tobytes()).hexdigest() == (
+            "df6110a341d3dd41c90a1da9ee0ad7f7a763d937842a3f4f1b9075684389c692"
+        )
+        frame.save(previous, "PNG", compress_level=2)
+    if features.version_codec("zlib") == "1.3.1":
+        # Reconstruct the earlier Lumenflow bytes from the decoded samples.
+        assert hashlib.sha256(previous.getvalue()).hexdigest() == (
+            "ea165b52ddef4ea9de5ad2514decbe586109f0a6717b4e3e4b815a93570a1214"
+        )
+        assert len(data) < len(previous.getvalue())
+
+
 def test_light_diagnostic_accepts_the_actual_png_and_rejects_one_wrong_channel():
     body = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
     with Image.open(GALLERY / "hero-first.png") as original:

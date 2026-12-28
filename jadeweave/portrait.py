@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import time
+import zlib
 from dataclasses import dataclass
 
 from PIL import Image
@@ -133,6 +134,8 @@ def portrait(
     marks = arrange(layers, water, share_worker)
     image = paint(layers, marks, water, spread, bloom)
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", compress_level=2)
+    # The filtered rows have long runs of near-flat colour. Restrict
+    # deflate to distance one for these portraits only.
+    image.save(buffer, format="PNG", compress_level=1, compress_type=zlib.Z_RLE)
     buffer.seek(0)
     return buffer
