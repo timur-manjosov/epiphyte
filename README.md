@@ -8,21 +8,25 @@ utility bot; it is a small art project with an honest side effect — the plant
 shows, unflatteringly, how alive a server actually is.
 
 <p align="center">
-  <img src="assets/reviews/firstlight/seed.png" alt="A closed jade seed above dark water" width="228">
-  <img src="assets/reviews/lumenflow/hero-first.png" alt="A pale vein runs up the first stem into a fan of translucent jade leaves" width="228">
-  <img src="assets/reviews/lumenflow/hero-bloom.png" alt="Warm light at the centres of pink flowers above a branching plant" width="228">
+  <img src="assets/reviews/aureole/life-1-2-aureole.png" alt="Light between the folds of a closed jade seed above dark water" width="31%">
+  <img src="assets/reviews/aureole/hero-first.png" alt="The same seed has opened into five leaves inside a fine gold halo" width="31%">
+  <img src="assets/reviews/aureole/life-1-7-aureole.png" alt="Four small flowers above an open crown reflected in the pool" width="31%">
 </p>
 
+All three pictures follow one simulated plant at steps 1, 2 and 402.
 **Firstlight** gives each seed a shape of its own. As water reaches it, light
 gathers behind the translucent folds. Even at full moisture it can stay closed.
 At the first extension, **Jadeweave** gives each stem and leaf its shape.
 **Lumenflow** carries the light into the veins. It fades with drought.
 Where a branch dies, the wood keeps a silver sheen.
-[Follow the first steps](assets/reviews/lumenflow/life-1.jpg)
-or [compare eight portraits](assets/reviews/lumenflow/selection.jpg).
-These examples come from synthetic plants.
+**Aureole** keeps the gold and the water in view as the plant opens.
+The curve of the halo runs in the family. The reflection belongs to
+the plant as it looks today, down to the gaps between branches.
+[Follow the first steps](assets/reviews/aureole/transition.jpg)
+or [compare nine portraits](assets/reviews/aureole/selection.jpg).
 
-**Upgrading an existing database?** Follow the
+The project's production deployment remains on hold through review
+of 1.7 Lucent. **Upgrading an existing database?** Follow the
 [offline Firstlight and Clearwater upgrade](DEPLOY.md#firstlight-upgrade) before starting this version.
 
 ## The thesis
@@ -133,7 +137,7 @@ Vitality and body are separate things, and that separation is the whole point.
 - **A prolonged drought kills wood.** Branches die back from the tips inward and
   are never removed or revived. The recovery is real; so is the scar.
 
-[See what remains after a drought](assets/reviews/jadeweave/states.jpg).
+[See what remains after a drought](assets/reviews/aureole/large-scars.jpg).
 A living stem can lose every growing tip. It stays bare even in wet conditions.
 
 Kept genuinely healthy for weeks, the plant banks that health and eventually
@@ -142,14 +146,14 @@ the very reserve that bought it, so the bloom fades on its own and the next one
 must be earned again — a season, not a switch. A bloom held long enough **sets
 seed**, and those pale heads stay on the body long after the colour is gone.
 
-[Compare flowering plants and seed heads as moisture changes](assets/reviews/jadeweave/water-3.jpg).
+[Compare flowering plants and seed heads as moisture changes](assets/reviews/aureole/matrix-2.jpg).
 
 The rarest state is the one the project is named after. A tree grown very old
 and very large, that has flowered several times over, can take on **an epiphyte
 of its own**: a second, far smaller plant that settles on one of its old limbs
 and grows there, with its own seed and a dwarfed genome. It cannot be hurried.
 
-[See the little blue-green plant and where it attaches](assets/reviews/jadeweave/details.jpg).
+[See the little blue-green plant and where it attaches](assets/reviews/aureole/large-details.jpg).
 
 And when neglect is total, the inner wood dies too. The plant dies, lingers a
 while as a bare, pale skeleton, then a new seed takes its place — a mutation
@@ -163,7 +167,7 @@ records biological transitions. The journal and the portraits omit personal
 activity ledgers. This history stays private. Removing and inviting the bot
 again preserves the plant and its past.
 
-[Compare parents with their grown successors](assets/reviews/jadeweave/family-1.jpg).
+[Compare parents with their grown successors](assets/reviews/aureole/family-1.jpg).
 
 ## It speaks for itself
 
@@ -221,10 +225,15 @@ live gauge. The button greys itself out after three minutes and leaves nothing
 behind. This is not a setting: it changes nothing for the next person who looks,
 and the channel message never has a button at all.
 
-## Two things that are not signals
+## What else appears in the portrait
 
-Both of these are deliberately *not* in the table above, and neither changes how
-the plant grows by a single node.
+Three details in the portrait have no effect on growth.
+
+**Light over the water.** In January, April, July and October (UTC),
+the mist behind a grown plant takes on a slightly different colour.
+The next ordinary view picks it up. If the bot is offline from March
+to July, it can return to a new light without adding those months to
+the plant's age. [See the same branches under all four skies](assets/reviews/aureole/phases.jpg).
 
 **Once a year, the rings.** For the first 24 recorded steps of a new UTC year, the plant
 stops showing itself and shows a cross-section of its own trunk: one ring per
@@ -351,9 +360,10 @@ plant says about itself (`voice.py`); and the shape and colour of the message it
 says it in (`presentation.py`). The [Firstlight design](docs/FIRSTLIGHT.md) describes the
 seed and the SQLite contracts in `storage.py` and `history.py`.
 [Jadeweave](docs/JADEWEAVE.md) covers the anatomy.
-[Lumenflow](docs/LUMENFLOW.md) describes the current portraits, the
-[visual review](docs/LUMENFLOW.md#visual-review) and
-[how to reproduce it](docs/LUMENFLOW.md#reproduction).
+[Lumenflow](docs/LUMENFLOW.md) describes how living tissue carries light.
+[Aureole](docs/AUREOLE.md) covers the grown portrait, the
+[visual review](docs/AUREOLE.md#visual-review) and
+[how to reproduce it](docs/AUREOLE.md#reproduction).
 The suite covers real temporary databases, decoded
 pixels, offline Discord interactions and process restarts.
 
@@ -391,6 +401,7 @@ rendering, [APScheduler](https://github.com/agronholm/apscheduler) for the
 metabolic tick, and SQLite from the standard library. Firstlight uses twilight blue, jade
 and gold for the closed seed. Jadeweave carries its translucent folds into
 grown plants. Lumenflow traces living tissue through those folds.
+Aureole frames the body in inherited gold and reflects it on the water.
 Historical captures and annual cross-sections retain
 the [Nord](https://www.nordtheme.com/) palette.
 

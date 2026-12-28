@@ -2,6 +2,11 @@
 
 [Visual review](#visual-review) · [Firstlight](#firstlight-refinement) · [Cost](#measured-cost) · [Latest timings](#handoff-measurements) · [Reproduction](#reproduction) · [Status](STATUS.md)
 
+**Historical edition.** These are the 1.4 results from `67d4e7e`.
+Use that revision for the original measurements. In 1.5 the review
+script still replays the 1.4 camera. [Aureole](AUREOLE.md#one-exposure)
+uses the same visible sources for the current body and its reflection.
+
 <p align="center">
   <img src="../assets/reviews/lumenflow/hero-first.png" width="30%" alt="A single vein rises into the first fan of leaves">
   <img src="../assets/reviews/lumenflow/hero-scars.png" width="30%" alt="One living tip over a network of silver scars">

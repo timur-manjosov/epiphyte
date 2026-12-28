@@ -11,6 +11,10 @@ reproduces v1. The same seed review command in the 1.4 tree renders v2.
 The [paired records](../assets/reviews/lumenflow/firstlight.csv) give
 both sets of PNG digests. The archival capture contract below still applies.
 
+**1.5 update.** [Aureole](AUREOLE.md#the-first-extension) keeps the
+v2 seed and its key. The four growth sequences there show the first
+real extension under each of the new skies.
+
 ## Continuity model
 
 The current authority remains one `plant_state` row per guild plus that
