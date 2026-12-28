@@ -101,7 +101,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, TypeVar
 
 import aiohttp
 import discord
@@ -121,6 +121,7 @@ import voice
 from ledger import Person
 
 _log = logging.getLogger("epiphyte")
+_Reading = TypeVar("_Reading")
 
 #: Name of the required environment variable holding the bot token.
 TOKEN_ENV = "EPIPHYTE_TOKEN"
@@ -377,22 +378,24 @@ def permission_warning(channel: discord.TextChannel) -> str | None:
     )
 
 
-def _plant_file(
-    png: bytes,
+def _describe(
     plant: structure.Structure,
     moisture_value: float,
+    roots: float,
     rings: tuple[structure.Ring, ...],
-) -> discord.File:
-    """The rendered picture as an attachment, with its alt text (see :func:`presentation.alt_text`).
-
-    Every surface attaches the picture through this, so the image a screen
-    reader cannot see always comes with the same plain description of it.
-    """
-    return discord.File(
-        io.BytesIO(png),
-        filename=PLANT_IMAGE_FILENAME,
-        description=presentation.alt_text(plant, moisture_value, rings),
+    wind: bool,
+) -> tuple[bytes, discord.Embed, str]:
+    """Read the same immutable snapshot for either surface, off the event loop."""
+    return (
+        flow.fingerprint(plant, moisture_value, roots, rings, wind),
+        build_plant_embed(moisture_value, plant, rings),
+        presentation.alt_text(plant, moisture_value, rings),
     )
+
+
+def _plant_file(png: bytes, description: str) -> discord.File:
+    """Attach the portrait with the description from the same reading."""
+    return discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description)
 
 
 def _moisture_now(state: storage.GuildState, now: float) -> float:
@@ -2475,6 +2478,19 @@ class EpiphyteClient(discord.Client):
                 return None
         return channel if isinstance(channel, discord.TextChannel) else None
 
+    async def _read_portrait(self, read: Callable[[], _Reading]) -> _Reading:
+        """Bound private reads until the worker finishes, even if the viewer leaves."""
+        await self._descriptions.acquire()
+        task = asyncio.create_task(asyncio.to_thread(read))
+
+        def finished(worker: asyncio.Task[_Reading]) -> None:
+            self._descriptions.release()
+            if not worker.cancelled():
+                worker.exception()  # A cancelled viewer no longer awaits the result.
+
+        task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
     async def _render_bytes(
         self,
         plant: structure.Structure,
@@ -2487,8 +2503,7 @@ class EpiphyteClient(discord.Client):
     ) -> bytes:
         args = plant, moisture_value, voice_activity, rings, wind
         if key is None:
-            async with self._descriptions:
-                key = await asyncio.to_thread(flow.fingerprint, *args)
+            key = await self._read_portrait(lambda: flow.fingerprint(*args))
         return await self._cache.get(key, lambda: flow.paint(*args))
 
     async def _channel_trouble_message(self, channel_id: int) -> str:
@@ -2739,14 +2754,7 @@ class EpiphyteClient(discord.Client):
         roots = self._voice_activity(guild, now)
         wind = self._wind(guild, now)
 
-        def describe() -> tuple[bytes, discord.Embed, str]:
-            return (
-                flow.fingerprint(plant, water, roots, rings, wind),
-                build_plant_embed(water, plant, rings),
-                presentation.alt_text(plant, water, rings),
-            )
-
-        image, embed, description = await asyncio.to_thread(describe)
+        image, embed, description = await asyncio.to_thread(_describe, plant, water, roots, rings, wind)
         alt = flow.digest(description)
         panel = flow.digest(("panel/v1", embed.to_dict(), PLANT_IMAGE_FILENAME))
         confirmed = previous.status == "sent" and state.message_id is not None
@@ -2776,11 +2784,7 @@ class EpiphyteClient(discord.Client):
                     assert png is not None
                     await partial.edit(
                         embed=embed,
-                        attachments=[
-                            discord.File(
-                                io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description
-                            )
-                        ],
+                        attachments=[_plant_file(png, description)],
                     )
             except discord.NotFound:
                 state = replace(state, message_id=None)
@@ -2798,7 +2802,7 @@ class EpiphyteClient(discord.Client):
             message = await channel.send(
                 embed=embed,
                 nonce=secrets.randbits(63),
-                file=discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description),
+                file=_plant_file(png, description),
             )
             state = replace(state, message_id=message.id)
         if state.channel_id and state.channel_unreachable_since is not None:
@@ -2926,20 +2930,17 @@ async def plant(interaction: discord.Interaction) -> None:
     # plant instead would have the two surfaces disagreeing about what the server
     # is currently being shown.
     rings = client._cross_section(guild_id, now)
-    png = await client._render_bytes(
-        state.structure,
-        display_moisture,
-        client._voice_activity(guild_id, now),
-        rings,
-        client._wind(guild_id, now),
-    )
-    # Both faces from this one reading of the state, so the readings behind the
-    # button describe exactly the moment the attached picture was rendered for.
-    view = PlantSnapshotView(
-        build_plant_embed(display_moisture, state.structure, rings),
-        build_instrument_embed(display_moisture, state.structure, rings),
-        author_id=interaction.user.id,
-    )
+    body = state.structure
+    roots = client._voice_activity(guild_id, now)
+    drawing = body, display_moisture, roots, rings, client._wind(guild_id, now)
+
+    def snapshot() -> tuple[bytes, discord.Embed, str, discord.Embed]:
+        # Both the alt text and the instruments can scan every node.
+        return (*_describe(*drawing), build_instrument_embed(display_moisture, body, rings))
+
+    key, face, description, readings = await client._read_portrait(snapshot)
+    png = await client._render_bytes(*drawing, key=key)
+    view = PlantSnapshotView(face, readings, author_id=interaction.user.id)
     content: str = discord.utils.MISSING  # a follow-up takes no content=None
     if state.channel_id and state.channel_unreachable_since is not None:
         content = await client._channel_trouble_message(state.channel_id)
@@ -2947,7 +2948,7 @@ async def plant(interaction: discord.Interaction) -> None:
         view.message = await interaction.followup.send(
             content=content,
             embed=view.embed,
-            file=_plant_file(png, state.structure, display_moisture, rings),
+            file=_plant_file(png, description),
             view=view,
             ephemeral=True,
             wait=True,

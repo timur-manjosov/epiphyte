@@ -441,7 +441,8 @@ def _dead_wood_field(plant: structure.Structure) -> Field:
     Moisture says how bad the weather is; this says how much of the body is
     already gone for good, which is the part that will still be legible next month.
     """
-    lost = sum(1 for node in plant.nodes if node.state is structure.NodeState.DEAD)
+    dead = structure.NodeState.DEAD
+    lost = sum(1 for node in plant.nodes if node.state is dead)
     return Field("Wood lost", f"{lost} of {len(plant.nodes)}")
 
 
@@ -840,7 +841,8 @@ def alt_text(
         condition = "pale and dry"
     sentences = [f"{_ALT_BODY[state.chapter]}, {condition}, floats against deep blue."]
     if state.mood is not voice.Mood.DEAD:
-        if structure.dead_node_count(plant):
+        dead = structure.NodeState.DEAD
+        if any(node.state is dead for node in plant.nodes):
             sentences.append("Silvery dead wood marks the stems.")
         if not plant.active_tips:
             sentences.append("The living stem has no growing tips.")

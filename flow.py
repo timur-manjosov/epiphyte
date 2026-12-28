@@ -37,7 +37,9 @@ def digest(value: object) -> bytes:
     ).digest()
 
 
-_NODE = struct.Struct(">qqddddqq5s")
+_NODE = struct.Struct(">cqqddddqq5s")
+_TAGS = {state: state.value.encode("ascii") for state in structure.NodeState}
+_HANDOFF = 512
 
 
 def _body(plant: structure.Structure) -> bytes:
@@ -54,7 +56,12 @@ def _body(plant: structure.Structure) -> bytes:
         passenger.host_node_id if passenger else None,
     )
     checksum = hashlib.sha256(digest(header))
+    pack = _NODE.pack
     for n in plant.nodes:
+        # A burst of private readers can hash the same old body in parallel
+        # before reaching the shared render. These small updates hold the GIL.
+        if n.id and n.id % _HANDOFF == 0:
+            time.sleep(0)
         if (
             type(n.x) is float
             and type(n.y) is float
@@ -62,8 +69,8 @@ def _body(plant: structure.Structure) -> bytes:
             and type(n.axis_angle) is float
         ):
             checksum.update(
-                b"F"
-                + _NODE.pack(
+                pack(
+                    b"F",
                     n.id,
                     -1 if n.parent_id is None else n.parent_id,
                     n.x,
@@ -72,7 +79,7 @@ def _body(plant: structure.Structure) -> bytes:
                     n.axis_angle,
                     n.birth_step,
                     n.order,
-                    n.state.value.encode("ascii"),
+                    _TAGS[n.state],
                 )
             )
         else:

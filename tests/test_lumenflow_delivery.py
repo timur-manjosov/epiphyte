@@ -2,11 +2,14 @@
 
 import asyncio
 import hashlib
+import threading
 from contextlib import closing
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from test_bot import _make_interaction
 from test_clearwater import KEY, Time, archives, client_at
 from test_clearwater_flow import channel
 
@@ -15,6 +18,7 @@ import clearwater
 import firstlight
 import flow
 import ledger
+import observation
 import presentation
 import storage
 import structure as s
@@ -102,3 +106,131 @@ def test_refreshes_the_image_key_once_and_uploads_only_changed_bytes(
     asyncio.run(exercise())
     assert _stored_bodies(str(path)) == bodies and archives(path) == records
     assert clearwater.verify(path, KEY) == (1, 0)
+
+
+def test_worker_handoffs_preserve_the_streamed_host_guest_and_integer_identity(monkeypatch):
+    seed = 0x5A5A1234ABCD0F0F
+    p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 0.7, 2688, 0.8, 0.5, 0.5)
+    assert p.epiphyte
+    legacy = replace(p, nodes=(*p.nodes[:-1], replace(p.nodes[-1], x=2**55 + 1)))
+    s.validate(legacy)
+    pauses = []
+    monkeypatch.setattr(flow, "time", SimpleNamespace(sleep=pauses.append))
+    # Both digests were recorded in an independent c87b8cb interpreter.
+    assert flow._body(p).hex() == "13f597ee80fff2bb77c457b7b5f993a9af20592d07d49dde10478fbf88a7dcea"
+    assert flow._body(legacy).hex() == "e08e5ddc597d3c5e6338fd84b76041c1e9c5327ba061ae94ae7ee92638249a8c"
+    expected = sum((len(body.nodes) - 1) // flow._HANDOFF for body in (p, p.epiphyte.structure))
+    assert expected and pauses == [0] * (2 * expected)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_defer_precedes_one_bounded_snapshot_read_off_the_event_loop(monkeypatch, cancel):
+    p = s.grow(s.germinate(42), s.genome_from_seed(42), 0.7, 100)
+    wall = 1_798_761_600.0
+    old = storage.GuildState(1, p, 0.75, wall, 100, 55, clock=observation.Clock(wall))
+    client = bot.EpiphyteClient()
+    client._states[1] = old
+    monkeypatch.setattr(bot, "client", client)
+    monkeypatch.setattr(client, "living_message_needs_reanchor", lambda _: False)
+    interaction = _make_interaction()
+    main = threading.get_ident()
+    calls = []
+    started, release = threading.Event(), threading.Event()
+    expected = flow.paint(p, 0.75, 0.0, (), False)
+    description = presentation.alt_text(p, 0.75)
+    original = bot.build_instrument_embed
+
+    def trace(fn):
+        def watch(*args):
+            interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+            assert threading.get_ident() != main
+            calls.append(fn.__name__)
+            return fn(*args)
+
+        return watch
+
+    for module, name in ((flow, "fingerprint"), (bot, "build_plant_embed"), (presentation, "alt_text")):
+        monkeypatch.setattr(module, name, trace(getattr(module, name)))
+
+    def hold(*args):
+        panel = trace(original)(*args)
+        started.set()
+        assert release.wait(5)
+        return panel
+
+    monkeypatch.setattr(bot, "build_instrument_embed", hold)
+
+    async def run():
+        # Leave exactly one of the existing description slots available.
+        for _ in range(flow.PENDING - 1):
+            await client._descriptions.acquire()
+        assert not client._descriptions.locked()
+        task = asyncio.create_task(bot.plant.callback(interaction))
+        try:
+            assert await asyncio.to_thread(started.wait, 4)
+            assert client._descriptions.locked() and client._cache.misses == 0
+            if cancel:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                interaction.followup.send.assert_not_awaited()
+                assert client.state(1) == old and client._cache.misses == 0
+                # Cancellation cannot interrupt a running worker. A ninth
+                # reader has to wait until the worker itself has finished.
+                assert client._descriptions.locked()
+                release.set()
+                await asyncio.wait_for(client._descriptions.acquire(), timeout=3)
+                client._descriptions.release()
+            else:
+                # Another operation advances the live state during the read.
+                new = replace(old, moisture=0.25)
+                client._states[1] = new
+                release.set()
+                await task
+                reply = interaction.followup.send.await_args.kwargs
+                reply["view"].stop()
+                assert reply["file"].fp.getvalue() == expected
+                assert reply["file"].description == description
+                assert client.state(1) == new and client._cache.misses == 1
+            assert not client._descriptions.locked()
+        finally:
+            release.set()
+            for _ in range(flow.PENDING - 1):
+                client._descriptions.release()
+            await client.close()
+
+    asyncio.run(run())
+    assert calls == ["fingerprint", "build_plant_embed", "alt_text", "build_instrument_embed"]
+
+
+def test_a_cancelled_wait_and_a_failed_read_leave_every_private_slot_reusable():
+    async def run():
+        client = bot.EpiphyteClient()
+        calls = []
+
+        def fail():
+            calls.append(1)
+            raise ValueError("unreadable portrait")
+
+        try:
+            for _ in range(flow.PENDING):
+                await client._descriptions.acquire()
+            queued = asyncio.create_task(client._read_portrait(fail))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            assert not calls and client._descriptions.locked()
+            client._descriptions.release()
+            with pytest.raises(ValueError, match="unreadable portrait"):
+                await asyncio.wait_for(client._read_portrait(fail), timeout=3)
+            assert calls == [1]
+            assert await asyncio.wait_for(client._read_portrait(lambda: 42), timeout=3) == 42
+            await client._descriptions.acquire()
+            assert client._descriptions.locked()
+            for _ in range(flow.PENDING):
+                client._descriptions.release()
+        finally:
+            await client.close()
+
+    asyncio.run(run())
