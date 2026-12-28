@@ -8,7 +8,7 @@ from itertools import pairwise
 from unittest.mock import patch
 
 import pytest
-from PIL import Image, ImageChops, ImageStat, features
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat, features
 
 import firstlight as art
 import render
@@ -89,3 +89,55 @@ def test_both_versions_of_the_twelve_seed_matrix():
         assert rgb.hexdigest() == key[1]
         if features.version_codec("zlib") == "1.3.1":
             assert binary.hexdigest() == key[0]
+
+
+def test_sparse_dust_matches_whole_frame_filters_and_original_screen_colours():
+    raw = random.Random("screen").randbytes(art.SIZE[0] * art.SIZE[1] * 3)
+    backdrop = Image.frombytes("RGB", art.SIZE, raw)
+    for seed in (*range(18), 2**63 - 1):
+        a, b = backdrop.copy(), backdrop.copy()
+        shape = art.identity(seed)
+        art._dust(a, shape)
+        # Reconstruct the original full-size mask, including close neighbours
+        # and the edge where the convolution extends the nearest sample.
+        for layer, count in enumerate([24, 73, 32]):
+            rng = art._stream(seed, f"dust:{layer}")
+            mask = Image.new("L", art.SIZE)
+            draw = ImageDraw.Draw(mask)
+            for _ in range(count):
+                x = rng.uniform(5, 475)
+                y = rng.uniform(28, 476)
+                r = rng.uniform(0.2, 1.2) * (2 if not layer else 0.7)
+                draw.ellipse((x - r, y - r, x + r, y + r), rng.randrange(52, 220))
+            if layer < 2:
+                mask = mask.filter(ImageFilter.GaussianBlur(2.4 if not layer else 0.7))
+            art._light(b, mask, (255, 226, 159), [0.20, 0.48, 0.77][layer])
+            haze = mask.reduce(2).filter(ImageFilter.BoxBlur(1.5))
+            art._light(b, haze.resize(art.SIZE, Image.Resampling.BILINEAR), (255, 205, 132), 0.50)
+        assert a.tobytes() == b.tobytes()
+
+
+def test_expanded_dust_boxes_stay_disjoint_aligned_and_inside_the_original_canvas():
+    boxes = []
+    for x, y in ((5, 28), (475, 476), (131, 109), (171, 109), (151, 129), (151, 97), (151, 114)):
+        art._dust_region(boxes, x, y, 2.4, 16)
+    assert len(boxes) == 3
+    for i, (a, b, c, d) in enumerate(boxes):
+        assert 0 <= a < c <= art.SIZE[0] and 0 <= b < d <= art.SIZE[1]
+        assert all(v % 2 == 0 for v in (a, b, c, d))
+        for x, y, right, bottom in boxes[i + 1 :]:
+            assert c <= x or right <= a or d <= y or bottom <= b
+
+
+def test_reducing_nonempty_detail_boxes_keeps_the_two_pass_rounding_at_every_edge():
+    w, h = (n * art.S for n in art.TILE)
+    mask = Image.new("L", (w, h))
+    assert art._detail(mask).getbbox() is None
+    samples = [(0, 0), (w - 5, h - 4), (0, h - 3), (w - 4, 0)]
+    samples += [(360 + x, 540 + y) for x in range(art.S) for y in range(art.S)]
+    for x, y in samples:
+        mask = Image.new("L", (w, h))
+        draw = ImageDraw.Draw(mask)
+        draw.line((x, y, x + 7, y + 13), 127, 3)
+        draw.rectangle((x, y, x + 3, y + 1), 248)
+        assert art._detail(mask) == mask.resize(art.TILE, Image.Resampling.BOX)

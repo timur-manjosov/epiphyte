@@ -116,14 +116,18 @@ def _wash(image: Image.Image, mask: Image.Image, color: Color, alpha: float = 1.
         image.paste(color, bounds, mask.crop(bounds).point([round(i * alpha) for i in range(256)]))
 
 
-def _haze(image: Image.Image, mask: Image.Image, color: Color, radius: float, alpha: float) -> None:
+def _blur(mask: Image.Image, radius: float) -> Image.Image:
     # The halo and ripples are broad enough to diffuse at half resolution.
     scale = 2 if radius >= 2.5 else 1
     small = mask.reduce(scale) if scale > 1 else mask
     blurred = small.filter(ImageFilter.BoxBlur(radius / scale))
     if scale > 1:
         blurred = blurred.resize(mask.size, Image.Resampling.BILINEAR)
-    _light(image, blurred, color, alpha)
+    return blurred
+
+
+def _haze(image: Image.Image, mask: Image.Image, color: Color, radius: float, alpha: float) -> None:
+    _light(image, _blur(mask, radius), color, alpha)
 
 
 def _line(
@@ -194,21 +198,65 @@ def _halo(image: Image.Image, shape: Identity) -> None:
     _wash(image, mask, (255, 222, 157))
 
 
+_Rect = tuple[int, int, int, int]
+
+
+def _dust_region(regions: list[_Rect], x: float, y: float, radius: float, pad: int) -> None:
+    """Merge overlapping filter footprints before applying any screen operation."""
+    # Keep the original pixel pairs for the half-size haze, including near
+    # a frame edge. The ellipses have strictly positive coordinates.
+    left = max(0, 2 * (int(x - radius) // 2) - pad)
+    top = max(0, 2 * (int(y - radius) // 2) - pad)
+    right = min(SIZE[0], 2 * (int(x + radius) // 2 + 1) + pad)
+    bottom = min(SIZE[1], 2 * (int(y + radius) // 2 + 1) + pad)
+    i = 0
+    while i < len(regions):
+        a, b, c, d = regions[i]
+        if right <= a or left >= c or bottom <= b or top >= d:
+            i += 1
+        else:
+            regions.pop(i)
+            left, top = min(left, a), min(top, b)
+            right, bottom = max(right, c), max(bottom, d)
+            i = 0  # An enlarged box can touch an earlier one.
+    regions.append((left, top, right, bottom))
+
+
+def _dust_palette(color: Color, strength: float) -> bytes:
+    """The same 256 colours as _light in the interleaved order of a PIL palette."""
+    return bytes(round(i * c * strength / 255) for i in range(256) for c in color)
+
+
+_SPECKS = tuple(_dust_palette((255, 226, 159), gain) for gain in (0.20, 0.48, 0.77))
+_SHEEN = _dust_palette((255, 205, 132), 0.50)
+
+
 def _dust(image: Image.Image, shape: Identity) -> None:
-    """A few unfocused specks at three depths."""
+    """Keep the original marks and blend only their disjoint neighbourhoods."""
     for layer, count in enumerate([24, 73, 32]):
         rng = _stream(shape.seed, f"dust:{layer}")
         mask = Image.new("L", SIZE)
         draw = ImageDraw.Draw(mask)
+        regions: list[_Rect] = []
+        # The three box passes for the two Gaussian radii reach at most
+        # 9 and 3 pixels. The half-size haze adds at most 7 more with
+        # reduction and bilinear enlargement. Round out to even margins.
+        pad = (16, 10, 8)[layer]
         for _ in range(count):
             x = rng.uniform(5, 475)
             y = rng.uniform(28, 476)
             r = rng.uniform(0.2, 1.2) * (2 if not layer else 0.7)
             draw.ellipse((x - r, y - r, x + r, y + r), rng.randrange(52, 220))
-        if layer < 2:
-            mask = mask.filter(ImageFilter.GaussianBlur(2.4 if not layer else 0.7))
-        _light(image, mask, (255, 226, 159), [0.20, 0.48, 0.77][layer])
-        _haze(image, mask, (255, 205, 132), 3, 0.50)
+            _dust_region(regions, x, y, r, pad)
+        for box in regions:
+            specks = mask.crop(box)
+            if layer < 2:
+                specks = specks.filter(ImageFilter.GaussianBlur(2.4 if not layer else 0.7))
+            sheen = _blur(specks, 3)
+            specks.putpalette(_SPECKS[layer])
+            sheen.putpalette(_SHEEN)
+            lit = ImageChops.screen(image.crop(box), specks.convert("RGB"))
+            image.paste(ImageChops.screen(lit, sheen.convert("RGB")), box)
 
 
 def _water(image: Image.Image, shape: Identity, power: float) -> None:
@@ -250,6 +298,23 @@ def _water(image: Image.Image, shape: Identity, power: float) -> None:
 # Keep the expensive material passes inside a bounded detail tile.
 TILE = (300, 306)
 X0, Y0 = CX - TILE[0] // 2, CY - TILE[1] // 2
+
+
+def _detail(mask: Image.Image) -> Image.Image:
+    """Skip empty margins of the supersampled line work.
+
+    BOX uses independent S by S areas here. Align both edges so the two
+    resampling passes and their intermediate rounding stay unchanged.
+    """
+    out = Image.new("L", TILE)
+    bounds = mask.getbbox()
+    if bounds:
+        x0, y0, x1, y1 = bounds
+        x, y = x0 // S, y0 // S
+        right, bottom = (x1 + S - 1) // S, (y1 + S - 1) // S
+        box = (x * S, y * S, right * S, bottom * S)
+        out.paste(mask.resize((right - x, bottom - y), Image.Resampling.BOX, box), (x, y))
+    return out
 
 
 def _gradient(stops: list[tuple[float, Color]]) -> Image.Image:
@@ -302,7 +367,7 @@ class Fold:
             lo, hi = 64 - x1 * slope, 64 + (w - x1) * slope
             mesh.append(((0, y, w, y + 1), (lo, 0, lo, 2, hi, 2, hi, 0)))
         material = strip.transform(TILE, Image.Transform.MESH, mesh, Image.Resampling.BILINEAR)
-        opacity = mask.resize(TILE, Image.Resampling.BOX)
+        opacity = _detail(mask)
         image.paste(material, (0, 0), opacity)
         return opacity
 
@@ -337,7 +402,7 @@ def _threads(image: Image.Image, fold: Fold, side: int, index: int, glow: float)
             return vein(t, u + 0.04 * sin(5 * t))
 
         _line(draw, fibre, 0.5, 80, taper=1.0)
-    detail = mask.resize(TILE, Image.Resampling.BOX)
+    detail = _detail(mask)
     _haze(image, detail, (135, 254, 214), 2, 0.54)
     _light(image, detail, (187, 253, 215), 0.84 + glow * 0.3)
 
@@ -351,7 +416,7 @@ def _rim(image: Image.Image, fold: Fold, side: int, color: Color, strength: floa
         return x * S, y * S
 
     _line(draw, trace, 2.1, 255, 140, 0.59)
-    edge = mask.resize(TILE, Image.Resampling.BOX)
+    edge = _detail(mask)
     _haze(image, edge, color, 3.8, 0.74 * strength)
     _wash(image, edge, color, strength)
 
@@ -368,7 +433,7 @@ def _heart(image: Image.Image, core: Fold, power: float) -> Image.Image:
             return x * S, y * S
 
         _line(draw, coil, 0.9 if j % 2 else 1.5, 220, n=60, taper=0.8)
-    gold = mask.resize(TILE, Image.Resampling.BOX)
+    gold = _detail(mask)
     _wash(image, gold, (248, 193, 101), 0.54)
     _haze(image, gold, (255, 208, 121), 2.2, power)
     _light(image, gold, (255, 249, 199), power)
