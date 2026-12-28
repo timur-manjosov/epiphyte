@@ -9,16 +9,17 @@ shows, unflatteringly, how alive a server actually is.
 
 <p align="center">
   <img src="assets/reviews/firstlight/seed.png" alt="A closed jade seed above dark water" width="228">
-  <img src="assets/reviews/jadeweave/hero-first.png" alt="The first stem carrying a small fan of translucent jade leaves" width="228">
-  <img src="assets/reviews/jadeweave/hero-blossom.png" alt="Pink flowers among folded leaves on a branching plant" width="228">
+  <img src="assets/reviews/lumenflow/hero-first.png" alt="A pale vein runs up the first stem into a fan of translucent jade leaves" width="228">
+  <img src="assets/reviews/lumenflow/hero-bloom.png" alt="Warm light at the centres of pink flowers above a branching plant" width="228">
 </p>
 
 **Firstlight** gives each seed a shape of its own. As water reaches it, light
 gathers behind the translucent folds. Even at full moisture it can stay closed.
-The first new tissue opens **Jadeweave**. Each branch follows the shape the
-plant grew. Leaves unfold at its living tips, with pale scars where wood
-died. [Follow the first steps](assets/reviews/jadeweave/growth-1.jpg)
-or [compare six different lives](assets/reviews/jadeweave/selection.jpg).
+At the first extension, **Jadeweave** gives each stem and leaf its shape.
+**Lumenflow** carries the light into the veins. It fades with drought.
+Where a branch dies, the wood keeps a silver sheen.
+[Follow the first steps](assets/reviews/lumenflow/life-1.jpg)
+or [compare eight portraits](assets/reviews/lumenflow/selection.jpg).
 These examples come from synthetic plants.
 
 **Upgrading an existing database?** Follow the
@@ -349,8 +350,10 @@ voice activity, the yearly rings and the wind (`structure.py`); everything the
 plant says about itself (`voice.py`); and the shape and colour of the message it
 says it in (`presentation.py`). The [Firstlight design](docs/FIRSTLIGHT.md) describes the
 seed and the SQLite contracts in `storage.py` and `history.py`.
-[Jadeweave](docs/JADEWEAVE.md) covers anatomy, painting, delivery and the
-[visual review](assets/reviews/jadeweave/manifest.csv).
+[Jadeweave](docs/JADEWEAVE.md) covers the anatomy.
+[Lumenflow](docs/LUMENFLOW.md) describes the current portraits, the
+[visual review](docs/LUMENFLOW.md#visual-review) and
+[how to reproduce it](docs/LUMENFLOW.md#reproduction).
 The suite covers real temporary databases, decoded
 pixels, offline Discord interactions and process restarts.
 
@@ -387,7 +390,8 @@ Python, [discord.py](https://github.com/Rapptz/discord.py) (slash commands only,
 rendering, [APScheduler](https://github.com/agronholm/apscheduler) for the
 metabolic tick, and SQLite from the standard library. Firstlight uses twilight blue, jade
 and gold for the closed seed. Jadeweave carries its translucent folds into
-grown plants. Historical captures and annual cross-sections retain
+grown plants. Lumenflow traces living tissue through those folds.
+Historical captures and annual cross-sections retain
 the [Nord](https://www.nordtheme.com/) palette.
 
 ## License

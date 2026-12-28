@@ -347,9 +347,12 @@ semantics change. It deliberately omits routing data and activity keys.
 | Grown body | Immutable seed, lineage, generation, age, statistics, every node field, recursively hosted plant, moisture, root spread and wind. Numeric node records stream in fixed big-endian order with an explicit representation tag. Integer coordinates use a separate exact JSON digest. |
 | Cross-section | Seed and ordered complete ring records. The living body, current wind and roots do not enter this painting. |
 
-The grown domain changed from `nord/1` to `jadeweave/1` and now identifies
-the Python runtime and Pillow's zlib codec. Seed and ring keys keep the 1.2
-format. Historical capture still uses Nord.
+In 1.3 the grown domain changed from `nord/1` to `jadeweave/1` and began
+identifying the Python runtime and Pillow's zlib codec. Seed and ring keys
+kept the 1.2 format. [Lumenflow](LUMENFLOW.md#dispatch-and-delivery) uses
+`lumenflow/1` for grown portraits and `firstlight/2` for the closed seed.
+It preserves the streamed body bytes, the shared envelope and `rings/1`.
+Historical capture still uses Nord.
 
 Conservative inputs can miss a reuse opportunity. In that case the content
 hash can still avoid uploading equal bytes. No quantization or reduced image
@@ -369,6 +372,14 @@ the paint pool. The limits exclude Python overhead, in-flight images, model
 references, per-guild connections and the compulsory historical render.
 Fingerprinting, ordinary drawing, growth and blocking transactions run off
 the event loop. Python's GIL and SQLite contention still cost latency.
+In 1.4, private reads also build both faces and the description on the
+worker. The eight private reading permits remain occupied until the
+respective workers finish, even if a viewer cancels. These reads precede
+admission to the same render cache. While an immutable body is being
+hashed, concurrent reads of that object can share the ongoing traversal.
+The owner never waits on another slot. A lock covers registration and
+removal only. Water, spread and wind remain caller-specific. Neither
+the result nor an error survives for a later request.
 
 ### Recovery
 
