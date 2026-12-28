@@ -7,9 +7,11 @@ import hashlib
 import json
 import struct
 import sys
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from dataclasses import astuple
 
 import PIL
@@ -59,8 +61,8 @@ def _body(plant: structure.Structure) -> bytes:
     checksum = hashlib.sha256(digest(header))
     pack = _NODE.pack
     for n in plant.nodes:
-        # A burst of private readers can hash the same old body in parallel
-        # before reaching the shared render. These small updates hold the GIL.
+        # These small updates hold the GIL. Give the loop a turn even
+        # when several different old bodies are being read together.
         if n.id and n.id % _HANDOFF == 0:
             time.sleep(0)
         if (
@@ -96,6 +98,37 @@ def _body(plant: structure.Structure) -> bytes:
     return checksum.digest()
 
 
+_hashing: dict[int, Future[bytes]] = {}
+_body_lock = threading.Lock()
+
+
+def _shared_body(plant: structure.Structure) -> bytes:
+    """Share one in-progress traversal of the same frozen body across workers.
+
+    The owner retains the object until removal, so its id cannot be reused.
+    No identity or result is cached here. Each caller still builds a full
+    semantic key with its own water, wind and spread.
+    """
+    work: Future[bytes] = Future()
+    with _body_lock:
+        first = _hashing.setdefault(id(plant), work)
+    if first is not work:
+        return first.result()
+    # Read inline on the owning worker, outside the lock. No other job or
+    # permit is needed to finish this traversal, including its passenger.
+    try:
+        result = _body(plant)
+    except BaseException as error:
+        work.set_exception(error)
+        raise
+    else:
+        work.set_result(result)
+        return result
+    finally:
+        with _body_lock:
+            del _hashing[id(plant)]
+
+
 def fingerprint(
     plant: structure.Structure, water: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
 ) -> bytes:
@@ -106,7 +139,7 @@ def fingerprint(
     if domain == render.FIRSTLIGHT:
         return digest((VERSION, domain, plant.seed, water))
     water, spread = portrait.readings(water, voice)
-    return digest((VERSION, domain, GROWN_RUNTIME, _body(plant).hex(), water, spread, wind))
+    return digest((VERSION, domain, GROWN_RUNTIME, _shared_body(plant).hex(), water, spread, wind))
 
 
 def paint(

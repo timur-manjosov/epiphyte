@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import math
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from types import SimpleNamespace
@@ -249,3 +250,60 @@ def test_a_cancelled_wait_and_a_failed_read_leave_every_private_slot_reusable():
             await client.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_overlapping_keys_share_only_the_frozen_body_and_forget_failures(monkeypatch, fail):
+    p = s.grow(s.germinate(42), s.genome_from_seed(42), 0.7, 100)
+    other = replace(p, step_count=p.step_count + 1)
+    s.validate(other)
+    first = (p, 0.75, 0.0, (), False)
+    second = (p, math.nextafter(0.75, 1.0), 0.95, (), True)
+    separate = (other, *first[1:])
+    expected = [flow.fingerprint(*args) for args in (first, second, separate)]
+    assert len(set(expected)) == 3
+    calls = []
+    started, joined, release = threading.Event(), threading.Event(), threading.Event()
+    raw = flow._body
+
+    class Witness(Future):
+        def result(self, timeout=None):
+            # Signal that the second worker has joined this computation.
+            joined.set()
+            return super().result(timeout=4)
+
+    def hold(plant):
+        if plant is p:
+            calls.append(plant)
+            if len(calls) > 1:
+                joined.set()
+            started.set()
+            assert release.wait(5)
+            if fail:
+                raise ValueError("unreadable body")
+        return raw(plant)
+
+    monkeypatch.setattr(flow, "_body", hold)
+    monkeypatch.setattr(flow, "Future", Witness)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        a = pool.submit(flow.fingerprint, *first)
+        try:
+            assert started.wait(3)
+            b = pool.submit(flow.fingerprint, *second)
+            assert joined.wait(3) and len(calls) == 1
+            # A different revision of the same seed cannot wait for this read.
+            c = pool.submit(flow.fingerprint, *separate)
+            assert c.result(timeout=3) == expected[2]
+        finally:
+            release.set()
+        if fail:
+            for job in (a, b):
+                with pytest.raises(ValueError, match="unreadable body"):
+                    job.result(timeout=3)
+        else:
+            assert [a.result(timeout=3), b.result(timeout=3)] == expected[:2]
+
+    fail = False
+    assert flow.fingerprint(*first) == expected[0]
+    assert len(calls) == 2  # neither success nor failure survives for a later read
+    assert not flow._hashing
