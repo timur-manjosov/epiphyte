@@ -104,3 +104,13 @@ def test_geometry_never_touches_the_crop_and_foil_is_an_independent_decision():
             assert ImageChops.difference(blank, a).getbbox()
             assert a.getpixel((round(cx), round(cy))) == blank.getpixel((0, 0))
     assert sig == shape(SEEDS[7]) and state == random.getstate()
+
+
+def test_the_foil_tile_has_a_clear_lower_edge_and_never_touches_the_pool():
+    for seed in (0, 2**63 - 1, SEEDS[4], SEEDS[19]):
+        frame = scene.frame(anatomy.Envelope(420, 448, (450, 500)))
+        mask = halo.foil(frame, shape(seed), seed)
+        assert mask.getbbox()[3] + 15 < mask.height < frame.water_y
+        room = Image.new("RGB", SIZE)
+        halo.paint(room, frame, shape(seed), seed)
+        assert room.getbbox()[3] < mask.height

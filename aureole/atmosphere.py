@@ -39,29 +39,29 @@ _LIGHT = (
 
 @lru_cache(maxsize=4)
 def _sky(phase: int) -> Image.Image:
-    # Private masters. Shape the broad light on a half grid.
+    # Private masters. The broadest fields need only a third of each axis.
     air, veil = _LIGHT[phase]
-    w, h = SIZE[0] // 2, SIZE[1] // 2
+    w, h = SIZE[0] // 3, SIZE[1] // 3
     sky = Image.new("RGB", (1, h))
     sky.putdata(
         ramp(
             (0, (5, 15, 28)),
-            (92, (10, 28, 44)),
-            (161, (15, 39, 55)),
-            (193, (25, 57, 70)),
-            (201, (33, 68, 82)),
-            (204, (27, 60, 74)),
-            (216, (20, 47, 63)),
-            (252, (15, 37, 56)),
-            (299, (9, 25, 42)),
+            (61, (10, 27, 42)),
+            (107, (15, 38, 53)),
+            (129, (24, 56, 69)),
+            (134, (33, 68, 82)),
+            (136, (27, 60, 74)),
+            (144, (20, 47, 63)),
+            (168, (15, 37, 56)),
+            (199, (9, 25, 42)),
         )
     )
     sky = sky.resize((w, h))
-    _glaze(sky, 118, 123, 193, 206, air)
-    _glaze(sky, 121, 122, 124, 141, (19, 43, 32))
-    _glaze(sky, 118, 184, 228, 48, (14, 23, 21))
-    _glaze(sky, 131, 202, 209, 10, veil)
-    _glaze(sky, 122, 247, 205, 76, (13, 28, 31))
+    _glaze(sky, 79, 82, 129, 137, air)
+    _glaze(sky, 81, 81, 83, 94, (18, 38, 30))
+    _glaze(sky, 79, 123, 152, 32, (14, 23, 21))
+    _glaze(sky, 87, 135, 139, 7, veil)
+    _glaze(sky, 81, 165, 137, 51, (13, 28, 31))
     mist = random.Random("aureole:1:mist")
     for nx, ny in ((7, 9), (24, 28), (45, 59)):
         clouds = Image.frombytes("L", (nx, ny), mist.randbytes(nx * ny))

@@ -16,7 +16,8 @@ from jadeweave.composition import Box
 _WIDTH, _HEIGHT = SIZE
 _BAND = 72
 _SAMPLE = 3
-_ARC = tuple((tau * i / 192, cos(tau * i / 192), sin(tau * i / 192)) for i in range(192))
+_ARC = tuple((tau * i / 128, cos(tau * i / 128), sin(tau * i / 128)) for i in range(128))
+_SHEEN = atmosphere.field((520, 134)).point(lambda i: i * 0.30)
 
 
 def compression(frame: Frame) -> float:
@@ -158,9 +159,8 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
     height = 2 * _BAND
     bounds = (0, top, _WIDTH, top + height)
     surface = room.crop(bounds)
-    sheen = atmosphere.field((520, 134)).point(lambda i: i * 0.30)
     x = round(frame.water_x)
-    surface.paste((83, 165, 163), (x - 260, _BAND - 67, x + 260, _BAND + 67), sheen)
+    surface.paste((83, 165, 163), (x - 260, _BAND - 67, x + 260, _BAND + 67), _SHEEN)
     mask = Image.new("L", (_WIDTH * _SAMPLE, height * _SAMPLE))
     draw = ImageDraw.Draw(mask)
     for i, wave in enumerate(waves(frame, seed)):

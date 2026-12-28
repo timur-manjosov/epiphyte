@@ -183,3 +183,22 @@ def test_a_mineral_occluder_extinguishes_both_reflected_lighting_terms():
     after = water.reflect(scene.focus(plate, frame), 1003)
     assert after.material == before.material and before.material.getbbox()
     assert before.light.getbbox() and not after.light.getbbox()
+
+
+def test_static_sheen_and_room_are_unchanged_under_overlapping_paints():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from aureole import atmosphere
+
+    fixed = water._SHEEN.copy()
+    frame = scene.frame(anatomy.Envelope(420, 400, (63, 485)))
+
+    def paint(seed):
+        room = atmosphere.room()
+        water.ripples(room, frame, seed)
+        return room.tobytes()
+
+    expected = [paint(seed) for seed in range(4)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(paint, range(4))) == expected
+    assert len(set(expected)) == 4 and fixed == water._SHEEN

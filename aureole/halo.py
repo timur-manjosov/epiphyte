@@ -19,6 +19,8 @@ _SAMPLES = 384
 _RAYS = tuple((tau * i / _SAMPLES, cos(tau * i / _SAMPLES), sin(tau * i / _SAMPLES)) for i in range(_SAMPLES))
 _SAMPLE = 3
 _GAUGE = 176  # original Firstlight radius, in display pixels
+# All strokes end above row 473, leaving room for the glow on its quarter grid.
+_FOIL = (SIZE[0], 488)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,26 +83,31 @@ def signature(shape: Identity) -> Signature:
 
 def foil(frame: Frame, trait: Signature, seed: int) -> Image.Image:
     """Lay the four strokes on a single supersampled mask with fine patina."""
-    w, h = SIZE
+    w, h = _FOIL
     mask = Image.new("L", (w * _SAMPLE, h * _SAMPLE))
     draw = ImageDraw.Draw(mask)
-    cx, cy = frame.centre
+    cx, cy = (v * _SAMPLE for v in frame.centre)
+    radius = frame.radius * _SAMPLE
     rng = random.Random(f"aureole:1:foil:{seed}")
     flash = 0.19 * sin(rng.uniform(0, tau))
     weights = (trait.weight, 0.75, 0.57, 0.4)
     for i, ring in enumerate(trait.contours()):
         phase = -0.9 * i - 0.45 * trait.angle + flash
+        ripple = rng.uniform(0, tau)
+        fleck = rng.uniform(0, tau)
         last = None
         for j, (x, y) in enumerate(ring):
-            point = ((cx + x * frame.radius) * _SAMPLE, (cy + y * frame.radius) * _SAMPLE)
+            point = (cx + x * radius, cy + y * radius)
             if last is not None:
-                glint = (0.5 + 0.5 * cos(3 * tau * (j - 0.5) / _SAMPLES + phase)) ** 2
-                strength = (0.54 + 0.46 * glint) * (1 if not i else 0.77)
-                width = max(1, round(weights[i] * _SAMPLE * (0.68 + 0.48 * glint)))
+                a = tau * (j - 0.5) / _SAMPLES
+                glint = (0.5 + 0.5 * cos(3 * a + phase + 0.13 * cos(7 * a + ripple))) ** 2
+                leaf = 1 + 0.08 * sin(11 * a + fleck) + 0.09 * sin(23 * a + ripple)
+                strength = min(1.0, (0.50 + 0.47 * glint) * leaf * (1 if not i else 0.76))
+                width = max(1, round(weights[i] * _SAMPLE * (0.78 + 0.43 * glint)))
                 draw.line((last, point), round(255 * strength), width=width)
             last = point
-    grain = Image.frombytes("L", SIZE, rng.randbytes(w * h)).point(lambda i: 185 + 0.27 * i)
-    satin = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur(0.13))
+    grain = Image.frombytes("L", _FOIL, rng.randbytes(w * h)).point(lambda i: 190 + 0.25 * i)
+    satin = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur(0.11))
     return ImageChops.multiply(satin, grain)
 
 
@@ -109,5 +116,5 @@ def paint(room: Image.Image, frame: Frame, trait: Signature, seed: int) -> None:
     mask = foil(frame, trait, seed)
     small = mask.reduce(4)
     halo = small.filter(ImageFilter.BoxBlur(2.45)).point(lambda i: i * 1.60)
-    glow = ImageChops.add(small.point(lambda i: i * 0.35), halo).resize(SIZE, Image.Resampling.BILINEAR)
-    room.paste(trait.gold(), (0, 0, *SIZE), ImageChops.screen(mask, glow))
+    glow = ImageChops.add(small.point(lambda i: i * 0.35), halo).resize(_FOIL, Image.Resampling.BILINEAR)
+    room.paste(trait.gold(), (0, 0, *_FOIL), ImageChops.screen(mask, glow))
