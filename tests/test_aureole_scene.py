@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageStat
 
 import render
 import structure as s
-from aureole import scene
+from aureole import scene, water
 from jadeweave import SIZE, anatomy, composition, light, material, portrait, roots
 
 SEED = 0x5A5A1234ABCD0F0F
@@ -163,8 +163,25 @@ def test_bounded_work_crop_has_no_visible_seams_at_translucent_edges():
         plate.deposit(patch, (x, y), source)
         body = scene.focus(plate, frame)
         room = Image.new("RGB", SIZE, (255, 155, 91))
-        entire = plate.transfer().over(room.crop(frame.box))
+        full = plate.transfer()
+        entire = full.over(room.crop(frame.box))
         room.paste(entire, frame.box)
         expected = ImageChops.screen(room, body.diffuse)
         observed = body.over(Image.new("RGB", SIZE, (255, 155, 91)))
         assert expected == observed
+        uncropped = replace(body, source=full, box=frame.box)
+        assert water.reflect(body, 19) == water.reflect(uncropped, 19)
+
+
+def test_filtered_body_has_no_ringing_outside_the_range_of_a_flat_material_edge():
+    """A positive footprint keeps constant silver from acquiring a luminous rim."""
+    plate = composition.Plate((400, 400))
+    pigment = (172, 190, 218)
+    flat = Image.new("RGBA", (147, 147), (*pigment, 255))
+    plate.deposit(flat, (81, 103))
+    exposed = plate.transfer()
+    reduced = exposed.over(Image.new("RGB", (170, 170)))
+    assert reduced.getextrema() == tuple((0, value) for value in pigment)
+    identical_room = Image.new("RGB", (170, 170), pigment)
+    delta = ImageChops.difference(identical_room, exposed.over(identical_room))
+    assert max(hi for _, hi in delta.getextrema()) <= 2

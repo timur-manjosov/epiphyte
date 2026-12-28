@@ -118,8 +118,10 @@ class Transfer:
         """Add the transmitted background. The foreground already carries alpha."""
         lit, extinction = self.lit, self.extinction
         if room.size != lit.size:
-            lit = lit.resize(room.size, Image.Resampling.LANCZOS)
-            extinction = extinction.resize(room.size, Image.Resampling.LANCZOS)
+            # Use the same non-negative kernel on both premultiplied terms.
+            # A negative lobe can brighten an opaque silver edge on black.
+            lit = lit.resize(room.size, Image.Resampling.HAMMING)
+            extinction = extinction.resize(room.size, Image.Resampling.HAMMING)
         return ImageChops.add(lit, ImageChops.multiply(room, ImageChops.invert(extinction)))
 
 

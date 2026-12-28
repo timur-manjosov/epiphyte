@@ -110,7 +110,7 @@ def test_only_the_background_changes_at_different_phases_of_the_same_exposure():
     )
     # Fully opaque material extinguishes the room at every phase.
     x, y, u, v = subject.box
-    stencil = subject.source.extinction.resize((u - x, v - y), Image.Resampling.LANCZOS)
+    stencil = subject.source.extinction.resize((u - x, v - y), Image.Resampling.HAMMING)
     opaque = stencil.point(lambda token: 255 if token == 255 else 0)
     assert opaque.getbbox()
     for phase in phases[1:]:

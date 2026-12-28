@@ -42,13 +42,15 @@ class Frame:
 
     def crop(self, bounds: Box) -> tuple[Box, Box]:
         """Match a padded working rectangle to its exact destination."""
-        # Three output pixels of Lanczos support on each side.
-        pad = (3 * _TILE + self.cell - 1) // self.cell
+        # Two black samples on the 2 x 10 reflection grid. With only one,
+        # the first bilinear tap can see tissue and a clipped kernel at once.
+        # This also covers radius-one Hamming in the direct view.
+        px, py = 4, 20
         a, b, c, d = bounds
-        x = max(0, (a - pad) // _TILE)
-        y = max(0, (b - pad) // _TILE)
-        u = min(_COLS, (c + pad + _TILE - 1) // _TILE)
-        v = min(_ROWS, (d + pad + _TILE - 1) // _TILE)
+        x = max(0, (a - px) // _TILE)
+        y = max(0, (b - py) // _TILE)
+        u = min(_COLS, (c + px + _TILE - 1) // _TILE)
+        v = min(_ROWS, (d + py + _TILE - 1) // _TILE)
         left = self.box[0]
         return (x * _TILE, y * _TILE, u * _TILE, v * _TILE), (
             left + x * self.cell,
