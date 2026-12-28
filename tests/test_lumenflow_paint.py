@@ -20,6 +20,7 @@ from jadeweave import (
     organs,
     portrait,
     roots,
+    wood,
 )
 
 
@@ -106,6 +107,38 @@ def test_a_folded_run_maps_support_by_retained_distal_owner():
         assert levels[q.owner] == (levels[3] if q.y >= layer.y[3] else levels[4])
 
 
+def test_real_silver_run_occludes_a_coincident_vessel_in_painter_order():
+    # Two distinct runs at the same depth and coordinates. Birth order
+    # puts the mineral surface in front. Keep only the two actual limbs.
+    p = tree([None, 0, 1, 0, 3], [LIVE, LIVE, TIP, DEAD, DEAD])
+    p = replace(p, nodes=tuple(replace(n, y=n.id - 2) if n.id > 2 else n for n in p.nodes))
+    s.validate(p)
+    layers = anatomy.project(anatomy.analyse(p, s.genome_from_seed(p.seed)), 1, False)
+    layer = layers[0]
+    arms = [m.shape for m in portrait.arrange(layers, 1) if isinstance(m.shape, anatomy.Arm)]
+    assert [a.dead for a in arms] == [False, True]
+    canvas = composition.Canvas(material.backdrop())
+    ink = composition.pigments(light.field(layer.body, 1))
+    dye = wood.pigments(1, False)
+    x, y = (round(v * material.SAMPLE) for v in layer.at(1))
+    box = (x - 11, y - 15, x + 11, y + 15)
+    wood.paint_arm(canvas, arms[0], dye, 0, ink)
+    assert canvas.visible.crop(box).getbbox()
+    wood.paint_arm(canvas, arms[1], dye, 0, ink)
+    assert not canvas.visible.crop(box).getbbox()
+    r, g, b = canvas.surface.getpixel((x, y))
+    assert 0 < r < g < b
+
+
+def test_each_scattering_shoulder_is_bounded_and_preserves_darkness():
+    for curve, limit in ((composition._NEAR, 108), (composition._FAR, 68)):
+        assert curve[0] == 0 and curve[1] > 0
+        assert curve[:256] == curve[256:512] == curve[512:]
+        assert all(0 <= a <= b <= limit for a, b in pairwise(curve[:256]))
+    full = Image.new("RGB", material.backdrop().size, (255, 255, 255))
+    assert all(0 < high < 160 for _, high in composition.scatter(full).getextrema())
+
+
 def test_a_dead_host_adds_no_light_under_an_independent_guest():
     dead = tree([None, 0], [DEAD, DEAD])
     guest = tree([None, 0], [LIVE, TIP], s._epiphyte_seed(dead.seed))
@@ -183,6 +216,11 @@ def test_all_allele_corners_bound_roots_and_their_coverage():
         seed = sum(127 << (7 * i) for i in range(9) if pattern & (1 << i))
         p = tree([None, 0], [LIVE, TIP], seed)
         (layer,) = anatomy.project(anatomy.analyse(p, s.genome_from_seed(seed)), (pattern % 4) / 3, True)
+        ink = composition.pigments(light.field(layer.body, (pattern % 4) / 3))
+        for table in (ink.wood, ink.leaf):
+            assert len(table) == 3 * 256 and table[:3] == bytes(3)
+            for i in range(3):
+                assert all(a <= b for a, b in pairwise(table[i::3]))
         paths = roots.fibres(layer, 1)
         for fine, main in zip(paths[::2], paths[1::2], strict=True):
             assert main.path[0] == layer.at(0)
