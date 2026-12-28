@@ -133,10 +133,10 @@ def test_waves_are_closed_and_clipped_and_displacement_is_bounded_at_every_corne
             assert 25 < wave.radius < 360
             lines = wave.samples()
             assert lines[0] == lines[-1]
-            for x, y, strength in lines:
+            for j, (x, y) in enumerate(lines[:-1]):
                 assert a.water_x - 370 < x < a.water_x + 370
                 assert a.water_y - 65 < y < a.water_y + 65
-                assert 0 <= strength <= 200
+                assert 0 <= wave.highlight(j) <= 200
         assert 0 < water.compression(a) * a.water_y <= SIZE[1] - a.water_y
         drift = water.offsets(a, seed)
         assert drift == water.offsets(b, seed)
@@ -210,14 +210,71 @@ def test_static_sheen_and_room_are_unchanged_under_overlapping_paints():
     from aureole import atmosphere
 
     fixed = water._SHEEN.copy()
+    attenuation = water._attenuation(92)
+    assert attenuation == water._GAINS
     frame = scene.frame(anatomy.Envelope(420, 400, (63, 485)))
 
     def paint(seed):
         room = atmosphere.room()
         water.ripples(room, frame, seed)
+        mirror = water.reflect(capture(start(seed).advance(4, 1).plant, 1, 0), seed)
+        mirror.paint(room)
         return room.tobytes()
 
     expected = [paint(seed) for seed in range(4)]
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(paint, range(4))) == expected
     assert len(set(expected)) == 4 and fixed == water._SHEEN
+    assert attenuation == water._GAINS
+
+
+def test_displaced_rows_clip_both_edges_without_sampling_adjacent_rows():
+    from PIL import ImageFilter
+
+    stream = random.Random(36)
+    for height in (92, 110, 124):
+        size = SIZE[0], height
+        data = Image.frombytes("RGB", size, stream.randbytes(3 * size[0] * height))
+        drift = [i % 13 - 6 for i in range(height)]
+        gains = water._attenuation(height)
+        ref = Image.new("RGB", size)
+        for i, dx in enumerate(drift):
+            ref.paste(data.crop((0, i, size[0], i + 1)), (dx, i))
+        blurred = ref.filter(ImageFilter.BoxBlur((2.25, 0.66)))
+        assert water._refract(data, drift, gains) == ImageChops.multiply(blurred, gains)
+
+
+def test_row_displacement_does_not_allocate_an_image_per_scanline(monkeypatch):
+    calls = []
+    crop = Image.Image.crop
+
+    def trace(raster, *args, **kwargs):
+        calls.append(raster.size)
+        return crop(raster, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "crop", trace)
+    source = Image.new("RGB", (480, 92), "white")
+    assert water._refract(source, [2] * 92, water._attenuation(92)).getbbox()
+    assert len(calls) < 10
+
+
+def test_short_wave_highlights_keep_the_full_outline(monkeypatch):
+    from PIL import ImageDraw
+
+    strokes = []
+    line = ImageDraw.ImageDraw.line
+
+    def trace(brush, points, *args, **kwargs):
+        strokes.append(points)
+        return line(brush, points, *args, **kwargs)
+
+    f = scene.frame(anatomy.Envelope(300, 410, (109, 480)))
+    monkeypatch.setattr(ImageDraw.ImageDraw, "line", trace)
+    water.ripples(Image.new("RGB", SIZE), f, 43)
+    expected = []
+    for wave in water.waves(f, 43):
+        top = f.water_y - water._BAND
+        scale = water._SAMPLE
+        expected.extend(pairwise((x * scale, (y - top) * scale) for x, y in wave.samples()))
+    assert [segment for arc in strokes for segment in pairwise(arc)] == expected
+    assert len(strokes) <= len(expected) // 2

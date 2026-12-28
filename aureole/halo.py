@@ -21,6 +21,10 @@ _SAMPLE = 3
 _GAUGE = 176  # original Firstlight radius, in display pixels
 # All strokes end above row 473, leaving room for the glow on its quarter grid.
 _FOIL = (SIZE[0], 488)
+_PAPER = _FOIL[0] + 96, _FOIL[1] + 96
+_GRAIN = Image.frombytes(
+    "L", _PAPER, random.Random("aureole:1:filings").randbytes(_PAPER[0] * _PAPER[1])
+).point(lambda i: 190 + 0.25 * i)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,18 +99,18 @@ def foil(frame: Frame, trait: Signature, seed: int) -> Image.Image:
         phase = -0.9 * i - 0.45 * trait.angle + flash
         ripple = rng.uniform(0, tau)
         fleck = rng.uniform(0, tau)
-        last = None
-        for j, (x, y) in enumerate(ring):
-            point = (cx + x * radius, cy + y * radius)
-            if last is not None:
-                a = tau * (j - 0.5) / _SAMPLES
-                glint = (0.5 + 0.5 * cos(3 * a + phase + 0.13 * cos(7 * a + ripple))) ** 2
-                leaf = 1 + 0.08 * sin(11 * a + fleck) + 0.09 * sin(23 * a + ripple)
-                strength = min(1.0, (0.50 + 0.47 * glint) * leaf * (1 if not i else 0.76))
-                width = max(1, round(weights[i] * _SAMPLE * (0.78 + 0.43 * glint)))
-                draw.line((last, point), round(255 * strength), width=width)
-            last = point
-    grain = Image.frombytes("L", _FOIL, rng.randbytes(w * h)).point(lambda i: 190 + 0.25 * i)
+        points = [(cx + x * radius, cy + y * radius) for x, y in ring]
+        # Sample the sheen at the midpoint of three chords. Keep every vertex.
+        for j in range(0, _SAMPLES, 3):
+            a = tau * (j + 1.5) / _SAMPLES
+            glint = (0.5 + 0.5 * cos(3 * a + phase + 0.13 * cos(7 * a + ripple))) ** 2
+            leaf = 1 + 0.08 * sin(11 * a + fleck) + 0.09 * sin(23 * a + ripple)
+            strength = min(1.0, (0.50 + 0.47 * glint) * leaf * (1 if not i else 0.76))
+            width = max(1, round(weights[i] * _SAMPLE * (0.78 + 0.43 * glint)))
+            draw.line(points[j : j + 4], round(255 * strength), width=width)
+    left = rng.randrange(_GRAIN.width - w + 1)
+    top = rng.randrange(_GRAIN.height - h + 1)
+    grain = _GRAIN.crop((left, top, left + w, top + h))
     satin = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur(0.11))
     return ImageChops.multiply(satin, grain)
 

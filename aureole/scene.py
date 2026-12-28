@@ -17,6 +17,7 @@ from structure import Genome, Structure
 _CELL = 20
 _COLS, _ROWS = SIZE[0] // _CELL, SIZE[1] // _CELL
 _TILE = _CELL * SAMPLE
+WATER_Y = 508
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +68,7 @@ def frame(envelope: Envelope) -> Frame:
     # more closely. Neither tracks the current extent of the aerial fibres.
     centre = (240 + 0.045 * dx, 238 + 0.038 * dy)
     radius = 151 + 0.061 * (envelope.width + envelope.height) / 2
-    return Frame(17, 2, centre, radius, 240 + 0.76 * dx, 508)
+    return Frame(17, 2, centre, radius, 240 + 0.76 * dx, WATER_Y)
 
 
 @dataclass(frozen=True, slots=True)

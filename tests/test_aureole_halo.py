@@ -114,3 +114,43 @@ def test_the_foil_tile_has_a_clear_lower_edge_and_never_touches_the_pool():
         room = Image.new("RGB", SIZE)
         halo.paint(room, frame, shape(seed), seed)
         assert room.getbbox()[3] < mask.height
+
+
+def test_short_highlights_follow_every_inherited_chord_including_the_four_seams(monkeypatch):
+    from PIL import ImageDraw
+
+    frame = scene.frame(anatomy.Envelope(395, 407, (142, 288)))
+    trait = shape(SEEDS[7])
+    strokes = []
+    line = ImageDraw.ImageDraw.line
+
+    def trace(brush, points, *args, **kwargs):
+        strokes.append(points)
+        return line(brush, points, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "line", trace)
+    assert halo.foil(frame, trait, SEEDS[7]).getbbox()
+    cx, cy = (v * halo._SAMPLE for v in frame.centre)
+    r = frame.radius * halo._SAMPLE
+    expected = []
+    for orbit in trait.contours():
+        expected.extend(pairwise((cx + x * r, cy + y * r) for x, y in orbit))
+    assert [segment for arc in strokes for segment in pairwise(arc)] == expected
+    assert 0 < len(strokes) <= len(expected) // 2
+    assert all(len(arc) <= 5 for arc in strokes)
+
+
+def test_seeded_gold_uses_private_cuts_from_one_unmodified_sheet():
+    from concurrent.futures import ThreadPoolExecutor
+
+    blank = halo._GRAIN.copy()
+    assert blank.mode == "L" and blank.width * blank.height < 350_000
+    frame = scene.frame(anatomy.Envelope(412, 310, (300, 240)))
+
+    def paint(seed):
+        return halo.foil(frame, shape(21), seed).tobytes()
+
+    expected = [paint(seed) for seed in range(4)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(paint, range(4))) == expected
+    assert len(set(expected)) == 4 and blank == halo._GRAIN

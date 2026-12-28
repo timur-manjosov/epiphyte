@@ -67,18 +67,10 @@ class Exposure:
     def shifted(self, source: Image.Image | None = None) -> Image.Image:
         """Reconstruct the geometric step independently from the observed offsets."""
         tile = self.compressed if source is None else source
-        rows = []
-        raw = tile.tobytes()
-        stride = 3 * tile.width
+        displaced = Image.new("RGB", tile.size)
         for i, dx in enumerate(self.drift):
-            row = raw[i * stride : (i + 1) * stride]
-            offset = 3 * dx
-            if offset < 0:
-                row = row[-offset:] + bytes(-offset)
-            elif offset:
-                row = bytes(offset) + row[:-offset]
-            rows.append(row)
-        return Image.frombytes("RGB", tile.size, b"".join(rows))
+            displaced.paste(tile.crop((0, i, tile.width, i + 1)), (dx, i))
+        return displaced
 
     def plane(self, raster: Image.Image) -> Image.Image:
         """Apply the direct view's camera to a complete twofold plate on black."""
@@ -193,4 +185,4 @@ def expose(plant: Structure, m: float, voice: float, wind: bool, phase: int) -> 
     (material, drift, gains), (light, other, attenuation) = strips
     assert drift == other and gains is attenuation
     assert witness["visible_sha256"] == digest(plate.visible)
-    return Exposure(png, plate, body, material, light, drift, gains, mirror, witness)
+    return Exposure(png, plate, body, material, light, drift, gains.copy(), mirror, witness)

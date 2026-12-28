@@ -9,7 +9,7 @@ from math import cos, sin, tau
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from aureole import atmosphere
-from aureole.scene import Frame, Subject
+from aureole.scene import WATER_Y, Frame, Subject
 from jadeweave import SIZE
 from jadeweave.composition import Box
 
@@ -95,12 +95,22 @@ def _attenuation(height: int) -> Image.Image:
     )
 
 
+_GAINS = _attenuation(_HEIGHT - WATER_Y)
+
+
 def _refract(strip: Image.Image, drift: list[int], attenuation: Image.Image) -> Image.Image:
     if strip.getbbox() is None:
         return strip
-    rippled = Image.new("RGB", strip.size)
+    # Shift the packed RGB scanlines within a single band. Clip the source
+    # at both margins, leaving zero at the exposed end of each row.
+    raw = strip.tobytes()
+    stride = 3 * strip.width
+    out = bytearray(len(raw))
     for j, dx in enumerate(drift):
-        rippled.paste(strip.crop((0, j, _WIDTH, j + 1)), (dx, j))
+        lo, hi = j * stride, (j + 1) * stride
+        left, right = max(0, 3 * dx), min(0, 3 * dx)
+        out[lo + left : hi + right] = raw[lo - right : hi - left]
+    rippled = Image.frombytes("RGB", strip.size, out)
     # Blur preferentially along the surface. Keep the narrow vertical foreshortening.
     soft = rippled.filter(ImageFilter.BoxBlur((2.25, 0.66)))
     return ImageChops.multiply(soft, attenuation)
@@ -122,7 +132,7 @@ def reflect(subject: Subject, seed: int) -> Reflection:
     spill.paste(diffuse.point([round(i * 0.40) for i in range(256)] * 3))
     light = ImageChops.subtract(ImageChops.screen(lit, spill), material)
     drift = offsets(frame, seed)
-    gains = _attenuation(lit.height)
+    gains = _GAINS if lit.height == _GAINS.height else _attenuation(lit.height)
     return Reflection(frame.water_y, _refract(material, drift, gains), _refract(light, drift, gains))
 
 
@@ -138,16 +148,20 @@ class Wave:
     gleam: float
     strength: float
 
-    def samples(self) -> list[tuple[float, float, int]]:
-        """Closed, gently varied ellipses, in final pixels and opacity bytes."""
+    def samples(self) -> list[tuple[float, float]]:
+        """A closed, gently varied ellipse in final pixels."""
         points = []
         for a, c, s in _ARC:
             radius = self.radius * (1 + 0.012 * sin(3 * a + self.phase) + 0.006 * cos(5 * a - self.phase))
-            grazing = (0.5 + 0.5 * cos(3 * a + self.gleam + 0.92 * sin(5 * a + self.phase))) ** 2
-            value = round(self.strength * (0.10 + 0.9 * grazing) * (0.84 + 0.16 * s))
-            points.append((self.x + radius * c, self.y + radius * self.slope * s, value))
+            points.append((self.x + radius * c, self.y + radius * self.slope * s))
         points.append(points[0])
         return points
+
+    def highlight(self, index: int) -> int:
+        """Opacity at one point of the water surface."""
+        a, _, s = _ARC[index]
+        grazing = (0.5 + 0.5 * cos(3 * a + self.gleam + 0.92 * sin(5 * a + self.phase))) ** 2
+        return round(self.strength * (0.10 + 0.9 * grazing) * (0.84 + 0.16 * s))
 
 
 def waves(frame: Frame, seed: int) -> list[Wave]:
@@ -182,12 +196,10 @@ def ripples(room: Image.Image, frame: Frame, seed: int) -> None:
     mask = Image.new("L", (_WIDTH * _SAMPLE, height * _SAMPLE))
     draw = ImageDraw.Draw(mask)
     for i, wave in enumerate(waves(frame, seed)):
-        last = None
-        for u, v, opacity in wave.samples():
-            point = (u * _SAMPLE, (v - top) * _SAMPLE)
-            if last is not None:
-                draw.line((last, point), fill=opacity, width=3 if i in (1, 2, 4, 6) else 2)
-            last = point
+        width = 3 if i in (1, 2, 4, 6) else 2
+        points = [(x * _SAMPLE, (y - top) * _SAMPLE) for x, y in wave.samples()]
+        for j in range(0, len(_ARC), 2):
+            draw.line(points[j : j + 3], fill=wave.highlight(j + 1), width=width)
     rims = mask.reduce(_SAMPLE)
     mist = rims.filter(ImageFilter.BoxBlur((2.5, 1.5)))
     surface.paste(Image.new("RGB", surface.size, (118, 202, 192)), (0, 0), mist.point(lambda i: i * 1.70))
