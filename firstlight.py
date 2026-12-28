@@ -1,4 +1,4 @@
-"""Firstlight v1. A closed, suspended seed over a dark reflecting plane.
+"""Firstlight v2. A closed, suspended seed over a dark reflecting plane.
 
 All coordinates are in final pixels unless scaled for a detail mask. The
 compositor uses display-referred (sRGB byte) ramps, never a biological RNG.
@@ -97,12 +97,23 @@ def _light(image: Image.Image, mask: Image.Image, color: Color, strength: float 
     """Screen a coloured light into RGB, preserving highlight headroom."""
     if strength <= 0:
         return
+    bounds = mask.getbbox()
+    if not bounds:
+        return
     ramp = [round(i * c * strength / 255) for c in color for i in range(256)]
-    image.paste(ImageChops.screen(image, mask.point(ramp, "RGB")))
+    x, y, right, bottom = bounds
+    # Screen is the identity wherever the source is black.
+    if (right - x) * (bottom - y) * 2 < image.width * image.height:
+        lamp = mask.crop(bounds).point(ramp, "RGB")
+        image.paste(ImageChops.screen(image.crop(bounds), lamp), bounds)
+    else:
+        image.paste(ImageChops.screen(image, mask.point(ramp, "RGB")))
 
 
 def _wash(image: Image.Image, mask: Image.Image, color: Color, alpha: float = 1.0) -> None:
-    image.paste(color, (0, 0, *image.size), mask.point([round(i * alpha) for i in range(256)]))
+    bounds = mask.getbbox()
+    if bounds:
+        image.paste(color, bounds, mask.crop(bounds).point([round(i * alpha) for i in range(256)]))
 
 
 def _haze(image: Image.Image, mask: Image.Image, color: Color, radius: float, alpha: float) -> None:
@@ -208,12 +219,14 @@ def _water(image: Image.Image, shape: Identity, power: float) -> None:
     # stand for the changing local normals of the surface.
     reflection = image.crop((0, 113, w, 436)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     reflection = reflection.resize((w, 144), Image.Resampling.BILINEAR)
-    reflected = Image.new("RGB", SIZE)
+    # No reflected row begins before 456. Retain 36 empty rows above
+    # the water, beyond the support of all three blur passes combined.
+    reflected = Image.new("RGB", (w, 180))
     for row in range(reflection.height):
         dx = round(3 * sin(row * 0.37) + 7 * cos(row * 0.63) + 2 * cos(row * 1.72))
-        reflected.paste(reflection.crop((0, row, w, row + 1)), (dx, 456 + row))
+        reflected.paste(reflection.crop((0, row, w, row + 1)), (dx, 36 + row))
     reflected = reflected.filter(ImageFilter.GaussianBlur(2.6))
-    image.paste(reflected, (0, 0), _field(SIZE, CX, 534, 174, 79).point(lambda i: i * 0.40))
+    image.paste(reflected, (0, 420), _field(reflected.size, CX, 114, 174, 79).point(lambda i: i * 0.40))
     _light(image, _field(SIZE, CX, WATER, 135, 32), (148, 143, 88), 0.14 + 0.6 * power)
     mask = Image.new("L", (w * S, 180 * S))
     draw = ImageDraw.Draw(mask)
@@ -343,7 +356,7 @@ def _rim(image: Image.Image, fold: Fold, side: int, color: Color, strength: floa
     _wash(image, edge, color, strength)
 
 
-def _heart(image: Image.Image, core: Fold, power: float) -> None:
+def _heart(image: Image.Image, core: Fold, power: float) -> Image.Image:
     """A winding, nested kernel. Light travels along its curled internal fibres."""
     mask = Image.new("L", (TILE[0] * S, TILE[1] * S))
     draw = ImageDraw.Draw(mask)
@@ -359,6 +372,30 @@ def _heart(image: Image.Image, core: Fold, power: float) -> None:
     _wash(image, gold, (248, 193, 101), 0.54)
     _haze(image, gold, (255, 208, 121), 2.2, power)
     _light(image, gold, (255, 249, 199), power)
+    return gold
+
+
+def _exposure(power: float) -> float:
+    """Local optical response to normalized emission. Identity through m = 0.60."""
+    if power <= 0.8:
+        return power
+    excess = power - 0.8
+    return 0.8 + excess / (1 + 24 * excess)
+
+
+def _transmission(power: float, peak: Image.Image, gold: Image.Image) -> Image.Image | None:
+    """Compress the narrow lamp between the existing fibres, preserving their glints."""
+    optical = _exposure(power)
+    if optical == power:
+        return None
+    gaps = gold.point([max(0, 255 - round(i * 1.7)) for i in range(256)])
+    veil = ImageChops.multiply(peak, gaps)
+    # A mix of the original and compressed exposure. Keep more of the
+    # red and green than the blue so the highlights return to warm ivory.
+    loss = 1 - optical / power
+    return veil.point(
+        [255 - round(i * loss * weight) for weight in (0.11, 0.45, 1.0) for i in range(256)], "RGB"
+    )
 
 
 def _flecks(image: Image.Image, hull: Fold, power: float) -> None:
@@ -413,7 +450,7 @@ def membrane(shape: Identity, side: int) -> Fold:
     return Fold(shape, 0, 1, edge, lambda t: 0.98) if side > 0 else Fold(shape, 0, 1, lambda t: -0.98, edge)
 
 
-def _seed(canvas: Image.Image, shape: Identity, power: float) -> None:
+def _seed(canvas: Image.Image, shape: Identity, power: float) -> Image.Image | None:
     image = canvas.crop((X0, Y0, X0 + TILE[0], Y0 + TILE[1]))
     # Shadows in the jade shell are cool. The thinner edges catch skylight.
     base = _gradient(
@@ -455,8 +492,9 @@ def _seed(canvas: Image.Image, shape: Identity, power: float) -> None:
     core.paint(image, pearl, 0.43 + 0.4 * power)
     x, y = core.at(0.47, 0.5)
     _light(image, _field(TILE, x, y, 66, 100), (255, 220, 117), power * 1.16)
-    _light(image, _field(TILE, x, y, 32, 55), (255, 241, 188), power * 1.44)
-    _heart(image, core, power)
+    peak = _field(TILE, x, y, 32, 55)
+    _light(image, peak, (255, 241, 188), power * 1.44)
+    gold = _heart(image, core, power)
     _rim(image, core, 0, (255, 239, 177), 0.38 + 0.57 * power)
     _rim(image, core, 1, (255, 237, 182), 0.52 + 0.43 * power)
     pigment = _gradient(
@@ -478,7 +516,8 @@ def _seed(canvas: Image.Image, shape: Identity, power: float) -> None:
     for i, side in enumerate((1, -1)):
         strip = pigment.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if side > 0 else pigment
         fold = membrane(shape, side)
-        fold.paint(image, strip, 0.81)
+        cover = fold.paint(image, strip, 0.81)
+        peak = ImageChops.multiply(peak, ImageChops.invert(cover))
         _threads(image, fold, side, i + 1, power)
         _rim(image, fold, 0 if side > 0 else 1, (245, 235, 180), 0.87)
     for side in [0, 1]:
@@ -496,6 +535,7 @@ def _seed(canvas: Image.Image, shape: Identity, power: float) -> None:
     canvas.paste(image, (X0, Y0))
     _light(canvas, _field(SIZE, x + X0, y + Y0, 112, 151), (255, 213, 123), power * 0.39)
     _light(canvas, _field(SIZE, x + X0, y + Y0, 220, 227), (137, 191, 133), power * 0.14)
+    return _transmission(power, peak, gold)
 
 
 def portrait(seed: int, moisture: float) -> io.BytesIO:
@@ -505,8 +545,13 @@ def portrait(seed: int, moisture: float) -> io.BytesIO:
     image = _atmosphere(shape, power)
     _halo(image, shape)
     _dust(image, shape)
-    _seed(image, shape, power)
+    transmission = _seed(image, shape, power)
+    # Water samples v1's original radiance. Only the direct view through
+    # the shell has a modified exposure. No second seed or reflection.
     _water(image, shape, power)
+    if transmission is not None:
+        tile = image.crop((X0, Y0, X0 + TILE[0], Y0 + TILE[1]))
+        image.paste(ImageChops.multiply(tile, transmission), (X0, Y0))
     _settling_dust(image, shape)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", compress_level=2)
