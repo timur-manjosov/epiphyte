@@ -125,10 +125,10 @@ read a completed archive.
 The [dispatch](../render.py) uses [the actual live tip](../structure.py).
 For a valid closed germ, the full v1 picture inputs reduce to the 63-bit
 plant seed and effective moisture. Age, wind, voice, delivery metadata and
-viewer have no effect. Any grown body follows the previous renderer,
-including its epiphyte, roots, scars, wind and blossoms. The cross-section
-retains precedence on ring days. Neither path advances biology. A real
-first extension makes a visible cut to Nord until Jadeweave.
+viewer have no effect. Firstlight originally switched to Nord on the
+first extension. [Jadeweave](JADEWEAVE.md) now draws grown bodies.
+The cross-section retains precedence on ring days. Viewing a portrait
+never advances biology. The historical capture format above stays fixed.
 
 The two maintainer-provided images were viewed directly. The profile's
 centred gold contours, dark seams under translucent green planes and
@@ -239,7 +239,9 @@ only moisture. The CSV lists exact inputs, traits, sizes and PNG digests.
 Six heroes are unmodified matrix cells. The gallery also includes
 [before and after](../assets/reviews/firstlight/comparison.png),
 [small views](../assets/reviews/firstlight/small.png), six real successor
-pairs, threshold and extreme cases, and [the first extension](../assets/reviews/firstlight/growth.png).
+pairs, threshold and extreme cases, and [the original transition to Nord](../assets/reviews/firstlight/growth.png).
+The replay explicitly retains the 1.1 comparison. See the [current
+extension](../assets/reviews/jadeweave/growth-1.jpg) for the public route.
 See [status](STATUS.md) for measurements and review limits. Only four
 synthetic examples ship in the repository. The production portrait contains
 no labels. Versioned renders and golden pixels supplement human review.

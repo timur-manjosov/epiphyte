@@ -1,0 +1,114 @@
+"""One disposable, ordered scene per grown portrait. No biological writes."""
+
+from __future__ import annotations
+
+import io
+import time
+from dataclasses import dataclass
+
+from PIL import Image
+
+import structure
+from jadeweave import SIZE, anatomy, foliage, leaves, material, organs, wood
+from jadeweave.anatomy import Arm, Layer
+from jadeweave.leaves import Blade
+from jadeweave.material import Colour
+from structure import Genome, Structure
+
+
+@dataclass(frozen=True, slots=True)
+class Crown:
+    """Optional reproductive organs sharing a living tip."""
+
+    flower: bool
+    fruit: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    """One primitive at a stable depth. A null shape denotes the basal closure."""
+
+    layer: Layer
+    node: int
+    slot: int
+    depth: float
+    shape: Arm | Blade | Crown | None
+
+    def key(self) -> tuple[int, bool, int, int]:
+        """Resolve near ties by role, birth order and organ slot."""
+        return round(self.depth * 4096), self.layer.body.passenger, self.node, self.slot
+
+
+def arrange(layers: list[Layer], water: float, pause: anatomy.Checkpoint = None) -> list[Mark]:
+    """Place limbs, then local organs at the depth of their supporting limb."""
+    marks = []
+    anchor = 0.0
+    for layer in layers:
+        body = layer.body
+        plant = body.plant
+        depths = {0: anchor}
+        marks.append(Mark(layer, 0, -2, anchor, None))
+        for arm in anatomy.branches(layer, anchor, pause):
+            marks.append(Mark(layer, arm.ids[1], -1, arm.depth, arm))
+            depths[arm.end] = arm.depth
+            if plant.epiphyte and plant.epiphyte.host_node_id in arm.ids[1:]:
+                anchor = arm.depth
+        if plant.epiphyte:
+            anchor += 0.26
+        for node in plant.active_tips:
+            depth = depths[node]
+            for k in range(leaves.count(body.genome, water)):
+                blade = leaves.blade(layer, node, k, water, depth)
+                marks.append(Mark(layer, node, k, blade.depth + 0.18, blade))
+            if not body.passenger:
+                top = Crown(leaves.flower(plant, water, node), leaves.fruit(plant, node))
+                if top.flower or top.fruit:
+                    marks.append(Mark(layer, node, len(leaves.FAN), depth + 0.46, top))
+    marks.sort(key=Mark.key)
+    return marks
+
+
+def paint(layers: list[Layer], marks: list[Mark], water: float, spread: float, bloom: Colour) -> Image.Image:
+    """Composite back to front and antialias once at the output boundary."""
+    image = material.backdrop()
+    wood.roots(image, layers[0], spread)
+    bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
+    dyes: dict[bool, list[bytes]] = {}
+    for mark in marks:
+        layer = mark.layer
+        role = layer.body.passenger
+        shape = mark.shape
+        if isinstance(shape, Arm):
+            wood.paint_arm(image, shape, bark[role], spread)
+        elif isinstance(shape, Blade):
+            if role not in dyes:
+                dyes[role] = foliage.membranes(layer.body.genome.bloom_hue, water, role)
+            foliage.paint_leaf(image, shape, dyes[role])
+        elif isinstance(shape, Crown):
+            if shape.flower:
+                organs.blossom(image, layer, mark.node, bloom)
+            if shape.fruit:
+                organs.head(image, layer, mark.node)
+        else:
+            wood.paint_base(image, layer, bark[role], spread)
+    return image.resize(SIZE, Image.Resampling.LANCZOS)
+
+
+def share_worker() -> None:
+    """Release the GIL briefly without reading time or changing global scheduling."""
+    time.sleep(0)
+
+
+def portrait(
+    plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
+) -> io.BytesIO:
+    """Return one lossless, rewound RGB portrait of a validated grown organism."""
+    water = max(0.0, min(1.0, moisture))
+    bodies = anatomy.analyse(plant, genome, share_worker)
+    layers = anatomy.project(bodies, water, wind, share_worker)
+    marks = arrange(layers, water, share_worker)
+    image = paint(layers, marks, water, structure.root_spread(voice), bloom)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", compress_level=2)
+    buffer.seek(0)
+    return buffer
