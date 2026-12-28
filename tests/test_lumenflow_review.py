@@ -126,3 +126,18 @@ def test_index_pairs_share_actual_body_and_display_inputs():
             == (int(row["pixels"]) == 0)
             == (float(row["moisture"]) <= 0.4)
         )
+
+
+def test_historical_review_never_labels_the_new_room_as_a_lumenflow_picture(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import lumenflow_review as review
+
+    book = review.Book(tmp_path, tmp_path, None)
+    case = review.jade.cases()[0]
+    frame = book.frame("first", case)
+    assert book.frames[-1]["renderer"] == "lumenflow/1"
+    with Image.open(GALLERY / "hero-first.png") as original:
+        assert frame.image == original.copy()
+    for name in ("filaments", "opal"):
+        book.frame(name, case, method=name)
+        assert book.frames[-1]["renderer"] == f"study/{name}-1"

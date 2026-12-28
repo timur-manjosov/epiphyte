@@ -25,7 +25,8 @@ known-first-party = [
 [tool.mypy]
 python_version = "3.11"
 files = [
-    "aureole",
+    "aureole", "scripts/aureole_baseline.py", "scripts/aureole_study.py",
+    "bench/aureole_cost.py", "bench/aureole_quarter.py",
     "jadeweave", "bench/jadeweave_delivery.py", "bench/jadeweave_cost.py",
     "scripts/jadeweave_study.py", "scripts/jadeweave_review.py",
     "scripts/lumenflow_review.py", "scripts/lumenflow_diagnostics.py",

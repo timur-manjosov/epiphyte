@@ -344,3 +344,19 @@ def test_confirmed_16_guild_rounds_skip_48_of_48_with_expired_evicted_or_empty_c
 
     asyncio.run(exercise())
     assert clearwater.verify(path, KEY) == (16, 0)
+
+
+def test_quarter_refresh_only_replaces_exposed_grown_bodies(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
+    import aureole_quarter
+
+    report = asyncio.run(aureole_quarter.measure(tmp_path))
+    assert report["firstlight"] == [1, 2, 3, 4]
+    assert report["rings"] == [16]
+    assert report["replaced"] == list(range(5, 16))
+    assert report["boundary"]["misses"] == report["boundary"]["uploads"] == 11
+    for label in ("same", "after"):
+        assert report[label]["skipped"] == 48
+        assert report[label]["misses"] == report[label]["uploads"] == report[label]["edits"] == 0
