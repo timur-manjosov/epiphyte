@@ -64,7 +64,7 @@ def frame(envelope: Envelope) -> Frame:
     # The halo follows the full crown. The reflecting pool follows the foot
     # more closely. Neither tracks the current extent of the aerial fibres.
     centre = (240 + 0.045 * dx, 238 + 0.038 * dy)
-    radius = 150 + 0.084 * (envelope.width + envelope.height) / 2
+    radius = 151 + 0.061 * (envelope.width + envelope.height) / 2
     return Frame(17, 2, centre, radius, 240 + 0.61 * dx, 508)
 
 

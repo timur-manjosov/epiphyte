@@ -1,0 +1,113 @@
+"""An inherited family of four polar contours, behind the actual body."""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from math import cos, sin, tau
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+from aureole.scene import Frame
+from firstlight import Identity
+from jadeweave import SIZE
+from jadeweave.anatomy import Point
+from jadeweave.material import Colour, mix
+
+# Fixed rays make corresponding chords nest as well as their endpoints.
+_SAMPLES = 384
+_RAYS = tuple((tau * i / _SAMPLES, cos(tau * i / _SAMPLES), sin(tau * i / _SAMPLES)) for i in range(_SAMPLES))
+_SAMPLE = 3
+_GAUGE = 176  # original Firstlight radius, in display pixels
+
+
+@dataclass(frozen=True, slots=True)
+class Signature:
+    """One primary trait per original allele. Angles in radians, depths in radii."""
+
+    lean: float
+    fourth: float
+    spiral: float
+    oval: float
+    third: float
+    angle: float
+    weight: float
+    gap: float
+    tint: float
+
+    def gold(self) -> Colour:
+        """Range from pale honey to cool champagne."""
+        return mix((250, 221, 163), (246, 232, 191), self.tint)
+
+    def contours(self) -> list[list[Point]]:
+        """Closed normalized outlines, from the broad inner stroke outwards."""
+        rings: list[list[Point]] = [[], [], [], []]
+        # Narrow families share proportionally less modulation so the strokes
+        # retain air at every azimuth. Even at minimum pitch the gap exceeds
+        # (4/176) * (1 - (0.009 + 0.8/176)/0.036) > 0.014 radii.
+        relief = min(1.0, self.gap / 0.036)
+        for a, x, y in _RAYS:
+            r = (
+                1
+                + self.lean * x
+                + self.oval * sin(2 * a + self.angle)
+                + 1.4 / _GAUGE * cos(4 * a + self.fourth)
+            )
+            gap = self.gap + relief * (
+                self.third * sin(3 * a + self.angle) + 0.8 / _GAUGE * cos(5 * a - self.angle + self.spiral)
+            )
+            for ring in rings:
+                ring.append((x * r, y * r))
+                r += gap
+        for ring in rings:
+            ring.append(ring[0])
+        return rings
+
+
+def signature(shape: Identity) -> Signature:
+    """Read the same nine projections as the closed seed, without hashing them."""
+    return Signature(
+        0.009 * shape.lean / 84,
+        2.8 * shape.hook / 130,
+        shape.spiral,
+        0.011 + 0.012 * (shape.height - 228) / 55,
+        0.003 + 0.006 * (shape.fullness - 0.55) / 0.256,
+        shape.angle,
+        1.60 + 0.46 * (shape.radius - 63) / 31.8,
+        shape.gap / _GAUGE,
+        shape.tint,
+    )
+
+
+def foil(frame: Frame, trait: Signature, seed: int) -> Image.Image:
+    """Lay the four strokes on a single supersampled mask with fine patina."""
+    w, h = SIZE
+    mask = Image.new("L", (w * _SAMPLE, h * _SAMPLE))
+    draw = ImageDraw.Draw(mask)
+    cx, cy = frame.centre
+    rng = random.Random(f"aureole:1:foil:{seed}")
+    flash = 0.19 * sin(rng.uniform(0, tau))
+    weights = (trait.weight, 0.75, 0.57, 0.4)
+    for i, ring in enumerate(trait.contours()):
+        phase = -0.9 * i - 0.45 * trait.angle + flash
+        last = None
+        for j, (x, y) in enumerate(ring):
+            point = ((cx + x * frame.radius) * _SAMPLE, (cy + y * frame.radius) * _SAMPLE)
+            if last is not None:
+                glint = (0.5 + 0.5 * cos(3 * tau * (j - 0.5) / _SAMPLES + phase)) ** 2
+                strength = (0.54 + 0.46 * glint) * (1 if not i else 0.77)
+                width = max(1, round(weights[i] * _SAMPLE * (0.68 + 0.48 * glint)))
+                draw.line((last, point), round(255 * strength), width=width)
+            last = point
+    grain = Image.frombytes("L", SIZE, rng.randbytes(w * h)).point(lambda i: 185 + 0.27 * i)
+    satin = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur(0.13))
+    return ImageChops.multiply(satin, grain)
+
+
+def paint(room: Image.Image, frame: Frame, trait: Signature, seed: int) -> None:
+    """Add two quiet shoulders of reflected room light and the foil itself."""
+    mask = foil(frame, trait, seed)
+    small = mask.reduce(4)
+    halo = small.filter(ImageFilter.BoxBlur(2.45)).point(lambda i: i * 1.60)
+    glow = ImageChops.add(small.point(lambda i: i * 0.35), halo).resize(SIZE, Image.Resampling.BILINEAR)
+    room.paste(trait.gold(), (0, 0, *SIZE), ImageChops.screen(mask, glow))
