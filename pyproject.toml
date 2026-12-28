@@ -19,12 +19,13 @@ select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
 # Flat layout: the top-level modules and the test helpers imported across tests.
 known-first-party = [
     "jadeweave", "ledger", "clearwater", "flow", "identity", "observation", "backup", "baseline", "bot", "firstlight", "history", "moisture", "presentation", "render", "storage", "structure", "voice",
-    "build_fixtures", "test_persistence",
+    "aureole", "build_fixtures", "test_persistence",
 ]
 
 [tool.mypy]
 python_version = "3.11"
 files = [
+    "aureole",
     "jadeweave", "bench/jadeweave_delivery.py", "bench/jadeweave_cost.py",
     "scripts/jadeweave_study.py", "scripts/jadeweave_review.py",
     "scripts/lumenflow_review.py", "scripts/lumenflow_diagnostics.py",

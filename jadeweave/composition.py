@@ -15,6 +15,7 @@ from jadeweave import SIZE, light
 from jadeweave.material import SAMPLE, Colour, mix, ramp
 
 Origin = tuple[int, int]
+Box = tuple[int, int, int, int]
 
 
 def _lamp(colour: Colour) -> bytes:
@@ -70,14 +71,14 @@ def _falloff() -> Image.Image:
 _WINDOW = _falloff()
 
 
-def scatter(visible: Image.Image) -> Image.Image:
+def scatter(visible: Image.Image, size: tuple[int, int] = SIZE) -> Image.Image:
     """A narrow penumbra and a slower falloff, both at bounded raster cost."""
     small = visible.reduce(SAMPLE * 2)
     near = small.filter(ImageFilter.GaussianBlur(1.16)).point(_NEAR)
     far = small.filter(ImageFilter.GaussianBlur(6.25)).point(_FAR)
     diffuse = ImageChops.screen(near, far)
     diffuse.paste((0, 0, 0), (0, 0, *diffuse.size), _WINDOW)
-    return diffuse.resize(SIZE, Image.Resampling.BILINEAR)
+    return diffuse.resize(size, Image.Resampling.BILINEAR)
 
 
 class Canvas:
@@ -103,3 +104,47 @@ class Canvas:
         lit = ImageChops.screen(self.surface, self.visible)
         direct = lit.resize(SIZE, Image.Resampling.LANCZOS)
         return ImageChops.screen(direct, scatter(self.visible))
+
+
+@dataclass(frozen=True, slots=True)
+class Transfer:
+    """The lit body on black and its per-channel extinction of the room."""
+
+    material: Image.Image
+    lit: Image.Image
+    extinction: Image.Image
+
+    def over(self, room: Image.Image) -> Image.Image:
+        """Add the transmitted background. The foreground already carries alpha."""
+        lit, extinction = self.lit, self.extinction
+        if room.size != lit.size:
+            lit = lit.resize(room.size, Image.Resampling.LANCZOS)
+            extinction = extinction.resize(room.size, Image.Resampling.LANCZOS)
+        return ImageChops.add(lit, ImageChops.multiply(room, ImageChops.invert(extinction)))
+
+
+class Plate(Canvas):
+    """Isolate a single exposure into premultiplied material, light and coverage."""
+
+    def __init__(self, size: tuple[int, int]) -> None:
+        super().__init__(Image.new("RGB", size))
+        self.coverage = Image.new("L", size)
+
+    def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
+        """Apply the patch alpha once to each of the three independent planes."""
+        super().deposit(patch, at, source)
+        x, y = at
+        self.coverage.paste(255, (x, y, x + patch.width, y + patch.height), patch)
+
+    def transfer(self, box: Box | None = None) -> Transfer:
+        """Factor Lumenflow's direct light before resampling or adding the room.
+
+        For material M, coverage A, visible emission V and background B,
+        screen(M + (1-A)B, V) = screen(M,V) + (1-A)(1-V)B, per channel.
+        The visible source has already been attenuated by all nearer surfaces.
+        """
+        material = self.surface.crop(box)
+        extinction = self.visible.crop(box)
+        lit = ImageChops.screen(material, extinction)
+        extinction.paste((255, 255, 255), (0, 0, *lit.size), self.coverage.crop(box))
+        return Transfer(material, lit, extinction)
