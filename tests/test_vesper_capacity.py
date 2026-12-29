@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -133,6 +134,41 @@ def test_shutdown_leaves_running_motion_counted_and_never_uses_its_result():
         assert await cache.try_animation(abandoned) is None
         async with cache.workers:
             assert not cache.workers.locked()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("cut", ["shutdown", "cancel"])
+def test_abandoned_motion_does_not_start_after_an_unrelated_executor_job(cut):
+    async def run():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        cache = flow.RenderCache()
+        release = threading.Event()
+        drawn = []
+        prior = loop.run_in_executor(None, release.wait, 10)
+        waiting = asyncio.create_task(cache.try_animation(lambda: drawn.append(True)))
+        try:
+            await until(lambda: cache.animating)
+            if cut == "shutdown":
+                cache.stop()
+            else:
+                waiting.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await waiting
+            # No early permit return, even while the executor is busy elsewhere.
+            async with cache.workers:
+                assert cache.animating and cache.workers.locked()
+        finally:
+            release.set()
+        assert await prior
+        if cut == "shutdown":
+            assert await waiting is None
+        await until(lambda: not cache.animating)
+        assert not drawn
+        async with cache.workers:
+            assert not cache.workers.locked()
+        assert await cache.try_animation(lambda: b"another") == (None if cache.closed else b"another")
 
     asyncio.run(run())
 

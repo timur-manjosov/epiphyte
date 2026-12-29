@@ -422,7 +422,7 @@ class _Window:
 
     moment: vesper.Moment
     verified: float
-    obsolete: asyncio.Future[None]
+    guard: flow.AnimationGuard
     appearance: _Appearance | None = None
 
 
@@ -2866,7 +2866,7 @@ class EpiphyteClient(discord.Client):
         if not moment.fresh(time.monotonic()):
             return False
         self._openings[guild] = _Window(
-            moment, previous.confirmed, asyncio.get_running_loop().create_future()
+            moment, previous.confirmed, flow.AnimationGuard((moment.start, moment.deadline), time.monotonic)
         )
         self._arm_return()
         return True
@@ -2886,7 +2886,7 @@ class EpiphyteClient(discord.Client):
         window = self._openings.pop(guild, None)
         if window:
             window.moment.discard()
-            window.obsolete.set_result(None)
+            window.guard.stop()
             self._arm_return()
 
     def _expire_openings(self) -> None:
@@ -2972,7 +2972,7 @@ class EpiphyteClient(discord.Client):
         if reading is None:
             return False
         clip = await self._cache.try_animation(
-            partial(_animate, reading, m.event.kind), obsolete=window.obsolete
+            partial(_animate, reading, m.event.kind), guard=window.guard
         )
         del reading
         if clip is None or not m.fresh(time.monotonic()):

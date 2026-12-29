@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
@@ -19,6 +20,48 @@ import ledger
 import structure as s
 import vesper
 from test_persistence import prime
+
+
+@pytest.mark.parametrize("cut", ["current", "deadline", "reconcile"])
+def test_the_executor_may_only_begin_a_current_movie(tmp_path, monkeypatch, cut):
+    async def run():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            movie = Mock(wraps=bot._animate)
+            monkeypatch.setattr(bot, "_animate", movie)
+            await client.advance_life(1, clock.wall)
+            # The offer has returned but the outbox cannot have run yet.
+            # Occupy the physical thread before the outbox submits its work.
+            release = threading.Event()
+            prior = loop.run_in_executor(None, release.wait, 10)
+            try:
+                await until(lambda: client._cache.animating)
+                assert client._openings[1].moment.stage is vesper.Stage.RENDERING
+                assert not movie.called
+                if cut == "deadline":
+                    # The time limit holds even before the loop fires its timer.
+                    clock.add(vesper.LIFETIME)
+                elif cut == "reconcile":
+                    client._request(1, reconcile=True)
+                    assert not client._openings
+            finally:
+                release.set()
+            assert await prior
+            await drained(client)
+            assert not client._cache.animating
+            if cut == "current":
+                movie.assert_called_once()
+                assert dest.names == ["plant.gif"]
+                clock.add(vesper.DISPLAY)
+                client._expire_openings()
+                await drained(client)
+            else:
+                movie.assert_not_called()
+            assert dest.names == (["plant.gif", "plant.png"] if cut == "current" else ["plant.png"])
+            confirm_png(client, clock, dest)
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("reason", ["water", "deadline", "removed", "new_body", "cancelled"])
