@@ -21,6 +21,7 @@ import io
 import re
 import sqlite3
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import discord
@@ -59,6 +60,27 @@ def _make_channel(channel_id: int = 100) -> MagicMock:
     channel.id = channel_id
     channel.mention = f"<#{channel_id}>"
     return channel
+
+
+def _echo_message(channel: MagicMock) -> AsyncMock:
+    """Model the edited message returned by discord.py, including a retained PNG."""
+    item = None
+
+    async def echo(*, embed, attachments=()):
+        nonlocal item
+        if attachments or item is None:
+            file = attachments[0] if attachments else channel.send.call_args.kwargs["file"]
+            item = SimpleNamespace(
+                filename=file.filename, description=file.description, content_type="image/png"
+            )
+        return SimpleNamespace(
+            id=channel.get_partial_message.call_args.args[0],
+            author=SimpleNamespace(id=99),
+            attachments=[item],
+            embeds=[embed.copy()],
+        )
+
+    return AsyncMock(side_effect=echo)
 
 
 def _make_guild(guild_id: int) -> MagicMock:
@@ -1917,7 +1939,8 @@ def test_a_day_of_forbidden_ticks_logs_one_warning_and_one_recovery(monkeypatch)
     assert len(warnings) == 1
     assert warnings[0][1] == 1
 
-    channel.get_partial_message.return_value.edit = AsyncMock()
+    client._connection.user = SimpleNamespace(id=99)
+    channel.get_partial_message.return_value.edit = _echo_message(channel)
     for _ in range(3):
         asyncio.run(client.refresh_channel_message(1))
     assert len(warnings) == 1
@@ -2040,7 +2063,8 @@ def test_firstlight_on_the_existing_message_and_private_snapshot(monkeypatch) ->
     state = dataclasses.replace(_make_state(message_id=500), moisture=0.75, last_update=now)
     client._states[1] = state
     channel = _make_channel()
-    edit = AsyncMock()
+    client._connection.user = SimpleNamespace(id=99)
+    edit = _echo_message(channel)
     channel.get_partial_message.return_value.edit = edit
     client._text_channel = AsyncMock(return_value=channel)
     asyncio.run(client.refresh_channel_message(1))

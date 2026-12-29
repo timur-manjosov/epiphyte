@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
-from test_bot import _forbidden, _make_interaction
+from test_bot import _echo_message, _forbidden, _make_interaction
 from test_clearwater import Time, client_at, message, visible_guild
 
 import bot
@@ -80,7 +80,7 @@ def test_single_flight_and_cancelled_waiter(monkeypatch):
 def channel():
     ch = MagicMock()
     ch.send = AsyncMock(return_value=NS(id=55))
-    ch.get_partial_message.return_value.edit = AsyncMock()
+    ch.get_partial_message.return_value.edit = _echo_message(ch)
     ch.get_partial_message.return_value.delete = AsyncMock()
     ch.fetch_message = AsyncMock()
     return ch
@@ -338,6 +338,8 @@ def test_failed_edit_and_restart_verification(delivery, tmp_path, monkeypatch):
         reopened._text_channel = AsyncMock(return_value=ch)
         reopened._connection.user = NS(id=99)
         ch.fetch_message.return_value = NS(
+            id=55,
+            embeds=[ch.send.call_args.kwargs["embed"].copy()],
             author=NS(id=99),
             attachments=[NS(filename="plant.png", description=ch.send.call_args.kwargs["file"].description)],
         )
@@ -345,12 +347,13 @@ def test_failed_edit_and_restart_verification(delivery, tmp_path, monkeypatch):
         await reopened._outbox.join()
         assert ch.fetch_message.await_count == 1 and reopened._cache.misses == 0
         edit = ch.get_partial_message.return_value.edit
+        echo = edit.side_effect
         edit.side_effect = OSError()
         await reopened.on_message(message())
         monkeypatch.setattr(flow, "paint", lambda *_: b"different")
         await reopened.refresh_channel_message(1)
         assert reopened._receipts[1].status == "editing"
-        edit.side_effect = None
+        edit.side_effect = echo
         await reopened.refresh_channel_message(1)
         assert reopened._receipts[1].status == "sent"
         await reopened._close_storage()

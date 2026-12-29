@@ -6,6 +6,7 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from test_bot import _make_interaction
@@ -37,6 +38,7 @@ def test_pre_firstlight_bodies_after_the_cumulative_upgrade_on_both_surfaces(tmp
     assert all(len(table) >= 4 for table in history)
     clock.add(300 * 86_400)  # October 2027, outside any exposed ring record
     client = client_at(path, clock, monkeypatch)
+    client._connection.user = SimpleNamespace(id=99)
     del client.refresh_channel_message
     monkeypatch.setattr(bot, "client", client)
     displays = {client.state(i).channel_id: channel() for i in original}

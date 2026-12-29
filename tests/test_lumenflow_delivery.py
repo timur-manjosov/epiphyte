@@ -77,6 +77,8 @@ def test_refreshes_the_image_key_once_and_uploads_only_changed_bytes(
     author = SimpleNamespace(id=99)
     description = presentation.alt_text(p, water)
     ch.fetch_message.return_value = SimpleNamespace(
+        id=55,
+        embeds=[bot.build_plant_embed(water, p)],
         author=author,
         attachments=[SimpleNamespace(filename=bot.PLANT_IMAGE_FILENAME, description=description)],
     )

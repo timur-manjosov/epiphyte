@@ -17,6 +17,7 @@ from test_vesper_delivery import drained, record, reopen, window
 import bot
 import flow
 import ledger
+import structure
 import vesper
 from test_persistence import prime
 from vesper import media
@@ -90,6 +91,39 @@ def test_cancel_after_display_cannot_lose_the_only_request_for_a_still(tmp_path,
             assert dest.names == ["plant.gif", "plant.png"]
             assert not dest.channel.send.called and not client._retries
             confirm_png(client, clock, dest)
+            assert record(client) == original_event
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("cut", ["reanchor", "child"])
+def test_a_failed_reanchor_or_cancelled_child_cannot_lose_the_only_return(tmp_path, monkeypatch, cut):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            original_event = record(client)
+            if cut == "reanchor":
+                client._text_channel.side_effect = [RuntimeError("channel lookup failed"), dest.channel]
+                with pytest.raises(RuntimeError, match="channel lookup"):
+                    await client.reanchor_channel_message(1)
+            else:
+                # The child was cancelled. No one asked to cancel the worker.
+                dest.edit.side_effect = asyncio.CancelledError()
+                clock.add(vesper.DISPLAY)
+                client._expire_openings()
+                await drained(client)
+                assert client._retries[1] == (clock.mono + 900, 1)
+                assert client._receipts[1].status == "editing"
+                assert dest.edit.await_count == 2
+                dest.edit.side_effect = dest.receive
+                clock.add(900)
+                client._retry_due()
+            await drained(client)
+            confirm_png(client, clock, dest)
+            assert dest.names == ["plant.gif", "plant.png"]
+            assert not client._retries and not dest.channel.send.called
             assert record(client) == original_event
 
     asyncio.run(run())
@@ -287,6 +321,212 @@ def test_backoff_after_failed_repair_then_permission_or_monotone_retry(tmp_path,
             assert dest.names == (["plant.png"] if cut == "delivery" else ["plant.gif", "plant.png"])
             assert not client._retries and client.state(1).channel_unreachable_since is None
             assert saved == archives(path) and not dest.channel.send.await_count
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "answer", ["unchanged", "wrong_link", "extra", "type", "alt", "author", "wrong_id", "none", "signed"]
+)
+def test_a_successful_call_without_a_confirmed_png_must_leave_the_edit_uncertain(
+    tmp_path, monkeypatch, answer
+):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            snapshot = record(client)
+            old = dest.remote.attachments[0]
+            old_panel = dest.remote.embeds[0]
+
+            async def answer_once(**kwargs):
+                assert kwargs["attachments"][0].filename == "plant.png"
+                if answer == "unchanged":
+                    return dest.remote
+                if answer == "none":
+                    return None
+                result = await dest.receive(**kwargs)
+                item = result.attachments[0]
+                panel = result.embeds[0]
+                if answer == "wrong_link":
+                    panel.set_image(url=old_panel.image.url)
+                if answer == "extra":
+                    result.attachments.append(old)
+                if answer == "type":
+                    item.content_type = "image/gif"
+                if answer == "alt":
+                    item.description = old.description
+                if answer == "author":
+                    return NS(**(vars(result) | {"author": NS(id=88)}))
+                if answer == "wrong_id":
+                    return NS(**(vars(result) | {"id": 789}))
+                if answer == "signed":
+                    panel.set_image(url=item.url.split("?")[0] + "?updated=1")
+                return result
+
+            dest.edit.side_effect = answer_once
+            clock.add(vesper.DISPLAY)
+            client._expire_openings()
+            await drained(client)
+            assert not client._openings and dest.edit.await_count == 2
+            if answer != "signed":
+                assert client._receipts[1] == client._storage.receipts()[1] == ledger.Receipt("editing")
+                assert client._retries[1] == (clock.mono + 900, 1)
+                await drained(client)
+                assert dest.edit.await_count == 2
+                dest.edit.side_effect = dest.receive
+                clock.add(900)
+                client._retry_due()
+                await drained(client)
+                assert dest.edit.await_count == 3
+            assert not client._retries and not dest.channel.send.called
+            assert dest.names.count("plant.gif") == 1
+            confirm_png(client, clock, dest)
+            assert record(client) == snapshot
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("cut", ["fetch", "paint", "lost_after_fetch", "superseded", "no_history"])
+def test_reconciliation_cannot_forget_a_stale_gif_on_a_recent_static_receipt(tmp_path, monkeypatch, cut):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            gif = dest.remote.attachments[0]
+            clock.add(vesper.DISPLAY)
+            await client.advance_life(1, clock.wall)
+            client._expire_openings()
+            await drained(client)
+            confirm_png(client, clock, dest)
+            state = record(client)
+            confirmed = client._receipts[1]
+            # A delayed remote change is visible despite the still recent receipt.
+            dest.remote.attachments = [gif]
+            render = client._render_bytes
+
+            async def supersede(*args, **kwargs):
+                current = client.state(1)
+                client._states[1] = replace(current, structure=replace(current.structure))
+                client._render_bytes = render
+                return await render(*args, **kwargs)
+
+            async def probe(*, embed):
+                # With no history permission the edit itself is the only evidence.
+                dest.remote.embeds = [embed.copy()]
+                return dest.remote
+
+            with monkeypatch.context() as m:
+                if cut == "fetch":
+                    m.setattr(dest.channel.fetch_message, "side_effect", OSError("no response"))
+                elif cut == "paint":
+                    m.setattr(client, "_render_bytes", Mock(side_effect=OSError("interrupted repair")))
+                elif cut == "superseded":
+                    m.setattr(client, "_render_bytes", supersede)
+                elif cut == "no_history":
+                    m.setattr(dest.channel.fetch_message, "side_effect", _forbidden())
+                    m.setattr(dest.edit, "side_effect", probe)
+                else:
+                    m.setattr(dest.edit, "side_effect", OSError("uncertain"))
+                client._request(1, reconcile=True)
+                await drained(client)
+                if cut != "superseded":
+                    assert client._retries[1] == (clock.mono + 900, 1)
+                    assert dest.remote.attachments == [gif]
+                else:
+                    assert dest.channel.fetch_message.await_count == 2
+            # No intervening observation. Even an identical image key must be
+            # repaired. A new picture from a different sample could hide the bug.
+            clock.mono += 900
+            current = flow.fingerprint(*client._drawing(client.state(1), clock.wall))
+            assert current == confirmed.image
+            client._retry_due()
+            await drained(client)
+            assert dest.names == ["plant.gif", "plant.png", "plant.png"]
+            assert not client._retries and not dest.channel.send.called
+            confirm_png(client, clock, dest)
+            assert state == record(client)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_annual_fields_are_verified_on_a_png_replacement(tmp_path, monkeypatch, changed):
+    async def run():
+        async with window(tmp_path, monkeypatch, steps=335) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            monkeypatch.setattr(client, "_cross_section", lambda *_: (structure.Ring(2025, 0.6, True),))
+
+            async def echo(**kwargs):
+                posted = await dest.receive(**kwargs)
+                panel = posted.embeds[0]
+                assert panel.fields
+                if changed:
+                    panel.remove_field(0)
+                return posted
+
+            dest.edit.side_effect = echo
+            await client.refresh_channel_message(1)
+            assert dest.names == ["plant.gif", "plant.png"]
+            assert dest.edit.await_args.kwargs["embed"].fields
+            if changed:
+                assert client._receipts[1] == client._storage.receipts()[1] == ledger.Receipt("editing")
+                assert client._retries[1] == (clock.mono + 900, 1)
+                dest.edit.side_effect = dest.receive
+                clock.add(900)
+                client._retry_due()
+                await drained(client)
+            confirm_png(client, clock, dest)
+            assert dest.names.count("plant.gif") == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("answer", ["gif", "missing", "extra", "text", "no_history", "proxy"])
+def test_reconciliation_can_fix_a_gif_reference_while_keeping_a_good_png(tmp_path, monkeypatch, answer):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            wrong = dest.remote.embeds[0]
+            assert wrong.image.url == "attachment://plant.gif"
+            clock.add(vesper.DISPLAY)
+            await client.advance_life(1, clock.wall)
+            client._expire_openings()
+            await drained(client)
+            confirm_png(client, clock, dest)
+            right = dest.remote.embeds[0].copy()
+            png = dest.remote.attachments[0]
+            if answer == "gif":
+                dest.remote.embeds = [wrong]
+            if answer == "missing":
+                dest.remote.embeds = []
+            if answer == "extra":
+                dest.remote.embeds.append(wrong)
+            if answer == "text":
+                dest.remote.embeds[0].title = "Something else."
+            if answer == "no_history":
+                dest.channel.fetch_message.side_effect = _forbidden()
+            if answer == "proxy":
+                dest.remote.embeds[0].set_image(url=png.proxy_url + "?refreshed=1")
+
+            async def probe(*, embed):
+                assert embed.to_dict() == right.to_dict()
+                dest.remote.embeds = [embed.copy()]
+                return dest.remote
+
+            client._cache = flow.RenderCache()
+            dest.edit.reset_mock()
+            dest.edit.side_effect = probe
+            client._request(1, reconcile=True)
+            await drained(client)
+            assert dest.edit.await_count == int(answer != "proxy")
+            assert dest.remote.attachments == [png] and dest.names == ["plant.gif", "plant.png"]
+            assert not client._cache.misses and not client._retries
+            confirm_png(client, clock, dest)
 
     asyncio.run(run())
 

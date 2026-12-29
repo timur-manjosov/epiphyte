@@ -451,6 +451,52 @@ def _attached(message: discord.Message, filename: str, mime: str, alt: bytes | N
     )
 
 
+def _matches_panel(reply: discord.Message, expected: discord.Embed) -> bool:
+    """Compare the public words and the reference to the one checked attachment."""
+    if len(reply.embeds) != 1:
+        return False
+    panel = reply.embeds[0]
+    if (
+        panel.title != expected.title
+        or panel.description != expected.description
+        or panel.colour != expected.colour
+        or panel.footer.text != expected.footer.text
+        or [(f.name, f.value, f.inline) for f in panel.fields]
+        != [(f.name, f.value, f.inline) for f in expected.fields]
+    ):
+        return False
+    url = panel.image.url
+    if url == expected.image.url:
+        return True
+    # Discord can expand the URI to a signed CDN link. Only the query
+    # may change. A different attachment can have exactly the same name.
+    if not url or not url.startswith("https://"):
+        return False
+    item = reply.attachments[0]
+    path = url.partition("?")[0]
+    return any(path == link.partition("?")[0] for link in (item.url, item.proxy_url))
+
+
+def _confirmed_edit(
+    reply: discord.Message | None,
+    message: int,
+    author: discord.ClientUser | None,
+    embed: discord.Embed,
+    filename: str,
+    mime: str,
+    alt: bytes | None,
+) -> bool:
+    """Require the same confirmation on the way back to stillness as on entry."""
+    return (
+        reply is not None
+        and reply.id == message
+        and author is not None
+        and reply.author.id == author.id
+        and _attached(reply, filename, mime, alt)
+        and _matches_panel(reply, embed)
+    )
+
+
 def _can_attach(channel: discord.TextChannel) -> bool:
     """Stay on the ordinary recovery path when local permissions are in doubt."""
     me = channel.guild.me
@@ -486,30 +532,6 @@ class _Opening(NamedTuple):
 
     def file(self, valid: Callable[[], bool]) -> discord.File:
         return _Once(self.data, self.description, valid)
-
-    def matches(self, reply: discord.Message) -> bool:
-        """Check the returned panel against its single confirmed attachment."""
-        if len(reply.embeds) != 1:
-            return False
-        panel = reply.embeds[0]
-        if (
-            panel.title != self.embed.title
-            or panel.description != self.embed.description
-            or panel.colour != self.embed.colour
-            or panel.footer.text != self.embed.footer.text
-            or panel.fields
-        ):
-            return False
-        url = panel.image.url
-        if url == self.embed.image.url:
-            return True
-        # Discord can expand the URI to a signed CDN link. Only the query
-        # may change. A different attachment can have exactly the same name.
-        if not url or not url.startswith("https://"):
-            return False
-        item = reply.attachments[0]
-        path = url.partition("?")[0]
-        return any(path == link.partition("?")[0] for link in (item.url, item.proxy_url))
 
     def receipt(self, wall: float) -> ledger.Receipt:
         return ledger.Receipt(
@@ -2968,11 +2990,9 @@ class EpiphyteClient(discord.Client):
             ack = time.monotonic()
             receipt = clip.receipt(time.time())
             if (
-                reply.id != m.message
-                or self.user is None
-                or reply.author.id != self.user.id
-                or not _attached(reply, media.FILENAME, media.MIME, receipt.alt)
-                or not clip.matches(reply)
+                not _confirmed_edit(
+                    reply, m.message, self.user, clip.embed, media.FILENAME, media.MIME, receipt.alt
+                )
                 or self._still_current(window) is None
                 or not m.confirm(ack)
             ):
@@ -3036,9 +3056,12 @@ class EpiphyteClient(discord.Client):
                 # The timer may already have handed off its only PNG request.
                 # Retain the dirty bit on external cancellation of the worker.
                 task = asyncio.current_task()
-                if task and task.cancelling() and guild in self._boundaries and not self._cache.closed:
-                    self._request(guild)
-                raise
+                if task and task.cancelling():
+                    if guild in self._boundaries and not self._cache.closed:
+                        self._request(guild)
+                    raise
+                # The awaited operation was cancelled independently.
+                self._backoff(guild)
         except Exception as error:  # noqa: BLE001 — isolate one destination
             self._backoff(guild)
             _log.warning("Delivery deferred in guild %s (%s).", guild, type(error).__name__)
@@ -3107,16 +3130,18 @@ class EpiphyteClient(discord.Client):
                 ):
                     return
                 self._discard_opening(guild)
+            # Consume only the reconciliation requested before this attempt.
+            # Another request may arrive during any of the awaits below.
+            verify = guild in self._verify
+            self._verify.discard(guild)
+            complete = False
             try:
                 channel = await self._text_channel(state.channel_id)
                 if channel is None:
                     await self._failed(state, unreachable=True)
                     return
-                await self._send_current(guild, channel, reanchor)
-            except asyncio.CancelledError:
-                if window:  # an interrupted reanchor also consumed the return timer
-                    self._request(guild)
-                raise
+                await self._send_current(guild, channel, reanchor, verify)
+                complete = True
             except discord.Forbidden:
                 latest = self._states[guild]
                 if self._receipts.get(guild) == ledger.Receipt("creating"):
@@ -3129,6 +3154,12 @@ class EpiphyteClient(discord.Client):
                     await self._route(latest, ledger.Receipt("failed"))
                 self._backoff(guild)
                 _log.warning("Discord delivery deferred for guild %s (%s).", guild, type(exc).__name__)
+            finally:
+                if not complete:
+                    if verify:
+                        self._verify.add(guild)
+                    if window:  # A failed reanchor also consumed the return timer.
+                        self._request(guild)
 
     async def _find_post(self, channel: discord.TextChannel) -> int | None:
         if self.user is None:
@@ -3142,11 +3173,11 @@ class EpiphyteClient(discord.Client):
         ]
         return found[0] if len(found) == 1 else None
 
-    async def _send_current(self, guild: int, channel: discord.TextChannel, reanchor: bool) -> None:
+    async def _send_current(
+        self, guild: int, channel: discord.TextChannel, reanchor: bool, verify: bool
+    ) -> None:
         state = self._states[guild]
         previous = self._receipts.get(guild, ledger.Receipt("missing"))
-        verify = guild in self._verify
-        self._verify.discard(guild)
         if previous.status == "creating":
             try:
                 found = await self._find_post(channel)
@@ -3171,6 +3202,7 @@ class EpiphyteClient(discord.Client):
             previous = ledger.Receipt("missing")
             await self._route(state, previous)
         now = time.time()
+        checked: discord.Message | None = None
         force_edit = False
         if (
             state.message_id
@@ -3179,14 +3211,13 @@ class EpiphyteClient(discord.Client):
         ):
             try:
                 actual = await channel.fetch_message(state.message_id)
-                if self.user is None or actual.author.id != self.user.id:
+                if actual.id != state.message_id or self.user is None or actual.author.id != self.user.id:
                     await self._failed(state, unreachable=True)
                     return
                 if not _attached(actual, PLANT_IMAGE_FILENAME, "image/png", previous.alt):
                     previous = ledger.Receipt("editing")
                 else:
-                    previous = replace(previous, confirmed=now)
-                    await self._route(state, previous)
+                    checked = actual
             except discord.NotFound:
                 state = replace(state, message_id=None)
                 previous = ledger.Receipt("missing")
@@ -3198,6 +3229,8 @@ class EpiphyteClient(discord.Client):
         now = time.time()
         drawing = self._drawing(state, now)
         image, embed, description = await asyncio.to_thread(_describe, drawing)
+        if checked is not None and not _matches_panel(checked, embed):
+            force_edit = True
         alt = flow.digest(description)
         panel = _panel(embed, PLANT_IMAGE_FILENAME)
         confirmed = previous.status == "sent" and state.message_id is not None
@@ -3213,7 +3246,7 @@ class EpiphyteClient(discord.Client):
             or latest.moisture != state.moisture
             or self._shut_down
         ):
-            self._request(guild)
+            self._request(guild, reconcile=verify)
             return
         same = confirmed and content == previous.content and alt == previous.alt
         receipt = ledger.Receipt("sent", image, content, panel, alt, now)
@@ -3222,20 +3255,25 @@ class EpiphyteClient(discord.Client):
             try:
                 partial = channel.get_partial_message(state.message_id)
                 if same:
-                    await partial.edit(embed=embed)
+                    reply = await partial.edit(embed=embed)
                 else:
                     assert png is not None
-                    await partial.edit(
+                    reply = await partial.edit(
                         embed=embed,
                         attachments=[_plant_file(png, description)],
                     )
+                if not _confirmed_edit(
+                    reply, state.message_id, self.user, embed, PLANT_IMAGE_FILENAME, "image/png", alt
+                ):
+                    raise OSError("Unconfirmed portrait replacement")
             except discord.NotFound:
                 state = replace(state, message_id=None)
                 await self._route(state, ledger.Receipt("missing"))
         elif same and not force_edit:
             self._retries.pop(guild, None)
-            if image != previous.image:
-                await self._route(state, replace(previous, image=image))
+            if checked is not None or image != previous.image:
+                stamp = now if checked is not None else previous.confirmed
+                await self._route(state, replace(previous, image=image, confirmed=stamp))
             return
         if state.message_id is None:
             if png is None:

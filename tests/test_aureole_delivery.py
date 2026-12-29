@@ -186,6 +186,8 @@ def endpoint(client, plant, water):
     author = SimpleNamespace(id=99)
     description = presentation.alt_text(plant, water)
     ch.fetch_message.return_value = SimpleNamespace(
+        id=55,
+        embeds=[bot.build_plant_embed(water, plant)],
         author=author,
         attachments=[SimpleNamespace(filename=bot.PLANT_IMAGE_FILENAME, description=description)],
     )

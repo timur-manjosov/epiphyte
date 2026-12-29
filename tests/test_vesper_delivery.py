@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import threading
 from contextlib import asynccontextmanager, closing
+from copy import deepcopy
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -34,7 +35,12 @@ class Destination:
     def names(self):
         return [f.filename for f in self.seen]
 
-    async def receive(self, *, embed, attachments):
+    async def receive(self, *, embed, attachments=None):
+        # A real response has its own fields, even when keeping the old file.
+        self.remote.embeds = [deepcopy(embed)]
+        if attachments is None:
+            assert len(self.remote.attachments) == 1
+            return self.remote
         (file,) = attachments
         assert file.uri == embed.image.url
         file.reset(seek=0)
@@ -47,7 +53,6 @@ class Destination:
             proxy_url=f"https://example.invalid/proxy/fixture/{file.filename}",
         )
         self.remote.attachments = [item]
-        self.remote.embeds = [embed.copy()]
         return self.remote
 
 

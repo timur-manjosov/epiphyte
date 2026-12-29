@@ -181,11 +181,9 @@ def test_sixteen_routes_avoid_48_paints_and_uploads_even_after_motion_and_restar
             assert original.panel != prior.panel
             await client._route(client.state(3), prior)
             client._cache = flow.RenderCache()
-            d.edit.side_effect = None
             await client.refresh_channel_message(3)
             assert set(d.edit.await_args.kwargs) == {"embed"} and not client._cache.misses
             assert client._receipts[3] == original
-            d.edit.side_effect = d.receive
             for _ in range(2):
                 clock.add(3600)
                 prime(client, 3, clock.wall)
