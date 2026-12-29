@@ -4,12 +4,16 @@ import asyncio
 import hashlib
 import io
 import json
+from contextlib import asynccontextmanager
+from email import policy
+from email.parser import BytesParser
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 from PIL import Image
+from test_vesper_delivery import drained, record, window
 
 import bot
 import flow
@@ -109,3 +113,84 @@ def test_discord_transport_cannot_retry_a_gif_or_start_it_after_a_rate_limit_wai
 
     asyncio.run(dispatch(False))
     asyncio.run(dispatch(True))
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path, monkeypatch, stale):
+    """Only the service is synthetic. Parse the actual bytes, then let discord.py parse the reply."""
+    sent = []
+
+    @asynccontextmanager
+    async def request(method, url, *, data, **kwargs):
+        assert method == "PATCH" and url.endswith("/channels/100/messages/55")
+        writer = data()
+        raw = bytearray(f"Content-Type: {writer.content_type}\r\n\r\n".encode())
+        await writer.write(SimpleNamespace(write=AsyncMock(side_effect=raw.extend)))
+        parts = BytesParser(policy=policy.default).parsebytes(bytes(raw))
+        meta, part = parts.iter_parts()
+        assert meta.get_param("name", header="content-disposition") == "payload_json"
+        assert part.get_param("name", header="content-disposition") == "files[0]"
+        assert part.get_content_type() == "application/octet-stream"
+        payload = json.loads(meta.get_payload(decode=True))
+        assert "content" not in payload and "components" not in payload
+        (item,) = payload["attachments"]
+        assert item["id"] == 0 and item["description"]
+        (panel,) = payload["embeds"]
+        name = part.get_filename()
+        assert item["filename"] == name and panel["image"]["url"] == f"attachment://{name}"
+        binary = part.get_payload(decode=True)
+        with Image.open(io.BytesIO(binary)) as image:
+            mime = image.get_format_mimetype()
+            width, height = image.size
+        assert mime == {"plant.gif": "image/gif", "plant.png": "image/png"}[name]
+        sent.append((name, hashlib.sha256(binary).digest()))
+        assert bool(panel.get("fields")) == (name == "plant.png")
+        link = f"https://example.invalid/attachments/100/{len(sent)}/{name}"
+        item.update(
+            id=str(len(sent)),
+            size=len(binary),
+            url=link + "?original",
+            proxy_url=link.replace("/attachments/", "/proxy/"),
+            content_type=mime,
+        )
+        if stale and len(sent) == 2:
+            link = link.replace("/100/2/", "/100/999/")
+        panel["image"] = dict(url=link + "?renewed", width=width, height=height)
+        payload.update(
+            id="55",
+            type=0,
+            content="",
+            author=dict(id="99", username="test", discriminator="0", avatar=None, bot=True),
+        )
+        yield SimpleNamespace(
+            status=200,
+            headers={"content-type": "application/json"},
+            text=AsyncMock(return_value=json.dumps(payload)),
+        )
+
+    async def run():
+        async with window(tmp_path, monkeypatch, steps=335) as (client, clock, dest, _):
+            http = discord.http.HTTPClient(asyncio.get_running_loop())
+            http._global_over = asyncio.Event()
+            http._global_over.set()
+            http._HTTPClient__session = SimpleNamespace(request=request)
+            monkeypatch.setattr(client._connection, "http", http)
+            channel = client.get_partial_messageable(100)
+            dest.channel.get_partial_message.side_effect = channel.get_partial_message
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert len(sent) == 1 and sent[0] == ("plant.gif", client._receipts[1].content)
+            life = record(client)
+            monkeypatch.setattr(client, "_cross_section", lambda *_: (s.Ring(2025, 0.6, True),))
+            await client.refresh_channel_message(1)
+            if stale:
+                assert client._storage.receipts()[1].status == "editing"
+                clock.add(900)
+                client._retry_due()
+                await drained(client)
+            assert [name for name, _ in sent] == ["plant.gif", "plant.png"] + ["plant.png"] * stale
+            assert client._storage.receipts()[1].content == sent[-1][1]
+            assert not client._openings and not client._retries and not dest.channel.send.called
+            assert record(client) == life
+
+    asyncio.run(run())
