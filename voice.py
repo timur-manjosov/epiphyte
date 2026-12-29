@@ -133,9 +133,9 @@ class Chapter(Enum):
 
 #: Upper bound (exclusive) in nodes for each chapter, in order. The last chapter
 #: is open-ended. The two highest bounds are deliberately the same numbers the
-#: milestones use (``BLOOM_MIN_NODES``, ``EPIPHYTE_MIN_NODES``), so the plant
-#: starts speaking as a mature body exactly when it becomes able to flower, and
-#: as an ancient one exactly when it becomes able to carry an epiphyte.
+#: milestones use (``BLOOM_MIN_NODES``, ``EPIPHYTE_MIN_NODES``). The voices of
+#: old and ancient wood start at these sizes. Neither a flower nor a guest
+#: follows from size alone.
 _CHAPTER_BOUNDS: tuple[tuple[int, Chapter], ...] = (
     (8, Chapter.SEEDLING),
     (40, Chapter.SPROUT),
@@ -345,7 +345,7 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "Light rests on my skin.",
         "There is a great deal of light above me still.",
         "I feel the light along the very edge of me.",
-        "There is a great deal of light to either side of me.",
+        "I hardly interrupt the light that falls around me.",
         # Water
         "I hang above the water.",
         "My reflection is a small thing.",
@@ -396,7 +396,7 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "There is water to spare in me.",
         "I am full of water.",
         "Water fills me to the edges.",
-        "I hold more water today than I can use.",
+        "I carry so much water that I feel heavy with it.",
         "The water sits deep in me, right out to the edges.",
         "I can feel how much water I am carrying.",
         # Quiet
@@ -412,14 +412,14 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "I have enough under this light.",
         "I feel at ease in the light.",
         "I rest easily in this glow.",
-        "I have enough water to rest easily in the light.",
+        "I rest in the light with enough water in me.",
         "There is an even light on me and enough water within.",
-        "The light falls gently on me, and I have enough.",
+        "The light is gentle, and I have enough to drink.",
         # Water
         "I am neither thirsty nor full.",
         "The water sits well in me.",
         "I have the water I need.",
-        "The water sits well in me today, neither deep nor shallow.",
+        "I carry a comfortable weight of water in me today.",
         "I have enough water to let it move at its own pace.",
         "I know how it feels to carry just enough water.",
         # Quiet
@@ -435,7 +435,7 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "I feel thirsty in the light.",
         "My dry skin catches the light.",
         "I feel the bright edge of thirst.",
-        "My edges feel a little dry where the light falls.",
+        "My skin feels a little dry on the side facing the light.",
         "I notice my thirst most where the light touches me.",
         "A little dryness shows in the way I catch the light.",
         # Water
@@ -458,13 +458,13 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "I feel thin in this light.",
         "The light finds me dry and brittle.",
         "I stand dry in a pale glow.",
-        "I have little water left to soften the light on me.",
+        "There is a brittle sheen where the light falls on me.",
         "My skin feels thin wherever the light rests on it.",
         "I feel dry even on the side away from the light.",
         # Water
         "My water runs very low.",
         "I am down to a trickle.",
-        "I hold a last few drops of water.",
+        "A few drops of water remain inside me.",
         "I can feel the last little pool of water inside me.",
         "There is very little water left to move through me.",
         "I feel the small measure of water still inside me.",
@@ -472,7 +472,7 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "I am withered and very still.",
         "I hold my thirst in silence.",
         "I am dry enough to fall quiet.",
-        "So little water moves in me that I feel almost still.",
+        "The last drops of water move so quietly through me.",
         "I feel the dryness most keenly when I am still.",
         "A deep quiet settles in me when I have so little water.",
     ),
@@ -512,7 +512,7 @@ _MOODS: dict[Mood, tuple[str, ...]] = {
         "The water holds my finished shape.",
         "My wood lies still above the pool.",
         "The water goes on holding the shape I had in life.",
-        "I have stopped growing above the water that reflects me.",
+        "My growth ended here, with the water still beneath me.",
         "My reflection reaches the water just as it did in life.",
         # Quiet
         "I have gone still.",
@@ -549,7 +549,7 @@ _CHAPTERS: dict[Chapter, tuple[str, ...]] = {
         "I am young and already complicated.",
         "My outline has begun to take shape.",
         "My stem has some length to it.",
-        "I have started to have a shape rather than only a direction.",
+        "The line of my stem is easy to follow now.",
         "My stem has grown long enough to show its turns.",
         "My young body has taken on a shape of its own.",
         # Time
@@ -572,7 +572,7 @@ _CHAPTERS: dict[Chapter, tuple[str, ...]] = {
         "My early days are in the grain.",
         "I have been here a while.",
         "My shape has taken time.",
-        "I can follow the course of my growth quite a way now.",
+        "A good stretch of time has settled into my grain.",
         "My oldest wood has had some time to settle in.",
         "It took me a while to take up this much room.",
     ),
@@ -613,7 +613,7 @@ _CHAPTERS: dict[Chapter, tuple[str, ...]] = {
         "I have become a place.",
         "There is room in my wood.",
         "My grain runs a long way.",
-        "I have stopped being an event and become a place.",
+        "I am as much a place as a plant now.",
         "Another body could fit between the folds of my wood.",
         "Even the small turns in my grain take a while to trace.",
         # Time
@@ -636,15 +636,15 @@ _BLOOM_MODEST: tuple[str, ...] = (
     "🌸 I have just a faint touch of colour at my edges.",
     "🌸 My season of colour is gentle.",
     "🌸 I hold a little colour for now.",
-    "🌸 This season I have just a little colour to hold.",
-    "🌸 I have a little colour to spend on this brief season.",
+    "🌸 This season brings me a gentle touch of colour.",
+    "🌸 For a brief time I wear a hint of colour.",
 )
 
 _BLOOM_VIVID: tuple[str, ...] = (
     "🌸 My colour runs deep.",
     "🌸 I hold a strong, clear colour.",
     "🌸 The colour I carry has a bright heart to it.",
-    "🌸 There is a bright warmth to the colour I hold.",
+    "🌸 My colour has a glow that spills beyond its edges.",
     "🌸 My season of colour is vivid.",
     "🌸 I wear a bright colour for now.",
     "🌸 For a little while I have colour to spare.",
@@ -658,15 +658,15 @@ _SEEDED: tuple[str, ...] = (
     "🌰 A little of my shape has gone into the seed I made.",
     "🌰 I flowered long enough to set seed.",
     "🌰 My time in flower left seed behind.",
-    "🌰 I remember how long it took me to set seed.",
-    "🌰 I spent enough time in flower to have set seed.",
+    "🌰 The day I first set seed belongs to my story.",
+    "🌰 My days in flower gave me time to set seed.",
 )
 
 _HOSTING: tuple[str, ...] = (
     "🌿 I carry another plant.",
     "🌿 My wood holds a smaller body.",
     "🌿 There is another plant on a limb of mine.",
-    "🌿 Some of my wood is ground for a smaller plant.",
+    "🌿 My wood is home to a second, smaller plant.",
     "🌿 Another plant has settled on me.",
     "🌿 I have become a host.",
     "🌿 A smaller plant found a place on my older wood.",

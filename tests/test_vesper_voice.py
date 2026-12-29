@@ -146,6 +146,19 @@ def test_every_family_is_disjoint_compact_first_person_and_one_complete_breath()
                 assert 3 <= words <= 8, line
 
 
+def test_siblings_in_one_spoken_family_are_more_than_the_same_opening_with_new_endings():
+    import re
+
+    for pool, category, groups in families():
+        if category == "title":
+            continue
+        width = len(pool) // groups
+        for start in range(0, len(pool), width):
+            siblings = pool[start : start + width]
+            leads = [re.findall(r"[a-z']+", line.lower())[:4] for line in siblings]
+            assert len(set(map(tuple, leads))) == width, siblings
+
+
 def test_every_corner_and_interior_profile_can_only_pick_from_its_own_subfamily():
     from voice import Chapter, Mood, VoiceState
 
@@ -444,3 +457,21 @@ sys.stdout.buffer.write('\\n'.join(out[i] for i in sorted(out)).encode("utf-8"))
     assert result.count(voice.VERSION) == 4
     for mark in ("🌱", "🌿", "🌸", "🌰", "🌳"):
         assert mark in result
+
+
+def test_annual_retrospective_and_new_seed_note_agree_on_who_keeps_the_memory():
+    import presentation
+
+    seed = 0x2300_03A0_0ADB_004D
+    n = s.RING_MIN_TICKS
+    p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, n + 1)
+    assert s.has_seeded(p) and s.dead_node_count(p) == 0
+    rings = s.rings([s.YearRecord(2040, n, float(n), 0), s.YearRecord(2041, 1, 1.0, 0)], 2041)
+    assert len(rings) == 1
+    ordinary = presentation.compose(p, 1.0, 3600)
+    yearly = presentation.compose(p, 1.0, 3600, rings)
+    assert yearly.event is presentation.LifeEvent.RINGS
+    history, extras = yearly.body.split("\n\n")
+    assert history == voice.ring_passage(seed, 1) and "I keep no memory" in history
+    assert "🌰" in extras and ordinary.body.endswith(extras)
+    assert "I remember" not in extras
