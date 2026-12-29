@@ -188,6 +188,29 @@ def test_every_corner_and_interior_profile_can_only_pick_from_its_own_subfamily(
         voice._family(voice._GERMINATION, profile, "unknown")
 
 
+def test_one_genome_read_per_utterance_and_no_cache_across_states(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock, call
+
+    def say(state):
+        return voice.title(state), voice.passage(state), voice.milestone_lines(state)
+
+    seed = 42
+    other = (1 << 63) - 1
+    state = voice.VoiceState(seed, voice.Mood.LUSH, voice.Chapter.ANCIENT, 2, True, True, True, False)
+    original = asdict(state)
+    control = say(replace(state, seed=other))
+    read = Mock(wraps=voice.signature)
+    monkeypatch.setattr(voice, "signature", read)
+    first = say(state)
+    assert first != control and len(first[2]) == 3
+    read.assert_called_once_with(seed)
+    assert asdict(state) == original and state == replace(state)
+    assert say(replace(state, seed=other)) == control
+    assert say(replace(state)) == first
+    assert read.call_args_list == [call(seed), call(other), call(seed)]
+
+
 def test_a_branch_can_add_variants_without_perturbing_any_other_domain(monkeypatch):
     from voice import Chapter, Mood, VoiceState
 

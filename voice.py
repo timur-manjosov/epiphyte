@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from enum import Enum, IntEnum
+from functools import cached_property
 
 import moisture
 import structure
@@ -170,6 +171,15 @@ class VoiceState:
     #: whole duration — never flips mid-bloom, so it costs no tick-stability
     #: exception of its own.
     vivid_bloom: bool
+
+    @cached_property
+    def _traits(self) -> Signature:
+        """Share three derived values only within this transient reading.
+
+        Headings, passage and milestones can use the same signature. Plain
+        factual readings never need it. It adds no field to the state key.
+        """
+        return signature(self.seed)
 
 
 def read_state(plant: structure.Structure, moisture_value: float) -> VoiceState:
@@ -796,7 +806,7 @@ def _family(pool: tuple[str, ...], traits: Signature, category: str) -> tuple[st
 
 def _pick(pool: tuple[str, ...], state: VoiceState, category: str) -> str:
     """The individual choice can vary only inside the inherited family."""
-    options = _family(pool, signature(state.seed), category)
+    options = _family(pool, state._traits, category)
     return options[_index(state, category, len(options))]
 
 
