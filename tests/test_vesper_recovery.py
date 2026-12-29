@@ -298,3 +298,33 @@ def test_no_trusted_target_or_aborted_input_handoff_stays_static(tmp_path, monke
             assert dest.names == (["plant.png"] if reason in ("aborted", "too_old") else [])
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", ["member_gone", "no_files", "lost_after_preflight"])
+def test_known_loss_of_permissions_never_starts_an_animation_upload(tmp_path, monkeypatch, reason):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            dest.channel.guild.me = None if reason == "member_gone" else NS(id=99)
+            permissions = discord.Permissions.all()
+            permissions.attach_files = reason != "no_files"
+            dest.channel.permissions_for.return_value = permissions
+            store = client._guild_storage(1)
+            route = store.route
+
+            def write(state, receipt):
+                route(state, receipt)
+                if reason == "lost_after_preflight" and receipt.status == "editing":
+                    permissions.embed_links = False
+
+            monkeypatch.setattr(store, "route", write)
+            dest.edit.side_effect = _forbidden()
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert [call.kwargs["attachments"][0].filename for call in dest.edit.await_args_list] == [
+                "plant.png"
+            ]
+            assert client._receipts[1].status == "failed"
+            assert client.state(1).structure.step_count == 1
+            assert not client._openings and 1 in client._retries
+
+    asyncio.run(run())

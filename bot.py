@@ -449,6 +449,12 @@ def _attached(message: discord.Message, filename: str, mime: str, alt: bytes | N
     )
 
 
+def _can_attach(channel: discord.TextChannel) -> bool:
+    """Stay on the ordinary recovery path when local permissions are in doubt."""
+    me = channel.guild.me
+    return me is not None and not missing_permissions(channel.permissions_for(me))
+
+
 def _panel(embed: discord.Embed, filename: str) -> bytes:
     return flow.digest(("panel/v1", embed.to_dict(), filename))
 
@@ -2871,6 +2877,7 @@ class EpiphyteClient(discord.Client):
             channel = await self._text_channel(m.channel)
             if (
                 channel is None
+                or not _can_attach(channel)
                 or self._receipts.get(guild) is not m.previous
                 or not m.fresh(time.monotonic())
                 or self._still_current(window) is None
@@ -2882,6 +2889,7 @@ class EpiphyteClient(discord.Client):
             def valid() -> bool:
                 return (
                     self._receipts.get(guild) is marker
+                    and _can_attach(channel)
                     and m.start <= time.monotonic() < m.deadline
                     and self._still_current(window) is not None
                 )
