@@ -26,6 +26,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import bot
@@ -91,31 +93,35 @@ class Endpoint:
 
     def _upload(self, number: int, file: Any) -> None:
         self.calls["uploads"] += 1
-        self.calls["bytes"] += len(file.fp.getvalue())
+        size = len(file.fp.getvalue())
+        self.calls["bytes"] += size
         self.files[number] = SimpleNamespace(
-            filename=file.filename, description=file.description, content_type="image/png"
+            filename=file.filename, description=file.description, content_type="image/png", size=size
         )
 
     def channel(self, number: int) -> SimpleNamespace:
+        def result(embed: discord.Embed) -> SimpleNamespace:
+            return SimpleNamespace(
+                id=number + 2000,
+                author=SimpleNamespace(id=99),
+                attachments=[self.files[number]],
+                embeds=[embed],
+            )
+
         async def send(**kwargs: Any) -> SimpleNamespace:
             if number == 1001 and not self.release.is_set():
                 self.blocked.set()
                 await self.release.wait()
             self._upload(number, kwargs["file"])
             self.done.add(number)
-            return SimpleNamespace(id=number + 2000)
+            return result(kwargs["embed"])
 
         async def edit(**kwargs: Any) -> SimpleNamespace:
             self.calls["edits"] += 1
             if "attachments" in kwargs:
                 self._upload(number, kwargs["attachments"][0])
             self.done.add(number)
-            return SimpleNamespace(
-                id=number + 2000,
-                author=SimpleNamespace(id=99),
-                attachments=[self.files[number]],
-                embeds=[kwargs["embed"]],
-            )
+            return result(kwargs["embed"])
 
         return SimpleNamespace(send=send, get_partial_message=lambda _: SimpleNamespace(edit=edit))
 

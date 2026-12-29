@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import os
 import subprocess
@@ -78,9 +79,13 @@ class Transport:
             fmt = file.filename.split(".")[-1]
             assert fmt in ("gif", "png")
             message.embeds = [embed]
+            assert isinstance(file.fp, io.BytesIO)
             message.attachments = [
                 SimpleNamespace(
-                    filename=file.filename, content_type=f"image/{fmt}", description=file.description
+                    filename=file.filename,
+                    content_type=f"image/{fmt}",
+                    description=file.description,
+                    size=len(file.fp.getvalue()),
                 )
             ]
             self.edits[fmt] += 1

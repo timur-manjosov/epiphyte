@@ -156,7 +156,19 @@ def test_failed_optical_evidence_cannot_drop_an_input_or_block_a_still(tmp_path,
 
 @pytest.mark.parametrize(
     "reply",
-    ["signed", "proxy", "different", "missing", "text", "author", "footer", "fields", "colour", "extra"],
+    [
+        "signed",
+        "proxy",
+        "different",
+        "missing",
+        "text",
+        "author",
+        "footer",
+        "fields",
+        "colour",
+        "extra",
+        "length",
+    ],
 )
 def test_only_the_edited_panel_and_its_own_attachment_can_confirm_a_display(tmp_path, monkeypatch, reply):
     async def run():
@@ -191,6 +203,8 @@ def test_only_the_edited_panel_and_its_own_attachment_can_confirm_a_display(tmp_
                     panel.add_field(name="Extra", value="Outdated")
                 elif reply == "colour":
                     panel.colour = 0
+                elif reply == "length":
+                    item.size = len(dest.seen[-1].fp.getvalue()) - 1
                 elif reply == "extra":
                     posted.embeds.append(panel)
                 elif reply == "author":
@@ -326,7 +340,8 @@ def test_backoff_after_failed_repair_then_permission_or_monotone_retry(tmp_path,
 
 
 @pytest.mark.parametrize(
-    "answer", ["unchanged", "wrong_link", "extra", "type", "alt", "author", "wrong_id", "none", "signed"]
+    "answer",
+    ["unchanged", "wrong_link", "extra", "type", "alt", "author", "wrong_id", "none", "signed", "length"],
 )
 def test_a_successful_call_without_a_confirmed_png_must_leave_the_edit_uncertain(
     tmp_path, monkeypatch, answer
@@ -355,6 +370,8 @@ def test_a_successful_call_without_a_confirmed_png_must_leave_the_edit_uncertain
                     result.attachments.append(old)
                 if answer == "type":
                     item.content_type = "image/gif"
+                if answer == "length":
+                    item.size = len(dest.seen[-1].fp.getvalue()) + 1
                 if answer == "alt":
                     item.description = old.description
                 if answer == "author":
@@ -384,6 +401,67 @@ def test_a_successful_call_without_a_confirmed_png_must_leave_the_edit_uncertain
             assert dest.names.count("plant.gif") == 1
             confirm_png(client, clock, dest)
             assert record(client) == snapshot
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reply", ["intact", "none", "no_id", "author", "missing", "panel", "length", "alt"])
+def test_a_deleted_display_needs_one_confirmed_static_successor(tmp_path, monkeypatch, reply):
+    from copy import deepcopy
+
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            original = client.state(1).structure
+            history = record(client)["life_event"]
+            uncertain = reply in ("none", "no_id", "author")
+
+            async def create(*, embed, file, nonce):
+                assert file.filename == "plant.png" and isinstance(nonce, int)
+                posted = await dest.receive(embed=embed, attachments=[file])
+                posted.id = 56
+                answer = deepcopy(posted)
+                if reply == "none":
+                    return None
+                if reply == "no_id":
+                    answer.id = 0
+                elif reply == "author":
+                    answer.author.id = 98
+                elif reply == "missing":
+                    answer.attachments.clear()
+                elif reply == "panel":
+                    answer.embeds[0].set_image(url="attachment://plant.gif")
+                elif reply == "length":
+                    answer.attachments[0].size = len(file.fp.getvalue()) - 1
+                elif reply == "alt":
+                    answer.attachments[0].description = dest.seen[0].description
+                return answer
+
+            async def scan(*, limit):
+                assert limit == 50
+                yield dest.remote
+
+            dest.channel.send.side_effect = create
+            dest.channel.history.side_effect = scan
+            await client.on_raw_message_delete(NS(guild_id=1, channel_id=100, message_id=55))
+            await drained(client)
+            assert not client._openings and dest.names == ["plant.gif", "plant.png"]
+            if reply != "intact":
+                assert client.state(1).message_id == (None if uncertain else 56)
+                marker = ledger.Receipt("creating" if uncertain else "editing")
+                assert client._receipts[1] == client._storage.receipts()[1] == marker
+                assert client._retries[1] == (clock.mono + 900, 1)
+                clock.add(900)
+                client._retry_due()
+                await drained(client)
+                assert dest.names == ["plant.gif", "plant.png", "plant.png"]
+            assert dest.channel.history.call_count == int(uncertain)
+            assert dest.channel.send.await_count == 1 and not client._retries
+            assert client.state(1).message_id == 56 and client.state(1).structure is original
+            assert record(client)["life_event"] == history
+            confirm_png(client, clock, dest)
 
     asyncio.run(run())
 

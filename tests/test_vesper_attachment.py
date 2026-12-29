@@ -116,13 +116,19 @@ def test_discord_transport_cannot_retry_a_gif_or_start_it_after_a_rate_limit_wai
 
 
 @pytest.mark.parametrize("stale", [False, True])
-def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path, monkeypatch, stale):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path, monkeypatch, stale, deleted):
     """Only the service is synthetic. Parse the actual bytes, then let discord.py parse the reply."""
     sent = []
 
     @asynccontextmanager
     async def request(method, url, *, data, **kwargs):
-        assert method == "PATCH" and url.endswith("/channels/100/messages/55")
+        creating = deleted and len(sent) == 1
+        message = 56 if deleted and sent else 55
+        if creating:
+            assert method == "POST" and url.endswith("/channels/100/messages")
+        else:
+            assert method == "PATCH" and url.endswith(f"/channels/100/messages/{message}")
         writer = data()
         raw = bytearray(f"Content-Type: {writer.content_type}\r\n\r\n".encode())
         await writer.write(SimpleNamespace(write=AsyncMock(side_effect=raw.extend)))
@@ -132,7 +138,12 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
         assert part.get_param("name", header="content-disposition") == "files[0]"
         assert part.get_content_type() == "application/octet-stream"
         payload = json.loads(meta.get_payload(decode=True))
-        assert "content" not in payload and "components" not in payload
+        if creating:
+            assert payload["content"] is None and payload["components"] == []
+            assert payload["allowed_mentions"] == discord.AllowedMentions.none().to_dict()
+            assert payload["enforce_nonce"] and payload["nonce"].isdigit()
+        else:
+            assert "content" not in payload and "components" not in payload
         (item,) = payload["attachments"]
         assert item["id"] == 0 and item["description"]
         (panel,) = payload["embeds"]
@@ -157,7 +168,7 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
             link = link.replace("/100/2/", "/100/999/")
         panel["image"] = dict(url=link + "?renewed", width=width, height=height)
         payload.update(
-            id="55",
+            id=str(message),
             type=0,
             content="",
             author=dict(id="99", username="test", discriminator="0", avatar=None, bot=True),
@@ -177,12 +188,18 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
             monkeypatch.setattr(client._connection, "http", http)
             channel = client.get_partial_messageable(100)
             dest.channel.get_partial_message.side_effect = channel.get_partial_message
+            dest.channel.send.side_effect = channel.send
             await client.advance_life(1, clock.wall)
             await drained(client)
             assert len(sent) == 1 and sent[0] == ("plant.gif", client._receipts[1].content)
             life = record(client)
             monkeypatch.setattr(client, "_cross_section", lambda *_: (s.Ring(2025, 0.6, True),))
-            await client.refresh_channel_message(1)
+            if deleted:
+                await client.on_raw_message_delete(SimpleNamespace(guild_id=1, channel_id=100, message_id=55))
+                await drained(client)
+            else:
+                await client.refresh_channel_message(1)
+            assert client.state(1).message_id == (56 if deleted else 55)
             if stale:
                 assert client._storage.receipts()[1].status == "editing"
                 clock.add(900)
@@ -190,7 +207,15 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
                 await drained(client)
             assert [name for name, _ in sent] == ["plant.gif", "plant.png"] + ["plant.png"] * stale
             assert client._storage.receipts()[1].content == sent[-1][1]
-            assert not client._openings and not client._retries and not dest.channel.send.called
+            assert not client._openings and not client._retries
+            assert dest.channel.send.await_count == int(deleted)
+            if deleted:
+                # Only the address may differ in the durable plant row.
+                db = client._storage._connection
+                index = [r["name"] for r in db.execute("PRAGMA table_info(plant_state)")].index("message_id")
+                (row,) = life["plant_state"]
+                assert row[index] == 55
+                life["plant_state"] = [(*row[:index], 56, *row[index + 1 :])]
             assert record(client) == life
 
     asyncio.run(run())

@@ -47,6 +47,7 @@ class Destination:
         self.seen.append(file)
         item = NS(
             filename=file.filename,
+            size=len(file.fp.getvalue()),
             content_type="image/gif" if file.filename == "plant.gif" else "image/png",
             description=file.description,
             url=f"https://example.invalid/attachments/fixture/{file.filename}?signature=one",

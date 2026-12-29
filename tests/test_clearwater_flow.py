@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
-from test_bot import _echo_message, _forbidden, _make_interaction
+from test_bot import _echo_message, _forbidden, _make_interaction, _post
 from test_clearwater import Time, client_at, message, visible_guild
 
 import bot
@@ -77,9 +78,9 @@ def test_single_flight_and_cancelled_waiter(monkeypatch):
     asyncio.run(run())
 
 
-def channel():
+def channel(number=55):
     ch = MagicMock()
-    ch.send = AsyncMock(return_value=NS(id=55))
+    ch.send = AsyncMock(side_effect=partial(_post, number))
     ch.get_partial_message.return_value.edit = _echo_message(ch)
     ch.get_partial_message.return_value.delete = AsyncMock()
     ch.fetch_message = AsyncMock()
@@ -168,17 +169,17 @@ def test_gateway_delete_rebind_permission_recovery(delivery):
         assert client.state(1).channel_unreachable_since == clock.wall
         client._request(1)
         assert not client._outbox.tasks
-        ch.send.side_effect = None
+        ch.send.side_effect = partial(_post, 55)
         await client.on_guild_channel_update(ch, NS(guild=visible_guild(), id=100))
         await client._outbox.join()
         assert client._receipts[1].status == "sent" and client.state(1).message_id == 55
-        ch.send.return_value = NS(id=56)
+        ch.send.side_effect = partial(_post, 56)
         await client.on_raw_message_delete(NS(guild_id=1, channel_id=100, message_id=55))
         await client._outbox.join()
         assert client.state(1).message_id == 56
         ch.fetch_message.side_effect = discord.NotFound(NS(status=404, reason="gone"), "gone")
         clock.add(86401)
-        ch.send.return_value = NS(id=57)
+        ch.send.side_effect = partial(_post, 57)
         await client.refresh_channel_message(1)
         assert client.state(1).message_id == 57
         await client.set_channel(1, 200)
@@ -194,7 +195,7 @@ def test_clock_never_waits_for_a_slow_post_and_route_does_not_restore_snapshot(d
     async def send(**kwargs):
         entered.set()
         await go.wait()
-        return NS(id=66)
+        return _post(66, **kwargs)
 
     ch.send.side_effect = send
 
@@ -399,15 +400,14 @@ def test_rebind_defers_and_cleans_up_a_late_confirmation(delivery, monkeypatch):
 
     client, old, _clock = delivery
     monkeypatch.setattr(bot, "client", client)
-    new = channel()
-    new.send.return_value = NS(id=88)
+    new = channel(88)
     client._text_channel = AsyncMock(side_effect=lambda cid: old if cid == 100 else new)
     entered, go, ack = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def post(**kwargs):
         entered.set()
         await go.wait()
-        return NS(id=77)
+        return _post(77, **kwargs)
 
     old.send.side_effect = post
     interaction = _make_interaction()

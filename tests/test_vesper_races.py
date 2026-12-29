@@ -249,8 +249,7 @@ def test_held_render_loses_the_route_to_rebind_and_reanchor(tmp_path, monkeypatc
         async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
             begun, release = threading.Event(), threading.Event()
             original = bot._animate
-            second = channel()
-            second.send.return_value = NS(id=88)
+            second = channel(88)
             client._text_channel = AsyncMock(side_effect=lambda cid: dest.channel if cid == 100 else second)
 
             def held(*args):

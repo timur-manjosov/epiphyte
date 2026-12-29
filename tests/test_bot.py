@@ -21,6 +21,7 @@ import io
 import re
 import sqlite3
 import time
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -62,6 +63,24 @@ def _make_channel(channel_id: int = 100) -> MagicMock:
     return channel
 
 
+def _upload(file: discord.File) -> SimpleNamespace:
+    assert isinstance(file.fp, io.BytesIO)
+    return SimpleNamespace(
+        filename=file.filename,
+        description=file.description,
+        content_type="image/png",
+        size=len(file.fp.getvalue()),
+    )
+
+
+def _post(number: int, *, embed: discord.Embed, file: discord.File, nonce: int) -> SimpleNamespace:
+    """Return a separate message including the acknowledged attachment and panel."""
+    assert isinstance(nonce, int) and file.uri == embed.image.url
+    return SimpleNamespace(
+        id=number, author=SimpleNamespace(id=99), attachments=[_upload(file)], embeds=[embed.copy()]
+    )
+
+
 def _echo_message(channel: MagicMock) -> AsyncMock:
     """Model the edited message returned by discord.py, including a retained PNG."""
     item = None
@@ -70,9 +89,7 @@ def _echo_message(channel: MagicMock) -> AsyncMock:
         nonlocal item
         if attachments or item is None:
             file = attachments[0] if attachments else channel.send.call_args.kwargs["file"]
-            item = SimpleNamespace(
-                filename=file.filename, description=file.description, content_type="image/png"
-            )
+            item = _upload(file)
         return SimpleNamespace(
             id=channel.get_partial_message.call_args.args[0],
             author=SimpleNamespace(id=99),
@@ -168,11 +185,10 @@ def test_refresh_clears_unreachable_timestamp_once_channel_resolves() -> None:
     guild_id = 1
     client._states[guild_id] = _make_state(guild_id=guild_id, channel_unreachable_since=12345.0)
 
-    fake_message = MagicMock()
-    fake_message.id = 999
+    client._connection.user = SimpleNamespace(id=99)
     fake_channel = _make_channel(channel_id=100)
     fake_channel.get_partial_message = MagicMock()
-    fake_channel.send = AsyncMock(return_value=fake_message)
+    fake_channel.send = AsyncMock(side_effect=partial(_post, 999))
     client._text_channel = AsyncMock(return_value=fake_channel)
     client._render_bytes = AsyncMock(return_value=b"fake-png")
 
@@ -838,12 +854,12 @@ def test_rebind_racing_an_in_flight_refresh_does_not_mismatch_channel_and_messag
     client._render_bytes = AsyncMock(return_value=b"fake-png")
 
     send_gate = asyncio.Event()
-    old_message = MagicMock()
-    old_message.id = 999
+    client._connection.user = SimpleNamespace(id=99)
+    old_message_id = 999
 
-    async def _delayed_send(*_args, **_kwargs) -> MagicMock:
+    async def _delayed_send(**kwargs) -> SimpleNamespace:
         await send_gate.wait()  # simulate the in-flight Discord network call
-        return old_message
+        return _post(old_message_id, **kwargs)
 
     old_channel = _make_channel(channel_id=old_channel_id)
     old_channel.send = AsyncMock(side_effect=_delayed_send)
@@ -876,7 +892,7 @@ def test_rebind_racing_an_in_flight_refresh_does_not_mismatch_channel_and_messag
     # tick's write and correctly wiped it) or, if seen before the rebind,
     # message_id would still correctly refer to the old channel. Both are
     # fine; the one forbidden outcome is exactly the one this test pins down.
-    assert not (final.channel_id == new_channel_id and final.message_id == old_message.id)
+    assert not (final.channel_id == new_channel_id and final.message_id == old_message_id)
 
 
 # --- 6: a watering racing the metabolic tick's own state read (adversarial
@@ -1961,7 +1977,8 @@ def test_the_living_message_is_drawn_from_moisture_decayed_to_now(monkeypatch) -
     )
     channel = _make_channel()
     channel.get_partial_message.return_value.delete = AsyncMock()
-    channel.send = AsyncMock(return_value=MagicMock(id=501))
+    client._connection.user = SimpleNamespace(id=99)
+    channel.send = AsyncMock(side_effect=partial(_post, 501))
     client._text_channel = AsyncMock(return_value=channel)
     seen: list[float] = []
 

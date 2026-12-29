@@ -478,22 +478,31 @@ def _matches_panel(reply: discord.Message, expected: discord.Embed) -> bool:
     return any(path == link.partition("?")[0] for link in (item.url, item.proxy_url))
 
 
-def _confirmed_edit(
-    reply: discord.Message | None,
-    message: int,
-    author: discord.ClientUser | None,
+def _own_message(
+    reply: discord.Message | None, author: discord.ClientUser | None, expected: int | None = None
+) -> bool:
+    """Only accept an identified post by this bot, at the requested ID for edits."""
+    return (
+        reply is not None
+        and identity.snowflake(reply.id)
+        and (expected is None or reply.id == expected)
+        and author is not None
+        and reply.author.id == author.id
+    )
+
+
+def _confirmed_portrait(
+    reply: discord.Message,
     embed: discord.Embed,
     filename: str,
     mime: str,
     alt: bytes | None,
+    data: bytes | None,
 ) -> bool:
-    """Require the same confirmation on the way back to stillness as on entry."""
+    """Check every available field, including length when we have the file."""
     return (
-        reply is not None
-        and reply.id == message
-        and author is not None
-        and reply.author.id == author.id
-        and _attached(reply, filename, mime, alt)
+        _attached(reply, filename, mime, alt)
+        and (data is None or reply.attachments[0].size == len(data))
         and _matches_panel(reply, embed)
     )
 
@@ -2997,8 +3006,9 @@ class EpiphyteClient(discord.Client):
             ack = time.monotonic()
             receipt = clip.receipt(time.time())
             if (
-                not _confirmed_edit(
-                    reply, m.message, self.user, clip.embed, media.FILENAME, media.MIME, receipt.alt
+                not _own_message(reply, self.user, m.message)
+                or not _confirmed_portrait(
+                    reply, clip.embed, media.FILENAME, media.MIME, receipt.alt, clip.data
                 )
                 or self._still_current(window) is None
                 or not m.confirm(ack)
@@ -3218,7 +3228,7 @@ class EpiphyteClient(discord.Client):
         ):
             try:
                 actual = await channel.fetch_message(state.message_id)
-                if actual.id != state.message_id or self.user is None or actual.author.id != self.user.id:
+                if not _own_message(actual, self.user, state.message_id):
                     await self._failed(state, unreachable=True)
                     return
                 if not _attached(actual, PLANT_IMAGE_FILENAME, "image/png", previous.alt):
@@ -3269,8 +3279,8 @@ class EpiphyteClient(discord.Client):
                         embed=embed,
                         attachments=[_plant_file(png, description)],
                     )
-                if not _confirmed_edit(
-                    reply, state.message_id, self.user, embed, PLANT_IMAGE_FILENAME, "image/png", alt
+                if not _own_message(reply, self.user, state.message_id) or not _confirmed_portrait(
+                    reply, embed, PLANT_IMAGE_FILENAME, "image/png", alt, png
                 ):
                     raise OSError("Unconfirmed portrait replacement")
             except discord.NotFound:
@@ -3292,7 +3302,14 @@ class EpiphyteClient(discord.Client):
                 nonce=secrets.randbits(63),
                 file=_plant_file(png, description),
             )
+            if not _own_message(message, self.user):
+                # Leave the creating marker. Only history can resolve this POST.
+                raise OSError("Unconfirmed portrait destination")
             state = replace(state, message_id=message.id)
+            if not _confirmed_portrait(message, embed, PLANT_IMAGE_FILENAME, "image/png", alt, png):
+                # The destination is known. Repair it by editing this post.
+                await self._route(state, ledger.Receipt("editing"))
+                raise OSError("Unconfirmed portrait creation")
         if state.channel_id and state.channel_unreachable_since is not None:
             _log.info("Living message for guild %s is deliverable again.", guild)
         await self._route(
