@@ -101,6 +101,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Literal, NamedTuple, TypeVar
 
 import aiohttp
@@ -417,6 +418,8 @@ class _Window:
     """Only small values live past the edit, never frames or a strong body reference."""
 
     moment: vesper.Moment
+    verified: float
+    obsolete: asyncio.Future[None]
     appearance: _Appearance | None = None
 
 
@@ -1544,10 +1547,14 @@ class EpiphyteClient(discord.Client):
             state = self._states.get(guild_id)
             if state is None or state.channel_id == channel_id:
                 return
-            await self._route(
-                replace(state, channel_id=channel_id, message_id=None, channel_unreachable_since=None),
-                ledger.Receipt("missing"),
-            )
+            try:
+                await self._route(
+                    replace(state, channel_id=channel_id, message_id=None, channel_unreachable_since=None),
+                    ledger.Receipt("missing"),
+                )
+            finally:
+                if self._states[guild_id].channel_id != state.channel_id:
+                    self._discard_opening(guild_id)
             self._removed.pop(guild_id, None)
             self._retries.pop(guild_id, None)
         if clean_up and state.channel_id and state.message_id:
@@ -1647,6 +1654,14 @@ class EpiphyteClient(discord.Client):
             self._states[guild] = replace(
                 current, clock=state.clock, moisture=state.moisture, last_update=state.last_update
             )
+            window = self._openings.get(guild)
+            if (
+                window and window.appearance
+                and (water or any(item.domain == "voice" for item in items))
+                and self._still_current(window) is None
+            ):
+                self._discard_opening(guild)
+                self._request(guild)
         if cancelled:
             raise asyncio.CancelledError
         return accepted
@@ -2283,6 +2298,9 @@ class EpiphyteClient(discord.Client):
         delta = None if guild in self._interrupted and receiving else start.interval(end)
         self._interrupted.discard(guild)
         if delta is None:
+            if guild in self._openings:
+                self._discard_opening(guild)
+                self._request(guild)
             self._typing.pop(guild, None)
             self._voice_sessions.pop(guild, None)
             self._discard_fragments(guild)
@@ -2727,7 +2745,8 @@ class EpiphyteClient(discord.Client):
             or not previous
             or previous.status != "sent"
             or self._receipts.get(guild) is not previous
-            or not 0 <= end.wall - (previous.confirmed or 0) < flow.VERIFY_INTERVAL
+            or previous.confirmed is None
+            or not 0 <= end.wall - previous.confirmed < flow.VERIFY_INTERVAL
             or guild in self._openings
             or len(self._openings) >= flow.DELIVERIES
             or guild in self._removed
@@ -2749,7 +2768,9 @@ class EpiphyteClient(discord.Client):
         )
         if not moment.fresh(time.monotonic()):
             return False
-        self._openings[guild] = _Window(moment)
+        self._openings[guild] = _Window(
+            moment, previous.confirmed, asyncio.get_running_loop().create_future()
+        )
         self._arm_return()
         return True
 
@@ -2768,6 +2789,7 @@ class EpiphyteClient(discord.Client):
         window = self._openings.pop(guild, None)
         if window:
             window.moment.discard()
+            window.obsolete.set_result(None)
             self._arm_return()
 
     def _expire_openings(self) -> None:
@@ -2793,6 +2815,7 @@ class EpiphyteClient(discord.Client):
             or state is None
             or state.clock is None
             or state.channel_unreachable_since is not None
+            or not 0 <= now - window.verified < flow.VERIFY_INTERVAL
             or guild in self._interrupted
             or guild in self._removed
             or guild in self._retries
@@ -2836,7 +2859,10 @@ class EpiphyteClient(discord.Client):
         reading = self._still_current(window)
         if reading is None:
             return False
-        clip = await self._cache.try_animation(lambda: _animate(reading, m.event.kind))
+        clip = await self._cache.try_animation(
+            partial(_animate, reading, m.event.kind), obsolete=window.obsolete
+        )
+        del reading
         if clip is None or not m.fresh(time.monotonic()):
             return False
         async with self._lane(guild), self._slots:

@@ -1,0 +1,306 @@
+"""Use explicit gates on the real worker, observation owner and Discord lane."""
+
+import asyncio
+import threading
+from dataclasses import replace
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from test_clearwater import message, person
+from test_clearwater_flow import channel
+from test_vesper_capacity import until
+from test_vesper_delivery import drained, window
+from test_vesper_recovery import confirm_png
+
+import bot
+import flow
+import ledger
+import structure as s
+import vesper
+from test_persistence import prime
+
+
+@pytest.mark.parametrize("reason", ["water", "deadline", "removed", "new_body", "cancelled"])
+def test_a_superseded_worker_cannot_block_a_current_delivery(tmp_path, monkeypatch, reason):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            begun, release = threading.Event(), threading.Event()
+
+            def held(*args):
+                begun.set()
+                assert release.wait(10)
+                raise OSError("old worker finished after supersession")
+
+            monkeypatch.setattr(bot, "_animate", held)
+            try:
+                await client.advance_life(1, clock.wall)
+                await until(begun.is_set)
+                moment = client._openings[1].moment
+                assert moment.stage is vesper.Stage.RENDERING
+                clock.add(1)
+                if reason == "new_body":
+                    clock.add(3599)
+                    prime(client, 1, clock.wall)
+                    await asyncio.wait_for(client.advance_life(1, clock.wall), 5)
+                    assert client.state(1).clock.ticks == 2
+                elif reason == "deadline":
+                    clock.add(89)
+                    client._expire_openings()
+                elif reason == "water":
+                    await asyncio.wait_for(client.on_message(message()), 5)
+                    assert client.state(1).moisture == 1
+                elif reason == "cancelled":
+                    (worker,) = client._outbox.tasks
+                    worker.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await worker
+                else:
+                    await client.on_raw_message_delete(NS(guild_id=1, channel_id=100, message_id=55))
+                assert moment.stage is vesper.Stage.DISCARDED
+                await drained(client)
+                assert client._cache.animating and not release.is_set()
+                if reason == "removed":
+                    assert not dest.names
+                    dest.channel.send.assert_awaited_once()
+                    assert dest.channel.send.call_args.kwargs["file"].filename == "plant.png"
+                else:
+                    assert dest.names == ["plant.png"]
+                    confirm_png(client, clock, dest)
+            finally:
+                release.set()
+                await until(lambda: not client._cache.animating)
+            await drained(client)
+            assert "plant.gif" not in dest.names
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", ["wind", "roots", "rings", "quarter", "body", "verify", "aged", "latest"])
+def test_final_check_rejects_a_changed_presentation_before_the_edit(tmp_path, monkeypatch, reason):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            prior = client._receipts[1]
+            if reason == "aged":
+                await client._route(
+                    client.state(1), replace(prior, confirmed=clock.wall - flow.VERIFY_INTERVAL + 1)
+                )
+            begun, release = threading.Event(), threading.Event()
+            actual = bot._animate
+
+            def held(*args):
+                begun.set()
+                assert release.wait(10)
+                return actual(*args)
+
+            monkeypatch.setattr(bot, "_animate", held)
+            try:
+                await client.advance_life(1, clock.wall)
+                await until(begun.is_set)
+                clock.add(1)
+                if reason == "wind":
+                    await client.on_typing(NS(guild=NS(id=1)), person(), None)
+                elif reason == "roots":
+                    monkeypatch.setattr(client, "_voice_activity", lambda *_: 1.0)
+                elif reason == "rings":
+                    monkeypatch.setattr(client, "_cross_section", lambda *_: (s.Ring(2025, 0.6, True),))
+                elif reason == "quarter":
+                    q = client._openings[1].moment.phase
+                    monkeypatch.setattr(bot, "_quarter", lambda _: (q + 1) % 4)
+                elif reason == "body":
+                    state = client.state(1)
+                    client._states[1] = replace(state, structure=replace(state.structure))
+                elif reason == "verify":
+                    client._request(1, reconcile=True)
+                elif reason == "latest":
+                    await asyncio.wait_for(client.refresh_channel_message(1), 5)
+                    assert dest.names == ["plant.png"]
+            finally:
+                release.set()
+            await drained(client)
+            assert dest.names == ["plant.png"]
+            confirm_png(client, clock, dest)
+            assert not dest.channel.send.await_count
+            if reason in ("aged", "verify"):
+                dest.channel.fetch_message.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("source", ["water", "rebind", "reanchor", "removed", "pulse_gap", "disconnect"])
+def test_interrupted_display_does_not_wait_or_replay(tmp_path, monkeypatch, source):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            old = client._openings[1].moment
+            timer = client._return_timer
+            clock.add(1)
+            if source == "water":
+                await client.on_message(message())
+            elif source == "rebind":
+                new = channel()
+                client._text_channel = AsyncMock(side_effect=lambda cid: dest.channel if cid == 100 else new)
+                await client.set_channel(1, 200, clean_up=True)
+                assert client.state(1).message_id is None
+                assert old.stage is vesper.Stage.DISCARDED
+                await client.refresh_channel_message(1)
+                assert new.send.call_args.kwargs["file"].filename == "plant.png"
+                dest.channel.get_partial_message.return_value.delete.assert_awaited_once()
+            elif source == "reanchor":
+                await client.reanchor_channel_message(1)
+                dest.channel.get_partial_message.return_value.delete.assert_awaited_once()
+            elif source == "removed":
+                await client.on_raw_bulk_message_delete(NS(guild_id=1, channel_id=100, message_ids={55, 121}))
+            elif source == "pulse_gap":
+                clock.wall -= 6
+                await client.advance_life(1, clock.wall)
+            elif source == "disconnect":
+                await client.on_disconnect()
+            await drained(client)
+            assert timer.cancelled() and client._return_timer is None
+            assert old.stage is vesper.Stage.DISCARDED
+            if source in ("water", "pulse_gap"):
+                assert dest.names == ["plant.gif", "plant.png"]
+                confirm_png(client, clock, dest)
+            else:
+                assert dest.names == ["plant.gif"]
+                if source in ("reanchor", "removed"):
+                    dest.channel.send.assert_awaited_once()
+                    assert dest.channel.send.call_args.kwargs["file"].filename == "plant.png"
+            assert client.state(1) == client._storage.load_all()[1]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("cut", ["preflight", "dispatch", "reply", "ack", "cancel", "shutdown"])
+def test_slow_discord_or_receipt_never_owns_the_observed_hour(tmp_path, monkeypatch, cut):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            gate, go = asyncio.Event(), asyncio.Event()
+            route = client._route
+
+            async def delay():
+                assert not client._message_lock(1).locked()
+                assert not client._guild_db_lock(1).locked()
+                assert client._lane(1).locked()
+                gate.set()
+                await go.wait()
+
+            async def write(state, receipt):
+                if cut == "ack" and receipt.status == "sent" and not gate.is_set():
+                    await delay()
+                await route(state, receipt)
+                if cut == "preflight" and receipt.status == "editing" and not gate.is_set():
+                    await delay()
+
+            async def suspended(**kwargs):
+                if kwargs["attachments"][0].filename != "plant.gif":
+                    return await dest.receive(**kwargs)
+                if cut == "dispatch":
+                    await delay()
+                posted = await dest.receive(**kwargs)
+                if cut in ("reply", "cancel", "shutdown"):
+                    await delay()
+                return posted
+
+            monkeypatch.setattr(client, "_route", write)
+            dest.edit.side_effect = suspended
+            await client.advance_life(1, clock.wall)
+            moment = client._openings[1].moment
+            try:
+                await asyncio.wait_for(gate.wait(), 5)
+                assert client._storage.receipts()[1] == ledger.Receipt("editing")
+                if cut == "shutdown":
+                    await client.close()
+                    assert moment.stage is vesper.Stage.DISCARDED and not client._openings
+                    assert dest.names == ["plant.gif"]
+                    return
+                if cut == "cancel":
+                    (task,) = client._outbox.tasks
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                elif cut == "ack":
+                    assert moment.stage is vesper.Stage.DISPLAYED
+                    clock.add(20)
+                    client._expire_openings()
+                    assert 1 in client._dirty
+                else:
+                    clock.add(3600)
+                    prime(client, 1, clock.wall)
+                    await asyncio.wait_for(client.advance_life(1, clock.wall), 5)
+                    assert client._storage.load_all()[1].clock.ticks == 2
+                    assert 1 in client._dirty
+                assert moment.stage is vesper.Stage.DISCARDED
+            finally:
+                go.set()
+            await drained(client)
+            confirm_png(client, clock, dest)
+            actual = [] if cut in ("preflight", "dispatch") else ["plant.gif"]
+            assert dest.names == [*actual, "plant.png"]
+
+    asyncio.run(run())
+
+
+def test_held_render_loses_the_route_to_rebind_and_reanchor(tmp_path, monkeypatch):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            begun, release = threading.Event(), threading.Event()
+            original = bot._animate
+            second = channel()
+            second.send.return_value = NS(id=88)
+            client._text_channel = AsyncMock(side_effect=lambda cid: dest.channel if cid == 100 else second)
+
+            def held(*args):
+                begun.set()
+                assert release.wait(10)
+                return original(*args)
+
+            monkeypatch.setattr(bot, "_animate", held)
+            try:
+                await client.advance_life(1, clock.wall)
+                await until(begun.is_set)
+                await asyncio.wait_for(client.set_channel(1, 200, clean_up=True), 5)
+                await asyncio.wait_for(client.reanchor_channel_message(1), 5)
+                await drained(client)
+                assert client._cache.animating and not client._openings
+                assert client.state(1).channel_id == 200 and client.state(1).message_id == 88
+            finally:
+                release.set()
+                await until(lambda: not client._cache.animating)
+            await drained(client)
+            dest.edit.assert_not_awaited()
+            dest.channel.get_partial_message.return_value.delete.assert_awaited_once()
+            second.send.assert_awaited_once()
+            assert second.send.call_args.kwargs["file"].filename == "plant.png"
+            second.get_partial_message.return_value.edit.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", ["readers", "expired"])
+def test_no_animation_can_start_behind_a_saturated_reader_pool_or_a_stale_deadline(
+    tmp_path, monkeypatch, reason
+):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            missed = Mock(side_effect=AssertionError)
+            monkeypatch.setattr(bot, "_animate", missed)
+            held = flow.PENDING if reason == "readers" else 0
+            for _ in range(held):
+                await client._descriptions.acquire()
+            try:
+                await client.advance_life(1, clock.wall)
+                if reason == "expired":
+                    clock.add(vesper.LIFETIME)
+                await drained(client)
+            finally:
+                for _ in range(held):
+                    client._descriptions.release()
+            missed.assert_not_called()
+            confirm_png(client, clock, dest)
+            assert dest.names == ["plant.png"]
+
+    asyncio.run(run())

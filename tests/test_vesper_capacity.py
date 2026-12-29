@@ -135,3 +135,24 @@ def test_shutdown_leaves_running_motion_counted_and_never_uses_its_result():
             assert not cache.workers.locked()
 
     asyncio.run(run())
+
+
+def test_outbox_join_observes_the_scheduled_refill_even_after_the_last_drain_left():
+    """An immediate decline can hand an ordinary replacement to call_soon."""
+
+    async def run():
+        seen = []
+
+        async def send(guild):
+            if not seen:
+                asyncio.get_running_loop().call_soon(box.offer, guild)
+            seen.append(guild)
+
+        box = flow.Outbox(send)
+        box.offer(1)
+        await asyncio.sleep(0)
+        assert not box.tasks and seen == [1]
+        await box.join()
+        assert seen == [1, 1] and not box.tasks and not box.queue
+
+    asyncio.run(run())

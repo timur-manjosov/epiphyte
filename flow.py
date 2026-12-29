@@ -217,8 +217,12 @@ class RenderCache:
             self.pending.pop(key, None)
             self.capacity.release()
 
-    async def try_animation(self, fn: Callable[[], _Result]) -> _Result | None:
+    async def try_animation(
+        self, fn: Callable[[], _Result], *, obsolete: asyncio.Future[None] | None = None
+    ) -> _Result | None:
         """Lend one idle slot without queuing, caching or displacing a still."""
+        if obsolete is not None and obsolete.done():
+            return None
         if self.closed or self.animating or self.pending or self.capacity.locked() or self.workers.locked():
             return None
         # Both acquires complete synchronously on the owning loop. The other
@@ -246,6 +250,12 @@ class RenderCache:
         # Neither stop() nor cancelling the outbox worker cancels this
         # executor future. Only real completion returns its two permits.
         job.add_done_callback(finished)
+        if obsolete is not None:
+            # wait() never cancels its inputs. Supersession frees the delivery
+            # worker immediately, even while the old CPU job winds down.
+            await asyncio.wait((job, obsolete), return_when=asyncio.FIRST_COMPLETED)
+            if obsolete.done():
+                return None
         return await asyncio.shield(job)
 
     def stop(self) -> None:
@@ -297,8 +307,15 @@ class Outbox:
                 self.tasks.discard(task)
 
     async def join(self) -> None:
-        while self.tasks:
-            await asyncio.gather(*self.tasks)
+        """Include a dirty-bit refill scheduled by the last departing worker."""
+        while True:
+            while self.tasks:
+                await asyncio.gather(*self.tasks)
+            # A synchronous decline can leave no worker between scheduling
+            # call_soon(refill) and offering the replacement. Drain that turn.
+            await asyncio.sleep(0)
+            if not self.tasks:
+                return
 
     def stop(self) -> None:
         self.closed = True
