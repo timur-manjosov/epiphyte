@@ -2811,6 +2811,10 @@ class EpiphyteClient(discord.Client):
         self._discard_opening(guild)
         self._request(guild)
 
+    def _can_recheck_opening(self, guild: int) -> bool:
+        """Bound repeated work before sampling root spread on the event loop."""
+        return len(self._voice_presence.get(guild, {})) <= vesper.MAX_RECHECK_ROWS
+
     def _consider(
         self, guild: int, end: observation.Boundary, kind: str, previous: ledger.Receipt | None
     ) -> bool:
@@ -2842,6 +2846,7 @@ class EpiphyteClient(discord.Client):
             or self._lane(guild).locked()
             or self._slots.locked()
             or not self._cache.can_animate()
+            or not self._can_recheck_opening(guild)
             or not vesper.affordable(state.structure)
             or self._cross_section(guild, end.wall)
             or not vesper.visible(kind, state.structure, state.moisture)
@@ -2921,6 +2926,7 @@ class EpiphyteClient(discord.Client):
             or guild in self._retries
             or guild in self._verify
             or boundary is None
+            or not self._can_recheck_opening(guild)
             or boundary.interval(observation.Boundary(now, time.monotonic())) is None
             or not m.matches(
                 state.structure, state.channel_id, state.message_id, self._epochs.get(guild), _quarter(now)

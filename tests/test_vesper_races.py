@@ -417,6 +417,46 @@ def test_busy_still_declines_before_candidate_or_any_optional_organ_work(tmp_pat
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("qualified", [0, 6])
+@pytest.mark.parametrize("cut", ["offer", "claim", "display"])
+def test_window_checks_cannot_multiply_a_large_root_read(tmp_path, monkeypatch, cut, qualified):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            # Adding one stored row changes the work, never the displayed breadth.
+            rows = {i.to_bytes(32, "big"): (0.9 if i < qualified else 0.14, clock.wall) for i in range(2049)}
+            client._voice_presence[1] = rows.copy()
+            if cut != "offer":
+                client._voice_presence[1].popitem()
+            sample = Mock(wraps=client._voice_activity)
+            admission = Mock(wraps=vesper.Moment)
+            monkeypatch.setattr(client, "_voice_activity", sample)
+            monkeypatch.setattr(vesper, "Moment", admission)
+            await client.advance_life(1, clock.wall)
+            if cut == "display":
+                await drained(client)
+                assert dest.names == ["plant.gif"]
+                sample.reset_mock()
+            if cut != "offer":
+                admission.assert_called_once()
+                client._voice_presence[1].update(rows)
+            if cut == "display":
+                await client.refresh_channel_message(1)
+            await drained(client)
+            if cut == "offer":
+                admission.assert_not_called()
+            assert dest.names == (["plant.gif", "plant.png"] if cut == "display" else ["plant.png"])
+            sample.assert_called_once_with(1, clock.wall)  # Only the required static portrait.
+            assert client._voice_presence[1] == rows
+            assert client._voice_activity(1, clock.wall) == qualified / 6
+            assert client.state(1).clock.ticks == 1
+            confirm_png(client, clock, dest)
+            client._voice_presence[1].popitem()
+            await client.refresh_channel_message(1)
+            assert dest.names.count("plant.gif") == int(cut == "display")
+
+    asyncio.run(run())
+
+
 def test_motion_budget_counts_both_bodies_without_visiting_the_graph():
     # Lengths are available even if the remaining graph isn't materialised here.
     class Count:

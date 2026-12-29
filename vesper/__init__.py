@@ -21,6 +21,9 @@ DISPLAY = 20.0  # seconds from a positive edit response
 # bound the tip checks even on an unusually dense crown (see VESPER.md).
 MAX_NODES = 25_000
 MAX_TIPS = 32
+# A single opening can repeat the synchronous root reading seven times.
+# Limit only these extra scans. Never truncate an ordinary reading.
+MAX_RECHECK_ROWS = 2_048
 
 
 def affordable(plant: structure.Structure) -> bool:
