@@ -648,7 +648,7 @@ _SEEDED: tuple[str, ...] = (
     "🌰 A little of my shape has gone into the seed I made.",
     "🌰 I flowered long enough to set seed.",
     "🌰 My time in flower left seed behind.",
-    "🌰 I made seed in the time I had in flower.",
+    "🌰 I remember how long it took me to set seed.",
     "🌰 I spent enough time in flower to have set seed.",
 )
 

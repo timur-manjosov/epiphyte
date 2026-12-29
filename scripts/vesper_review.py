@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import sys
+import textwrap
 from dataclasses import asdict, dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -24,14 +25,17 @@ from PIL import Image, ImageChops, ImageDraw, ImageSequence, ImageStat, features
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import vesper_study as study
+import vesper_voices as voices
 from jadeweave_review import GOLD, INK, IVORY, JADE, MUTED, label, resize
 from jadeweave_study import Life, start
 from vesper_study import Trial
 
 import flow
+import presentation
 import render
 import structure as s
 import vesper
+import voice
 from jadeweave import SIZE, leaves
 from vesper import media
 
@@ -513,6 +517,36 @@ def negatives(book: Book) -> Image.Image:
     return page
 
 
+def readings() -> Image.Image:
+    """Twelve portraits and unabridged passages at one shared literary reading."""
+    pitch, stride = 254, 636
+    page = sheet(
+        "Voice   /   01",
+        "Twelve voices in the same conditions",
+        "Step 65, water 0.48. Read across for changes of motif and down for changes of rhythm and register. "
+        "Full titles with mood marks in voices.md.",
+        stride * 3 - 32,
+        pitch * 4,
+    )
+    for i, seed in enumerate(voices.INDIVIDUALS):
+        x, y = PAD + i // 4 * stride, HEAD + i % 4 * pitch
+        traits = voice.signature(seed)
+        p = voices.middle(start(seed)).plant
+        panel = presentation.compose(p, 0.48, 3600)
+        band = f"{traits.motif.name}    /    {traits.cadence.name}    /    {traits.register.name}"
+        label(page, x, y + 9, band, 16, GOLD)
+        label(page, x + 399, y + 9, f"{seed:016x}", 16, MUTED)
+        ImageDraw.Draw(page).line((x, y + 35, x + stride - 51, y + 35), "#2b4854", 2)
+        with Image.open(io.BytesIO(flow.paint(p, 0.48, 0.0, (), False, 0))) as portrait:
+            page.paste(resize(portrait.convert("RGB"), 136), (x, y + 52))
+        label(page, x + 159, y + 59, panel.title.split(" ", 1)[1], 24, JADE, 418)
+        lines = textwrap.wrap(panel.body, width=39)
+        assert len(lines) <= 4
+        for j, line in enumerate(lines):
+            label(page, x + 159, y + 106 + 30 * j, line, 22, IVORY, 424)
+    return page
+
+
 def generate(folder: Path, full: Path | None = None) -> None:
     """Write compact plates and optional unaltered sources into new directories."""
     if folder.exists() or (full and (full.exists() or full.resolve() == folder.resolve())):
@@ -531,6 +565,7 @@ def generate(folder: Path, full: Path | None = None) -> None:
         transitions(book, trials, title).save(folder / f"{name}.jpg", quality=95, subsampling=0)
     treatments(book).save(folder / "treatments.jpg", quality=95, subsampling=0)
     miniatures(book).save(folder / "scale.png", optimize=True)
+    readings().save(folder / "voices.png", optimize=True)
     negatives(book).save(folder / "stillness.jpg", quality=95, subsampling=0)
     order = (
         "original",
@@ -548,6 +583,7 @@ def generate(folder: Path, full: Path | None = None) -> None:
         sequence = {key: controls[key] for key in order if key in controls}
         details(subject, sequence).save(folder / f"colour-{subject}.png", optimize=True)
     book.save()
+    voices.publish(folder)
 
 
 if __name__ == "__main__":
