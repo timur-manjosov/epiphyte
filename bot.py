@@ -98,7 +98,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple, TypeVar
@@ -119,7 +119,9 @@ import presentation
 import render
 import storage
 import structure
+import vesper
 import voice
+from jadeweave import leaves
 from ledger import Person
 from vesper import media
 
@@ -397,6 +399,25 @@ class _Drawing(NamedTuple):
     rings: tuple[structure.Ring, ...]
     wind: bool
     phase: int
+
+
+class _Appearance(NamedTuple):
+    """Source sample and discrete features. Natural decay continues during an edit."""
+
+    sample: tuple[float, float, float]
+    spread: float
+    wind: bool
+    stage: moisture.Stage
+    parched: bool
+    fans: int
+
+
+@dataclass(slots=True)
+class _Window:
+    """Only small values live past the edit, never frames or a strong body reference."""
+
+    moment: vesper.Moment
+    appearance: _Appearance | None = None
 
 
 def _describe(drawing: _Drawing) -> tuple[bytes, discord.Embed, str]:
@@ -929,6 +950,8 @@ class EpiphyteClient(discord.Client):
         self._boundaries: dict[int, observation.Boundary] = {}
         self._last_sweep: dict[int, float] = {}
         self._receipts: dict[int, ledger.Receipt] = {}
+        self._openings: dict[int, _Window] = {}
+        self._return_timer: asyncio.TimerHandle | None = None
         self._states: dict[int, storage.GuildState] = {}
         #: Per guild whose stored body failed to load: the kind of failure. Such
         #: a guild is in neither ``_states`` nor anything the tick touches, and
@@ -1534,9 +1557,25 @@ class EpiphyteClient(discord.Client):
             except (discord.HTTPException, aiohttp.ClientError, OSError):
                 _log.warning("Check the old living message in guild %s.", guild_id)
 
-    def _serial(self, guild: int) -> asyncio.Lock:
-        """One observed timeline per guild, never taken by Discord delivery."""
-        return self._timelines.setdefault(guild, asyncio.Lock())
+    @contextlib.asynccontextmanager
+    async def _serial(self, guild: int) -> AsyncIterator[None]:
+        """Release the observation owner before handing a new opening to delivery."""
+        lock = self._timelines.setdefault(guild, asyncio.Lock())
+        await lock.acquire()
+        before = self._openings.get(guild)
+        done = False
+        try:
+            yield
+            done = True
+        finally:
+            lock.release()
+            new = self._openings.get(guild)
+            if new is not None and new is not before:
+                # The input that crossed an hour, including any watering or
+                # voice settlement, has now finished too. A lost handoff is static.
+                if not done:
+                    self._discard_opening(guild)
+                self._request(guild)
 
     def _person(self, domain: str, guild: int, user: int) -> Person:
         if self._key is None:
@@ -2151,6 +2190,7 @@ class EpiphyteClient(discord.Client):
             self._boundaries[guild] = end
 
     def _pause(self, guild: int) -> None:
+        self._discard_opening(guild)
         self._epochs.pop(guild, None)
         self._boundaries.pop(guild, None)
         self._voice_sessions.pop(guild, None)
@@ -2250,15 +2290,20 @@ class EpiphyteClient(discord.Client):
             return clock.progress(end.wall, 0)
         target = clock.progress(end.wall, delta)
         if target.ticks > clock.ticks:
+            previous = self._receipts.get(guild)
+            opening = None
             try:
-                await self._step(guild, end.wall, target)
+                opening = await self._step(guild, end.wall, target)
             except BaseException:
                 if self._states[guild].clock != target:
                     self._interrupted.add(guild)
                 raise
             finally:
                 self._accepted(guild, start, end, target)
-                if self._states[guild].clock == target:
+                if self._states[guild].clock == target and (
+                    not opening or not self._consider(guild, end, opening, previous)
+                ):
+                    self._discard_opening(guild)
                     self._request(guild)
             if self._boundaries.get(guild) is not end:
                 return None
@@ -2663,10 +2708,185 @@ class EpiphyteClient(discord.Client):
             if cancelled:
                 raise asyncio.CancelledError
 
+    # --- a single opportunity after an observed biological opening ------------
+
+    def _consider(
+        self, guild: int, end: observation.Boundary, kind: str, previous: ledger.Receipt | None
+    ) -> bool:
+        """Accept only the writer's fresh evidence on an already confirmed route."""
+        state = self._states[guild]
+        epoch = self._epochs.get(guild)
+        if (
+            self._shut_down
+            or not self._online
+            or epoch is None
+            or self._boundaries.get(guild) is not end
+            or not state.channel_id
+            or not state.message_id
+            or state.channel_unreachable_since is not None
+            or not previous
+            or previous.status != "sent"
+            or self._receipts.get(guild) is not previous
+            or not 0 <= end.wall - (previous.confirmed or 0) < flow.VERIFY_INTERVAL
+            or guild in self._openings
+            or len(self._openings) >= flow.DELIVERIES
+            or guild in self._removed
+            or guild in self._verify
+            or guild in self._retries
+            or guild in self._dirty
+            or guild in self._outbox.active
+            or self._outbox.queue
+            or self._outbox.closed
+            or self._lane(guild).locked()
+            or self._slots.locked()
+            or self._cross_section(guild, end.wall)
+            or not vesper.visible(kind, state.structure, state.moisture)
+        ):
+            return False
+        moment = vesper.Moment(
+            guild, state.structure, kind, state.channel_id, state.message_id,
+            epoch, previous, _quarter(end.wall), end.mono,
+        )
+        if not moment.fresh(time.monotonic()):
+            return False
+        self._openings[guild] = _Window(moment)
+        self._arm_return()
+        return True
+
+    def _arm_return(self) -> None:
+        """One process timer for at most DELIVERIES windows, no waiting worker."""
+        if self._return_timer:
+            self._return_timer.cancel()
+            self._return_timer = None
+        if self._openings and not self._shut_down:
+            deadline = min(w.moment.deadline for w in self._openings.values())
+            self._return_timer = asyncio.get_running_loop().call_later(
+                max(0.0, deadline - time.monotonic()), self._expire_openings
+            )
+
+    def _discard_opening(self, guild: int) -> None:
+        window = self._openings.pop(guild, None)
+        if window:
+            window.moment.discard()
+            self._arm_return()
+
+    def _expire_openings(self) -> None:
+        """Hand back to the ordinary queue. Its next snapshot owns the return."""
+        now = time.monotonic()
+        for guild, window in list(self._openings.items()):
+            if not window.moment.start <= now < window.moment.deadline:
+                self._discard_opening(guild)
+                self._request(guild)
+        self._arm_return()  # a timer may fire slightly early
+
+    def _still_current(self, window: _Window) -> _Drawing | None:
+        """Recheck the weak body, effective organs and route without any await."""
+        m = window.moment
+        guild = m.event.guild
+        state = self._states.get(guild)
+        boundary = self._boundaries.get(guild)
+        now = time.time()
+        if (
+            self._openings.get(guild) is not window
+            or self._shut_down
+            or not self._online
+            or state is None
+            or state.clock is None
+            or state.channel_unreachable_since is not None
+            or guild in self._interrupted
+            or guild in self._removed
+            or guild in self._retries
+            or guild in self._verify
+            or boundary is None
+            or boundary.interval(observation.Boundary(now, time.monotonic())) is None
+            or not m.matches(
+                state.structure, state.channel_id, state.message_id, self._epochs.get(guild), _quarter(now)
+            )
+        ):
+            return None
+        reading = self._drawing(state, now)
+        if reading.rings or not vesper.visible(m.event.kind, reading.plant, reading.water):
+            return None
+        current = _Appearance(
+            (state.moisture, state.last_update, state.clock.sample),
+            structure.root_spread(reading.voice),
+            reading.wind,
+            moisture.stage(reading.water),
+            reading.water < structure.DIEBACK_MOISTURE_THRESHOLD,
+            leaves.count(structure.genome_from_seed(reading.plant.seed), reading.water),
+        )
+        if window.appearance is None:
+            window.appearance = current
+        return reading if window.appearance == current else None
+
+    async def _illuminate(self, window: _Window) -> bool:
+        """Try one edit. The public lane is free throughout the expensive work."""
+        m = window.moment
+        guild = m.event.guild
+        if (
+            self._outbox.queue
+            or self._dirty
+            or self._slots.locked()
+            or self._descriptions.locked()
+            or self._lane(guild).locked()
+            or self._receipts.get(guild) is not m.previous
+            or not m.claim(time.monotonic())
+        ):
+            return False
+        reading = self._still_current(window)
+        if reading is None:
+            return False
+        clip = await self._cache.try_animation(lambda: _animate(reading, m.event.kind))
+        if clip is None or not m.fresh(time.monotonic()):
+            return False
+        async with self._lane(guild), self._slots:
+            if self._still_current(window) is None:
+                return False
+            channel = await self._text_channel(m.channel)
+            if (
+                channel is None
+                or self._receipts.get(guild) is not m.previous
+                or not m.fresh(time.monotonic())
+                or self._still_current(window) is None
+            ):
+                return False
+            marker = ledger.Receipt("editing")
+            await self._route(self._states[guild], marker)
+
+            def valid() -> bool:
+                return (
+                    self._receipts.get(guild) is marker
+                    and m.start <= time.monotonic() < m.deadline
+                    and self._still_current(window) is not None
+                )
+
+            if not valid() or not m.publish(time.monotonic()):
+                return False
+            try:
+                reply = await channel.get_partial_message(m.message).edit(
+                    embed=clip.embed, attachments=[clip.file(valid)]
+                )
+            except discord.NotFound:
+                await self._route(replace(self._states[guild], message_id=None), ledger.Receipt("missing"))
+                return False
+            ack = time.monotonic()
+            receipt = clip.receipt(time.time())
+            if (
+                reply.id != m.message
+                or not _attached(reply, media.FILENAME, media.MIME, receipt.alt)
+                or self._still_current(window) is None
+                or not m.confirm(ack)
+            ):
+                return False
+            self._arm_return()
+            await self._route(self._states[guild], receipt)
+            return m.displayed(time.monotonic()) and self._still_current(window) is not None
+
     def _request(self, guild: int, *, reconcile: bool = False) -> None:
         if guild not in self._states or self._shut_down:
             return
         if reconcile:
+            self._discard_opening(guild)
             self._verify.add(guild)
             self._retries.pop(guild, None)
         if guild in self._retries:
@@ -2697,6 +2917,19 @@ class EpiphyteClient(discord.Client):
 
     async def _deliver(self, guild: int) -> None:
         try:
+            window = self._openings.get(guild)
+            if window and window.moment.stage is vesper.Stage.CANDIDATE:
+                complete = False
+                try:
+                    async with asyncio.timeout(vesper.LIFETIME):
+                        complete = await self._illuminate(window)
+                except Exception as error:  # noqa: BLE001 — no retry of an optional medium
+                    _log.warning("Opening skipped in guild %s (%s).", guild, type(error).__name__)
+                finally:
+                    if not complete and self._openings.get(guild) is window:
+                        self._discard_opening(guild)
+                        self._request(guild)
+                return
             async with asyncio.timeout(90):
                 await self.refresh_channel_message(guild)
         except Exception as error:  # noqa: BLE001 — isolate one destination
@@ -2758,6 +2991,15 @@ class EpiphyteClient(discord.Client):
             state = self._states.get(guild)
             if not state or not state.channel_id or self._shut_down:
                 return
+            window = self._openings.get(guild)
+            if window:
+                if (
+                    not reanchor
+                    and window.moment.displayed(time.monotonic())
+                    and self._still_current(window) is not None
+                ):
+                    return
+                self._discard_opening(guild)
             try:
                 channel = await self._text_channel(state.channel_id)
                 if channel is None:
