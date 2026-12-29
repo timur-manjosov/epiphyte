@@ -17,6 +17,20 @@ from jadeweave import leaves
 VERSION = "vesper/animation/1"
 LIFETIME = 90.0  # seconds from the observed boundary, no later than commit
 DISPLAY = 20.0  # seconds from a positive edit response
+# Render admission only. Leave room for a large concurrent still and
+# bound the tip checks even on an unusually dense crown (see VESPER.md).
+MAX_NODES = 25_000
+MAX_TIPS = 32
+
+
+def affordable(plant: structure.Structure) -> bool:
+    """Bound the combined optical workload before visiting even one tip."""
+    nodes, tips = len(plant.nodes), len(plant.active_tips)
+    if plant.epiphyte is not None:
+        guest = plant.epiphyte.structure
+        nodes += len(guest.nodes)
+        tips += len(guest.active_tips)
+    return nodes <= MAX_NODES and tips <= MAX_TIPS
 
 
 def visible(kind: str, plant: structure.Structure, water: float) -> bool:

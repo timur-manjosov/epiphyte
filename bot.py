@@ -2778,6 +2778,7 @@ class EpiphyteClient(discord.Client):
             or self._lane(guild).locked()
             or self._slots.locked()
             or not self._cache.can_animate()
+            or not vesper.affordable(state.structure)
             or self._cross_section(guild, end.wall)
             or not vesper.visible(kind, state.structure, state.moisture)
         ):

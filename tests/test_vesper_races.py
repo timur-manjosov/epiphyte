@@ -378,6 +378,60 @@ def test_busy_still_declines_before_candidate_or_any_optional_organ_work(tmp_pat
     asyncio.run(run())
 
 
+def test_motion_budget_counts_both_bodies_without_visiting_the_graph():
+    # Lengths are available even if the remaining graph isn't materialised here.
+    class Count:
+        def __init__(self, value):
+            self.value = value
+
+        def __len__(self):
+            return self.value
+
+    def body(nodes, tips, guest=None):
+        return NS(
+            nodes=Count(nodes),
+            active_tips=Count(tips),
+            epiphyte=NS(structure=guest) if guest else None,
+        )
+
+    assert vesper.affordable(body(25_000, 32))
+    assert not vesper.affordable(body(25_001, 1))
+    assert not vesper.affordable(body(42, 33))
+    assert vesper.affordable(body(22_000, 16, body(3000, 16)))
+    assert not vesper.affordable(body(22_000, 16, body(3001, 1)))
+    assert not vesper.affordable(body(22_000, 16, body(3000, 17)))
+
+
+def test_delayed_first_bloom_above_budget_still_commits_and_gets_a_current_png(tmp_path, monkeypatch):
+    async def run():
+        # A long period just below the healthy threshold leaves the first
+        # chance to bloom until this body is already large.
+        seed = 0x5A5A_1234_ABCD_0F0F
+        g = s.genome_from_seed(seed)
+        slow = s.grow(s.germinate(seed), g, 0.54, 7200, 0.5)
+        initial = s.grow(slow, g, 0.95, 335, 0.5)
+        assert len(initial.nodes) > 25_000 and initial.stats.bloom_count == 0
+        async with window(tmp_path, monkeypatch, initial=initial) as (client, clock, dest, _):
+            visible = vesper.visible
+            select = Mock(wraps=visible)
+            monkeypatch.setattr(vesper, "visible", select)
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            now = client.state(1)
+            assert now.structure.stats.bloom_count == 1
+            assert visible("flowering", now.structure, now.moisture)
+            db = client._storage._connection
+            (row,) = db.execute("SELECT step FROM life_event WHERE kind='flowering'")
+            assert row[0] == initial.step_count + 1
+            assert dest.names == ["plant.png"] and not client._openings
+            confirm_png(client, clock, dest)
+            select.assert_not_called()
+            await client.refresh_channel_message(1)
+            assert dest.names == ["plant.png"] and not client._return_timer
+
+    asyncio.run(run())
+
+
 def test_three_windows_share_one_earliest_deadline_and_a_fourth_is_never_queued(tmp_path, monkeypatch):
     from test_vesper_delivery import Destination
 

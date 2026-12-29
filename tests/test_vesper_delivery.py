@@ -60,13 +60,15 @@ def reopen(path, dest):
 
 
 @asynccontextmanager
-async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), *, release="1"):
+async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), *, release="1", initial=None):
     clock = Time()
     clock.wall += 40 * 86400
     monkeypatch.setattr(bot, "time", clock)
     path = tmp_path / "living.db"
     with closing(storage.Storage(str(path))) as store:
-        p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, steps)
+        p = initial
+        if p is None:
+            p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, steps)
         for g in range(1, len(others) + 2):
             store.save(storage.GuildState(g, p, water, clock.wall, 99 + g, 54 + g))
         store.capture_baseline(clock.wall)
