@@ -13,6 +13,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from dataclasses import astuple
+from typing import TypeVar
 
 import PIL
 from PIL import features
@@ -33,6 +34,7 @@ PENDING = 8
 DELIVERIES = 3
 QUEUE = 64
 VERIFY_INTERVAL = 86400
+_Result = TypeVar("_Result")
 
 
 def digest(value: object) -> bytes:
@@ -169,6 +171,7 @@ class RenderCache:
         self.pending: dict[bytes, asyncio.Task[bytes]] = {}
         self.capacity = asyncio.Semaphore(PENDING)
         self.workers = asyncio.Semaphore(RENDERS)
+        self.animating = False
         self.hits = self.misses = self.shared = self.size = self.peak = 0
         self.closed = False
 
@@ -195,7 +198,7 @@ class RenderCache:
             self.misses += 1
             task = asyncio.create_task(self._render(key, fn))
             self.pending[key] = task
-            self.peak = max(self.peak, len(self.pending))
+            self.peak = max(self.peak, len(self.pending) + self.animating)
             task.add_done_callback(self._finished)
             return await asyncio.shield(task)
         raise asyncio.CancelledError
@@ -213,6 +216,37 @@ class RenderCache:
         finally:
             self.pending.pop(key, None)
             self.capacity.release()
+
+    async def try_animation(self, fn: Callable[[], _Result]) -> _Result | None:
+        """Lend one idle slot without queuing, caching or displacing a still."""
+        if self.closed or self.animating or self.pending or self.capacity.locked() or self.workers.locked():
+            return None
+        # Both acquires complete synchronously on the owning loop. The other
+        # renderer stays available, including after cancellation of the viewer.
+        await self.capacity.acquire()
+        await self.workers.acquire()
+        self.animating = True
+        self.peak = max(self.peak, 1)
+
+        def release() -> None:
+            self.animating = False
+            self.workers.release()
+            self.capacity.release()
+
+        def finished(job: asyncio.Future[_Result]) -> None:
+            release()
+            if not job.cancelled():
+                job.exception()  # observe a late failure even after shutdown
+
+        try:
+            job = asyncio.get_running_loop().run_in_executor(None, fn)
+        except BaseException:
+            release()
+            raise
+        # Neither stop() nor cancelling the outbox worker cancels this
+        # executor future. Only real completion returns its two permits.
+        job.add_done_callback(finished)
+        return await asyncio.shield(job)
 
     def stop(self) -> None:
         self.closed = True
