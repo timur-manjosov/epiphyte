@@ -2990,8 +2990,9 @@ class EpiphyteClient(discord.Client):
                 return (
                     self._receipts.get(guild) is marker
                     and _can_attach(channel)
-                    and m.start <= time.monotonic() < m.deadline
                     and self._still_current(window) is not None
+                    # The last reading also spends time from the dispatch budget.
+                    and m.start <= time.monotonic() < m.deadline
                 )
 
             if not valid() or not m.publish(time.monotonic()):

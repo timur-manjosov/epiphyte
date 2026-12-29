@@ -127,6 +127,46 @@ def test_final_check_rejects_a_changed_presentation_before_the_edit(tmp_path, mo
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("at_limit", [False, True])
+def test_dispatch_counts_the_time_spent_rechecking_the_picture(tmp_path, monkeypatch, at_limit):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            budget = 1 / 1024
+            deadline = clock.mono + vesper.LIFETIME
+            drawing = client._drawing
+            observed = []
+
+            def last_read(*args):
+                result = drawing(*args)
+                clock.add(budget if at_limit else budget / 2)
+                observed.append(clock.mono)
+                return result
+
+            async def submit(*, embed, attachments):
+                if attachments[0].filename == "plant.gif":
+                    # The library got its rate-limit permit just before the deadline.
+                    assert client._openings[1].moment.stage is vesper.Stage.PUBLISHING
+                    clock.add(deadline - clock.mono - budget)
+                    with monkeypatch.context() as local:
+                        local.setattr(client, "_drawing", last_read)
+                        return await dest.receive(embed=embed, attachments=attachments)
+                return await dest.receive(embed=embed, attachments=attachments)
+
+            dest.edit.side_effect = submit
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert observed == [deadline if at_limit else deadline - budget / 2]
+            if not at_limit:
+                assert dest.names == ["plant.gif"]
+                clock.add(vesper.DISPLAY)
+                client._expire_openings()
+                await drained(client)
+            assert dest.names == (["plant.png"] if at_limit else ["plant.gif", "plant.png"])
+            confirm_png(client, clock, dest)
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("source", ["water", "rebind", "reanchor", "removed", "pulse_gap", "disconnect"])
 def test_interrupted_display_does_not_wait_or_replay(tmp_path, monkeypatch, source):
     async def run():
