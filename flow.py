@@ -217,13 +217,19 @@ class RenderCache:
             self.pending.pop(key, None)
             self.capacity.release()
 
+    def can_animate(self) -> bool:
+        """Check idle capacity at the event and again at actual worker admission."""
+        return not (
+            self.closed or self.animating or self.pending or self.capacity.locked() or self.workers.locked()
+        )
+
     async def try_animation(
         self, fn: Callable[[], _Result], *, obsolete: asyncio.Future[None] | None = None
     ) -> _Result | None:
         """Lend one idle slot without queuing, caching or displacing a still."""
         if obsolete is not None and obsolete.done():
             return None
-        if self.closed or self.animating or self.pending or self.capacity.locked() or self.workers.locked():
+        if not self.can_animate():
             return None
         # Both acquires complete synchronously on the owning loop. The other
         # renderer stays available, including after cancellation of the viewer.

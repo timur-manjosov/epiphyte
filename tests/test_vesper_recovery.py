@@ -17,6 +17,7 @@ from test_vesper_delivery import drained, record, reopen, window
 import bot
 import flow
 import ledger
+import vesper
 from test_persistence import prime
 from vesper import media
 
@@ -35,6 +36,31 @@ async def resume(client):
     client._connection._guilds = {1: visible_guild()}
     await client.on_resumed()
     await drained(client)
+
+
+@pytest.mark.parametrize("cut", ["boundary", "water", "refresh"])
+def test_failed_optical_evidence_cannot_drop_an_input_or_block_a_still(tmp_path, monkeypatch, cut):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            if cut != "boundary":
+                await client.advance_life(1, clock.wall)
+                await drained(client)
+                assert dest.names == ["plant.gif"]
+                clock.add(1)
+            broken = Mock(side_effect=RuntimeError("optional evidence unavailable"))
+            monkeypatch.setattr(vesper, "visible", broken)
+            if cut == "refresh":
+                await client.refresh_channel_message(1)
+            else:
+                await client.on_message(message())
+                assert client.state(1).moisture == 1 and client._windows
+            await drained(client)
+            broken.assert_called_once()
+            assert dest.names == (["plant.png"] if cut == "boundary" else ["plant.gif", "plant.png"])
+            assert client.state(1).clock.ticks == client.state(1).structure.step_count == 1
+            confirm_png(client, clock, dest)
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(

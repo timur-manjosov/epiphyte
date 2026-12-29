@@ -2327,11 +2327,8 @@ class EpiphyteClient(discord.Client):
                 raise
             finally:
                 self._accepted(guild, start, end, target)
-                if self._states[guild].clock == target and (
-                    not opening or not self._consider(guild, end, opening, previous)
-                ):
-                    self._discard_opening(guild)
-                    self._request(guild)
+                if self._states[guild].clock == target:
+                    self._after_step(guild, end, opening, previous)
             if self._boundaries.get(guild) is not end:
                 return None
         return target
@@ -2737,12 +2734,23 @@ class EpiphyteClient(discord.Client):
 
     # --- a single opportunity after an observed biological opening ------------
 
+    def _after_step(
+        self, guild: int, end: observation.Boundary, opening: str | None, previous: ledger.Receipt | None
+    ) -> None:
+        """Never let an optional handoff interrupt the input that crossed the hour."""
+        if opening and self._gif_enabled:
+            try:
+                if self._consider(guild, end, opening, previous):
+                    return
+            except Exception as error:  # noqa: BLE001 — isolated after commit and publication
+                _log.warning("Opening unavailable in guild %s (%s).", guild, type(error).__name__)
+        self._discard_opening(guild)
+        self._request(guild)
+
     def _consider(
         self, guild: int, end: observation.Boundary, kind: str, previous: ledger.Receipt | None
     ) -> bool:
         """Accept only the writer's fresh evidence on an already confirmed route."""
-        if not self._gif_enabled:
-            return False
         state = self._states[guild]
         epoch = self._epochs.get(guild)
         if (
@@ -2769,6 +2777,7 @@ class EpiphyteClient(discord.Client):
             or self._outbox.closed
             or self._lane(guild).locked()
             or self._slots.locked()
+            or not self._cache.can_animate()
             or self._cross_section(guild, end.wall)
             or not vesper.visible(kind, state.structure, state.moisture)
         ):
@@ -2813,6 +2822,16 @@ class EpiphyteClient(discord.Client):
         self._arm_return()  # a timer may fire slightly early
 
     def _still_current(self, window: _Window) -> _Drawing | None:
+        """Evidence is optional, including during water settlement and PNG refresh."""
+        try:
+            return self._read_opening(window)
+        except Exception as error:  # noqa: BLE001 — invalidate only the optional presentation
+            _log.warning(
+                "Opening invalid in guild %s (%s).", window.moment.event.guild, type(error).__name__
+            )
+            return None
+
+    def _read_opening(self, window: _Window) -> _Drawing | None:
         """Recheck the weak body, effective organs and route without any await."""
         m = window.moment
         guild = m.event.guild

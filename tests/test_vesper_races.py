@@ -322,12 +322,15 @@ def test_eight_committed_openings_lend_one_slot_and_leave_the_other_for_seven_st
 
             one = Mock(side_effect=held)
             monkeypatch.setattr(bot, "_animate", one)
+            candidates = Mock(wraps=vesper.Moment)
+            monkeypatch.setattr(vesper, "Moment", candidates)
             try:
                 await client.advance_life(1, clock.wall)
                 await until(begun.is_set)
                 await asyncio.gather(*(client.advance_life(g, clock.wall) for g in range(2, 9)))
                 assert all(state.clock.ticks == 1 for state in client._storage.load_all().values())
                 await until(lambda: all(d.names == ["plant.png"] for d in others))
+                candidates.assert_called_once()
                 assert not dest.names and client._cache.animating
                 assert len(client._openings) == 1 and client._cache.peak <= flow.PENDING
             finally:
@@ -341,6 +344,36 @@ def test_eight_committed_openings_lend_one_slot_and_leave_the_other_for_seven_st
             assert dest.names == ["plant.gif", "plant.png"]
             assert all(d.names == ["plant.png"] for d in others)
             assert not client._openings and not client._return_timer
+
+    asyncio.run(run())
+
+
+def test_busy_still_declines_before_candidate_or_any_optional_organ_work(tmp_path, monkeypatch):
+    async def run():
+        async with window(tmp_path, monkeypatch, steps=335) as (client, clock, dest, _):
+            begun, release = threading.Event(), threading.Event()
+
+            def blocked():
+                begun.set()
+                assert release.wait(10)
+                return b"older job"
+
+            check = Mock(wraps=vesper.visible)
+            monkeypatch.setattr(vesper, "visible", check)
+            prior = asyncio.create_task(client._cache.get(b"independent", blocked))
+            try:
+                await until(begun.is_set)
+                await client.advance_life(1, clock.wall)
+                await drained(client)
+                assert dest.names == ["plant.png"] and not prior.done()
+                assert client.state(1).structure.stats.in_bloom
+                confirm_png(client, clock, dest)
+                check.assert_not_called()
+            finally:
+                release.set()
+                await prior
+            await client.refresh_channel_message(1)
+            assert dest.names == ["plant.png"]
 
     asyncio.run(run())
 
