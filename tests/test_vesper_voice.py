@@ -286,6 +286,10 @@ def test_motifs_are_legible_and_no_condition_spends_evidence_it_does_not_have():
 def test_all_reachable_pairings_have_two_sentences_and_a_bounded_paragraph():
     import re
 
+    def phrases(sentence):
+        words = re.findall(r"[a-z']+", sentence.lower())
+        return set(zip(words, words[1:], words[2:], strict=False))
+
     longest = 0
     pairings = 0
     for hue, spacing, angle in product((0, 63, 127), (0, 127), (0, 127)):
@@ -300,6 +304,7 @@ def test_all_reachable_pairings_have_two_sentences_and_a_bounded_paragraph():
                 for a, b in product(first, voice._family(body, profile, "chapter")):
                     paragraph = a + " " + b
                     assert paragraph.count(".") == 2 and a != b
+                    assert not (phrases(a) & phrases(b)), paragraph
                     assert units(paragraph) <= 160
                     assert a[0].isupper() and b[0].isupper()
                     for title in headings:
