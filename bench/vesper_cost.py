@@ -228,12 +228,22 @@ async def parallel(trial: study.Trial, p: Structure, n: int, large: jc.Case | No
     samples: list[float] = []
     rounds: list[Report] = []
     total: list[float] = []
+    movies: list[float] = []
+    stills: list[float] = []
     digests = set()
     jobs = 2 if large else 1
+
+    def timed(work: Callable[[], bytes], spans: list[float]) -> bytes:
+        # Start inside the worker, after both have reached the barrier.
+        start = Clock()
+        data = work()
+        spans.append(jc.ms(start))
+        return data
+
     for _ in range(n):
         cache = flow.RenderCache()
         barrier = threading.Barrier(jobs, timeout=30)
-        movie = partial(jc.simultaneous, barrier, partial(_movie, trial, p))
+        movie = partial(jc.simultaneous, barrier, partial(timed, partial(_movie, trial, p), movies))
         done = asyncio.Event()
         lag: list[float] = []
         ticker = asyncio.create_task(jc.lag_probe(done, lag))
@@ -243,7 +253,7 @@ async def parallel(trial: study.Trial, p: Structure, n: int, large: jc.Case | No
         if large:
             await asyncio.sleep(0)
             assert cache.animating
-            draw = partial(jc.simultaneous, barrier, large.draw("production"))
+            draw = partial(jc.simultaneous, barrier, partial(timed, large.draw("production"), stills))
             png = await cache.get(flow.digest(("large", large.tag)), draw)
         data = await clip
         total.append(jc.ms(t))
@@ -258,6 +268,8 @@ async def parallel(trial: study.Trial, p: Structure, n: int, large: jc.Case | No
     assert data and len(digests) == 1
     return dict(
         wall_ms=jc.stats(total),
+        movie_ms=jc.stats(movies),
+        still_ms=jc.stats(stills) if stills else None,
         peak=cache.peak,
         lag_ms=jc.stats(samples, ticker=True),
         lag_over_ms={k: sum(t > k for t in samples) for k in LIMITS},
