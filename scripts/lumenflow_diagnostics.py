@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass
 from itertools import pairwise
 from unittest.mock import patch
@@ -11,6 +12,14 @@ from PIL import Image, ImageChops, ImageDraw
 import render
 import structure as s
 from jadeweave import SIZE, anatomy, composition, light, material, portrait, wood
+
+
+def replay(p: s.Structure, m: float, voice: float = 0.0, wind: bool = False) -> io.BytesIO:
+    """Recheck 1.4 witnesses directly against the original neutral compositor."""
+    if s.is_germ(p):
+        raise ValueError("Expected a Lumenflow body")
+    g = s.genome_from_seed(p.seed)
+    return portrait.portrait(p, m, g, voice, wind, render._parch(render._bloom_color(g), m))
 
 
 class Trace(composition.Canvas):

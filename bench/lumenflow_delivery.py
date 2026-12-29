@@ -3,7 +3,9 @@
     python bench/lumenflow_delivery.py mixed --base ../base --repeat 5
     python bench/lumenflow_delivery.py ack --base ../base --repeat 4
 
-The driver alternates fresh interpreters. No client connects to Discord.
+Compare Aureole to the Lumenflow merge. For the historical comparison
+to Jadeweave run the 67d4e7e edition instead. The driver alternates
+fresh interpreters. No client connects to Discord.
 """
 
 from __future__ import annotations
@@ -76,11 +78,16 @@ async def mixed(root: Path) -> Report:
         return 600 + hour * 3600
 
     def render(
-        p: structure.Structure, m: float, voice: float, rings: tuple[structure.Ring, ...], wind: bool
+        p: structure.Structure,
+        m: float,
+        voice: float,
+        rings: tuple[structure.Ring, ...],
+        wind: bool,
+        *phase: int,
     ) -> bytes:
-        assert not rings
+        assert not rings and phase in ((), (0,))  # January for either checkout
         start = Clock()
-        png = original(p, m, voice, rings, wind)
+        png = original(p, m, voice, rings, wind, *phase)
         paints[-1].append((start, Clock()))
         portraits[-1].append((p, m, voice, wind))
         return png
@@ -190,8 +197,11 @@ async def ack(tag: str) -> Report:
         await callback(interaction)
         complete.append(jc.ms(due))
 
-    start = Clock()
-    await asyncio.gather(*pending, *(invoke(start + i * 0.0125) for i in range(8)))
+    # Match the wall reading used to prepare the painter keys. The cache,
+    # the event loop and all instrument clocks continue to use real time.
+    with patch.object(bot, "time", SimpleNamespace(time=lambda: wall, monotonic=time.monotonic)):
+        start = Clock()
+        await asyncio.gather(*pending, *(invoke(start + i * 0.0125) for i in range(8)))
     done.set()
     await probe
     assert len(late) == len(entered) == len(complete) == 8
@@ -203,6 +213,9 @@ async def ack(tag: str) -> Report:
         callback_ms=entered,
         done_ms=complete,
         lag_ms=jc.stats(samples, ticker=True),
+        lag_over_ms={k: sum(t > k for t in samples) for k in (15, 30, 50, 100, 200)},
+        body=expected.hex(),
+        guest=len(p.epiphyte.structure.nodes) if p.epiphyte else 0,
         shared=cache.shared,
         hits=cache.hits,
         misses=cache.misses,
@@ -213,7 +226,7 @@ async def ack(tag: str) -> Report:
 
 def run() -> None:
     """Compare the pinned revision and current code in alternating order."""
-    from lumenflow_baseline import BASE, verify
+    from aureole_baseline import BASE, verify
 
     if not __debug__:
         raise RuntimeError("The benchmark requires its delivery and equality checks")
@@ -240,6 +253,8 @@ def run() -> None:
                 assert row["before"]["inputs"] == row["after"]["inputs"]
                 assert row["before"]["portraits"] == row["after"]["portraits"]
                 assert row["before"]["final"] == row["after"]["final"]
+            else:
+                assert row["before"]["body"] == row["after"]["body"]
             rows.append(row)
     print(json.dumps(dict(baseline=BASE, task=args.task, cases=rows), indent=2))
 

@@ -27,6 +27,7 @@ from jadeweave_study import SEEDS, Life, scarred, standard, start
 from lumenflow_study import VARIANTS, study
 
 import flow
+import jadeweave
 import render
 import structure as s
 from jadeweave import SIZE, anatomy, leaves, material
@@ -75,9 +76,16 @@ class Book(jade.Gallery):
             data = baseline.earlier(self.base, p, m, voice, wind)
         else:
             assert method in VARIANTS
-            version = render.projection(p) if method == "lumenflow" else f"study/{method}-1"
-            with study(method):
+            if s.is_germ(p):
+                assert method == "lumenflow"
+                version = render.FIRSTLIGHT
                 data = flow.paint(p, m, voice, (), wind)
+            else:
+                # The public renderer has since moved to Aureole. These
+                # controls and their archived witnesses use the 1.4 room.
+                version = jadeweave.VERSION if method == "lumenflow" else f"study/{method}-1"
+                with study(method):
+                    data = diagnostics.replay(p, m, voice, wind).getvalue()
         assert before == flow._body(p)
         assert not keep or method == "lumenflow"
         out = self.record(key, life, m, case.subject, voice, wind, version, data, keep)

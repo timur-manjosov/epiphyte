@@ -3,7 +3,7 @@
 This module only draws. It performs no growth or dieback computation — it receives
 an already-grown :class:`structure.Structure`, the plant's current vitality
 (moisture) and its :class:`structure.Genome`, and draws the lone living germ with Firstlight.
-Grown bodies use the disposable Jadeweave scene. Rings supersede both portraits
+Grown bodies use Aureole over Jadeweave anatomy and Lumenflow optics. Rings supersede both portraits
 on the annual cross-section day. All three are read-only.
 
 The Nord renderer below is retained for explicit historical capture and
@@ -73,9 +73,9 @@ from collections.abc import Callable
 
 from PIL import Image, ImageDraw
 
+import aureole
 import firstlight
-import jadeweave
-from jadeweave import portrait
+from aureole import portrait
 from structure import (
     Genome,
     NodeState,
@@ -277,7 +277,7 @@ def projection(plant: Structure, rings: tuple[Ring, ...] = ()) -> str:
     """The same public projection domain for cache identity and actual painting."""
     if rings:
         return RINGS
-    return FIRSTLIGHT if is_germ(plant) else jadeweave.VERSION
+    return FIRSTLIGHT if is_germ(plant) else aureole.VERSION
 
 
 def render(
@@ -286,12 +286,13 @@ def render(
     genome: Genome,
     voice_activity: float = 0.0,
     wind: bool = False,
+    phase: int = 0,
 ) -> io.BytesIO:
-    """Return the public portrait, rewound for attachment."""
+    """Return the public portrait. Offline callers default to the first phase."""
     if projection(structure) == FIRSTLIGHT:
         return firstlight.portrait(structure.seed, moisture)
     dye = _parch(_bloom_color(genome), moisture)
-    return portrait.portrait(structure, moisture, genome, voice_activity, wind, dye)
+    return portrait.portrait(structure, moisture, genome, voice_activity, wind, dye, phase)
 
 
 def render_legacy(

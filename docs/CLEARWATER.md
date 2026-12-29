@@ -14,6 +14,9 @@ Only observed time now evaporates, and delivery has its own schedule. The
 ordinary one-hour step, growth functions, six signals, default intents, three
 commands, Firstlight and Nord images were unchanged in 1.2.
 [Jadeweave](JADEWEAVE.md) replaces the grown display projection in 1.3.
+[Aureole](AUREOLE.md#quiet-seasons) carries Lumenflow's illuminated
+body into a shared room in 1.5. Only the grown key reads a UTC quarter.
+The observation clock and delivery receipts keep the contracts below.
 
 ## Identity and retention
 

@@ -6,6 +6,8 @@
     python bench/lumenflow_cost.py study > studies.json
     python bench/lumenflow_cost.py profile > stages.json
 
+Use these commands at 67d4e7e for the historical comparison. The Aureole
+driver reuses the process, sampling and profiling tools in this module.
 Use a trusted git archive of the Jadeweave merge for --base. Each experiment
 also accepts positional scenario names and --repeat N. Run one at a time.
 """
@@ -196,9 +198,11 @@ class Peer:
 
 
 @contextmanager
-def peer(root: Path, task: str, tag: str, n: int, variant: str, jobs: int = 1) -> Iterator[Peer]:
+def peer(
+    root: Path, task: str, tag: str, n: int, variant: str, jobs: int = 1, *, driver: str = __file__
+) -> Iterator[Peer]:
     """Do not leave a child waiting for a command if a comparison fails."""
-    cmd = [sys.executable, "-I", __file__, "_child", str(root), task, tag, variant, str(jobs), str(n)]
+    cmd = [sys.executable, "-I", driver, "_child", str(root), task, tag, variant, str(jobs), str(n)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
             yield Peer(proc)
@@ -222,9 +226,11 @@ def alternate(root: Path, tag: str, n: int) -> Report:
     return dict(tag=tag, before=before, after=after)
 
 
-def isolated(root: Path, task: str, tag: str, n: int, variant: str, jobs: int) -> Report:
+def isolated(
+    root: Path, task: str, tag: str, n: int, variant: str, jobs: int, *, driver: str = __file__
+) -> Report:
     """Sample current resident pages from outside the measured process."""
-    with peer(root, task, tag, n, variant, jobs) as proc:
+    with peer(root, task, tag, n, variant, jobs, driver=driver) as proc:
         readings = [proc.row["loaded_kib"]]
         proc.send("go")
         source = proc.process.stdout
@@ -241,7 +247,12 @@ def isolated(root: Path, task: str, tag: str, n: int, variant: str, jobs: int) -
     return result
 
 
-def profile(tag: str, n: int) -> Report:
+def profile(
+    tag: str,
+    n: int,
+    extra: tuple[tuple[Any, str, str], ...] = (),
+    reset: Callable[[], None] = jc.reset,
+) -> Report:
     """Exclusive nested wall times, replayed separately from normal calls."""
     from unittest.mock import patch
 
@@ -290,15 +301,23 @@ def profile(tag: str, n: int) -> Report:
         (material, "backdrop", "room"),
         (Image.Image, "save", "png"),
         (flow, "fingerprint", "identity"),
+        *extra,
     ]
     total: defaultdict[str, float] = defaultdict(float)
     stack = ["setup"]
     calls: Counter[str] = Counter()
+    visible = 0
 
     def timed(fn: Callable[..., Any], name: str) -> Callable[..., Any]:
         def measured(*args: Any, **kwargs: Any) -> Any:
+            nonlocal visible
+            # The optional finer measurement subtracts only a paste onto
+            # this canvas's visible source. Do not retain the canvas.
+            if name == "visible_paste" and (stack[-1] != "occlusion" or id(args[0]) != visible):
+                return fn(*args, **kwargs)
             calls[name] += 1
             if name == "occlusion":
+                visible = id(args[0].visible)
                 patch = args[1]
                 calls["tile_pixels"] += patch.width * patch.height
             if name == "leaf_mesh_and_affine":
@@ -323,7 +342,7 @@ def profile(tag: str, n: int) -> Report:
         for module, attribute, group in boundaries:
             patches.enter_context(patch.object(module, attribute, timed(getattr(module, attribute), group)))
         for _ in range(n):
-            jc.reset()
+            reset()
             total.clear()
             calls.clear()
             start = Clock()
@@ -338,6 +357,7 @@ def profile(tag: str, n: int) -> Report:
         voice=voice,
         calls=calls,
         png_bytes=len(expected),
+        png_sha256=hashlib.sha256(expected).hexdigest(),
         stages={k: jc.stats([r[k] for r in rounds]) for k in rounds[0]},
     )
 

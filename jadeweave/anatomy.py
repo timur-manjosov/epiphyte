@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import structure
 from structure import Genome, NodeState, Structure
@@ -126,6 +126,15 @@ def _fit(bodies: list[Body]) -> float:
     return 1 / math.hypot(unit / MAX_PITCH, max(width / SPAN_X, height / SPAN_Y))
 
 
+@dataclass(frozen=True, slots=True)
+class Envelope:
+    """Wet terminal reserve about CENTRE and the basal anchor before posture."""
+
+    width: float
+    height: float
+    base: Point
+
+
 @dataclass(slots=True)
 class Layer:
     """A projected body. Positions refer to node centres, including the host."""
@@ -136,6 +145,7 @@ class Layer:
     pitch: float
     length: float
     distal: list[float]
+    envelope: Envelope = field(init=False)
 
     def at(self, i: int) -> Point:
         """Position in output pixels, y down."""
@@ -169,12 +179,14 @@ def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = No
     sag = min(MAX_SAG, 0.21 * upper * factor) * (1 - water)
     cx = CENTRE[0] - factor * (left + right) * 0.5
     cy = CENTRE[1] - factor * (top + bottom) * 0.5
+    envelope = Envelope((right - left) * factor, (bottom - top) * factor, (cx, cy))
     # Settle the very first bare axis closer to the centre as leaves fall.
     bare = not any(b.plant.active_tips for b in bodies)
     settle = 1.0 if bare else max(0.0, 1 - water * 3)
     cy += min(0.0, CENTRE[1] + upper * factor / 2 - cy) * settle
     sway = (MAX_SWAY if bodies[0].plant.seed % 2 == 0 else -MAX_SWAY) if wind else 0.0
     for layer in layers:
+        layer.envelope = envelope
         layer.pitch *= factor
         layer.length *= factor
         for i, v in enumerate(layer.y):

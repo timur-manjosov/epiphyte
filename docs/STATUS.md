@@ -29,14 +29,191 @@ the clean supplied 1.3 head. Both the merge and that head have tree
 `7dca0235269ccd27ab32d64936b34578caafc6d8`. The fetched `origin/main`,
 Git ancestry through all four merges and the GitHub merge record agree.
 
-**Aureveil 1.4 Lumenflow · READY FOR REVIEW**.
-`feat/aureveil-1-4-lumenflow` starts at that exact Jadeweave merge.
-The [design and evidence](LUMENFLOW.md) accompany the feature PR to
-`main`. Technical and artistic approval belong to the maintainer.
-No 1.4 merge, tag, access to production, migration or deployment.
-The deployment hold through the review of 1.7 Lucent and the
+**Aureveil 1.4 Lumenflow · MERGED**.
+[PR #16](https://github.com/timur-manjosov/epiphyte/pull/16) merged as
+`67d4e7eceb01ef2ad87b01fcdf558f7028679e6f`. Git verifies its parents
+as the Jadeweave merge above and the supplied clean Lumenflow head
+`b2c204e36c0cb2e018de0eb7d3e0558d1d418039`. The latter and the merge
+share tree `9256f6dd3cc03ff787f049bd1e1f5a75aed7ecfb`. The fetched
+`origin/main` and the remote main ref pointed to that merge before
+1.5. Git ancestry includes all four preceding Aureveil merges.
+
+**Aureveil 1.5 Aureole · READY FOR REVIEW**.
+`feat/aureveil-1-5-aureole` starts at that exact Lumenflow merge.
+The [design, evidence and limits](AUREOLE.md) accompany the feature
+PR to `main`. Technical and artistic approval are separate maintainer
+decisions. No 1.5 merge, tag, access to production, migration or
+deployment. The installation still predates Firstlight. Preserve the
 [cumulative stopped upgrade and restore](../DEPLOY.md#firstlight-upgrade)
-still apply.
+and hold deployment through approval of 1.7 Lucent.
+
+## Aureole changes
+
+* The [approved 1.5 step](ROADMAP.md) continues the current portrait.
+  The preceding hold ended with the 1.4 review, verified Git merge
+  and this commission. Follow [AGENTS.md](../AGENTS.md), the actual
+  tests and Clearwater observation clock where earlier notes in
+  [CLAUDE.md](../CLAUDE.md)
+  describe Nord as the main image, wall time as growth time or a
+  narrower test scope. Nord remains the historical painter. This
+  review goes through one feature PR. No public issues.
+* `aureole/1` uses the existing camera reserve across host and
+  passenger. One exposure deposits premultiplied material, visible
+  biological light and coverage. Factor out the room per channel.
+  Keep both scatter fields. Hamming sampling avoids ringing on
+  separated silver edges. Every 40 working pixels map to 17 in
+  the new camera and three in the vertical mirror. The displaced,
+  attenuated mirror can carry material with no biological light.
+  The eight rims at y=508 follow the foot of the same exposure.
+* Each of the nine existing fields supplies one normalized trait
+  of the four nested gold strokes. Individual glints use independent
+  local streams. The reserve sets framing. The late sky takes one
+  of four small colour shifts at calendar quarters in UTC. Only
+  the background responds. No invented branches, organisms or dates.
+  No additional image input, service or runtime dependency.
+* Public reconciliation and private defer precede the corresponding
+  snapshot. The descriptor and painter share the same frozen inputs.
+  The phase affects only grown keys. Confirmed `lumenflow/1` images
+  refresh on ordinary delivery. `firstlight/2` and `rings/1` retain
+  their keys. An unchanged receipt can bypass the byte cache, a text
+  edit can retain its attachment and equal PNG content can survive
+  a new semantic key. Keep all queue, cache and permit limits.
+* Keep coordinates, growth, physiological light, moisture, voice,
+  observation time, HMAC scope, commands, intents, storage, lifecycle
+  transactions and history. Viewing stays biologically passive.
+  Re-anchoring still has a separate route write. Neither the calendar
+  nor water needs a key file, column, migration or scheduler of its own.
+  The existing lock and cancellation rules still apply.
+
+## Aureole verification
+
+Local, offline tests in the existing environment with temporary
+databases, fixtures and Discord mocks. CPython 3.11.18, Pillow 12.3.0,
+zlib 1.3.1, discord.py 2.7.1, mypy 2.4.0, Ruff 0.17.8. The 1.4
+checkout passed 1,549 tests in 183.40 s before this work.
+
+```sh
+unset EPIPHYTE_TOKEN EPIPHYTE_KEY_FILE
+export PYTHONHASHSEED=37577 TZ=UTC
+python -m mypy
+ruff check .
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
+ruff format --check aureole/ firstlight.py flow.py jadeweave/ scripts/aureole_*.py scripts/lumenflow_*.py scripts/jadeweave_*.py bench/jadeweave_cost.py bench/aureole*.py bench/lumenflow_*.py tests/test_aureole*.py tests/test_lumenflow*.py tests/test_jadeweave_contract.py tests/test_jadeweave_scene.py
+python -m pytest -q -ra tests/test_aureole*.py --tb=short
+python -m pytest -q -ra tests/test_firstlight.py tests/test_jadeweave*.py tests/test_lumenflow*.py tests/test_history.py tests/test_persistence.py tests/test_rings.py tests/test_restart.py tests/test_clearwater*.py tests/test_alt_text.py tests/test_bot.py tests/test_shutdown_e2e.py tests/test_wind.py tests/test_backup.py tests/test_quarantine.py --tb=short
+python -m pytest -q -ra
+git diff --check 67d4e7eceb01ef2ad87b01fcdf558f7028679e6f
+```
+
+* 1,610 tests passed in 244.58 s. No failures or skips.
+  The two focused runs passed 60 and 498 respectively
+  and overlap the full suite. One discord.py `audioop` deprecation
+  warning per run. Mypy passed on 52 configured files. Lint,
+  token-free import and the targeted format check (52 files)
+  passed. The [reproduction commands](AUREOLE.md#reproduction) cover
+  the paired renders and benchmarks.
+* All 72 Firstlight v2 files, decoded rasters and semantic keys
+  reproduced. All 48 original v1 equalities remain. The 24 differences
+  are exactly the earlier high-water seed changes. Additional agreement
+  at 512 extreme genomes, 108 Nord renders and 40 ring projections.
+  Of 950 prior keys, only the 790 grown projections changed. Replayed
+  588 recipes through split growth and serialization. Earlier body and
+  image bytes, stable-clock archive metadata, digests and life events
+  agreed. The stopped upgrade tests used disposable copies only.
+* 512 joint corners, all 128 values of each allele, real successor
+  mutations and fixed-detail controls exercise the inherited signature.
+  The contour, bounds, light and coverage tests include a living
+  passenger on dead tissue and a fully dead exposure. Compare
+  [36 neutral reconstructions](../assets/reviews/aureole/neutral.csv)
+  with the earlier room. They retain the ordered patches and direct
+  sources. The small differences on recomposition are measured
+  [here](AUREOLE.md#checks-on-the-separation).
+* Two independent processes with different time zones and hash seeds
+  agreed on all 988 single images and [52 review files](../assets/reviews/aureole).
+  Replayed the past Lumenflow gallery, including the 971 raw files,
+  and checked it against the earlier release. The native control in
+  the older cost harness exposed a stale sample grid. Both the crop
+  and allocation now use the actual study grid. The older timer also
+  clears the new sky and includes room composition. The corrected
+  control and cold-path checks pass.
+
+### Aureole visual review
+
+* Compare [three treatments](AUREOLE.md#three-rooms), the
+  [72-cell matrix](../assets/reviews/aureole/matrix-1.jpg),
+  [direct pairs](../assets/reviews/aureole/paired-1.jpg),
+  [families](../assets/reviews/aureole/family-1.jpg),
+  [four growth sequences](AUREOLE.md#the-first-extension),
+  [water source](../assets/reviews/aureole/optics-1.jpg),
+  [root series](../assets/reviews/aureole/roots.png) and
+  [nine portraits](../assets/reviews/aureole/selection.jpg).
+  The full [visual index](AUREOLE.md#visual-review) includes the old
+  hosts, dry and silver bodies, scars, actual flowers and guests.
+* My reading is that gold, mist and pool now belong to the same
+  world on both sides of the first extension. The seed opens into
+  a visibly different anatomy. The greatest trade is the smaller
+  apparent crown. Examine the gap under high branches, the reflected
+  fine roots, 48-pixel previews, dense leaves against the gold and
+  subtle family resemblances. No live client checks. The final
+  judgement belongs to the maintainer.
+
+### Aureole measurements
+
+New same-machine comparisons with the 1.4 merge. Values in
+milliseconds except where stated. These are local Linux tests with
+mock delivery. [Methods, full tables and limits](AUREOLE.md#measured-cost)
+include the older comparison tools, separate cold and warm runs,
+profiling, the two repetition blocks and peak sampling.
+
+* Two series of 48 alternating cold pairs per size. Seven out of
+  eight sizes meet their p95 target. First extension 162.8 → 157.1.
+  Largest host and guest 1,049.4 → 1,029.5. The 1.5 medians are
+  97.7 and 801.1 respectively.
+* Including the extra dense runs gives 624 pairs at 218 nodes with
+  160 blades. Cold p95 372.8 → **397.2**. Both miss 350. One block
+  exceeded 400 in both editions and a second in Aureole. Leaving out
+  any one block gives 375.8–403.3 for 1.5. Warm p95 for the two size
+  series together was 411.1, for all ten blocks 363.9. The original
+  dense target of 300 stays open for Lucent.
+* Seven instrumented cases with 24 draws each give medians from
+  26.1 to 30.0 for the room and water, 40.0 to 50.3 including
+  separation. The dense membrane and mesh together cost about 82.
+  Reuse four skies. Limit the raster areas and sample highlights
+  over adjacent chords. Keep the existing PNG encoder.
+* The grown 72-image matrix reached 246.4 KiB p95 and 251.1 maximum.
+  Across all 762 Aureole files the largest was 287.7 KiB. The
+  twelve direct pairs rose from 163.3 to 220.0 median. Keep all
+  existing byte limits.
+* At 71,472 + 8,260 nodes additional sampled RSS stayed within
+  42.2 MiB for one and 81.0 MiB for two drawings in two blocks.
+  Maximum workload p95 of loop delay in the first block was
+  8.21 → 7.65 and in the second 7.71 → 6.35. All six loads met
+  15 and the 1.5× criterion in both. The longest single pause of
+  290.46 occurred in the first Aureole block. The repeated peak
+  on the same pair was 65.53. The cause remains open.
+* With two painters and eight further private readers, the largest
+  input reached 23.728 → **16.153** scheduled-to-defer p95 across
+  384 deadlines per edition. Both miss 10. From handler entry the
+  p95 was 0.0462 → 0.0664. Traced acknowledgements in 1.5 all
+  preceded the first sky. The shorter trace and one dense block
+  exceeded 1.5× their controls. The combined regular runs for each
+  body were below that ratio.
+* 48 independent paired runs for 16 guilds. Median of run medians
+  2.344 → **2.434 s**, +3.85%. Within 10% and 3.0 s, over the
+  2.40 s aim. Biological time 230.0 → 222.1. All 48 unchanged
+  renders and uploads were skipped in every run even with empty
+  bytes and after expiry. In a separate quarter crossing only
+  11 grown attachments changed. Four seeds and a ring kept their
+  projections. 48/48 skips on each side.
+
+Please decide on the dense, mixed and private timing exceptions and
+the isolated stalls. Neither measured timing nor visual review here
+establishes readiness for production.
+
+## Earlier Lumenflow record
+
+The following changes and measurements describe the 1.4 review.
+Use the merge evidence above for its present status.
 
 ## Lumenflow changes
 
@@ -758,13 +935,14 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Review the [Lumenflow portraits](LUMENFLOW.md#visual-review) alongside
-the optical model, cold timings and private delivery changes. Keep
-deployment on hold. The next planned update is **1.5 Aureole**.
-It needs separate approval after human review and a verified 1.4 merge.
-No subsequent update has started. Rehearse the full stopped upgrade,
-key recovery, permissions, capacity and client behaviour on controlled
-test installations before any future rollout.
+Review the [static world](AUREOLE.md#visual-review), the
+[inherited geometry](AUREOLE.md#inherited-aureole), the
+[measured limits](AUREOLE.md#measured-cost) and the delivery changes.
+Keep deployment on hold. The next planned update is **1.6 Vesper**.
+It needs separate approval after technical and artistic review and
+a verified 1.5 merge. No subsequent update has started. Rehearse
+the full stopped upgrade, key recovery, permissions, capacity and
+client behaviour on controlled test installations before any rollout.
 
 ## Roadmap progress
 
@@ -773,8 +951,8 @@ test installations before any future rollout.
 | 1.1 | Firstlight | MERGED |
 | 1.2 | Clearwater | MERGED |
 | 1.3 | Jadeweave | MERGED |
-| 1.4 | Lumenflow | READY FOR REVIEW |
-| 1.5 | Aureole | PLANNED |
+| 1.4 | Lumenflow | MERGED |
+| 1.5 | Aureole | READY FOR REVIEW |
 | 1.6 | Vesper | PLANNED |
 | 1.7 | Lucent | PLANNED |
 | 2.1 | Chronoseed | PLANNED |

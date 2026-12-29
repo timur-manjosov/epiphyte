@@ -2,7 +2,7 @@
 
 Each draw deposits an RGBA surface and a separate, unassociated source.
 An opaque surface without a source erases all direct light behind it.
-Only visible sources enter the two bounded, frame-wide diffusion passes.
+Only visible sources enter the two bounded diffusion passes.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from jadeweave import SIZE, light
 from jadeweave.material import SAMPLE, Colour, mix, ramp
 
 Origin = tuple[int, int]
+Box = tuple[int, int, int, int]
 
 
 def _lamp(colour: Colour) -> bytes:
@@ -70,14 +71,25 @@ def _falloff() -> Image.Image:
 _WINDOW = _falloff()
 
 
-def scatter(visible: Image.Image) -> Image.Image:
+def scatter(visible: Image.Image, size: tuple[int, int] = SIZE) -> Image.Image:
     """A narrow penumbra and a slower falloff, both at bounded raster cost."""
     small = visible.reduce(SAMPLE * 2)
-    near = small.filter(ImageFilter.GaussianBlur(1.16)).point(_NEAR)
-    far = small.filter(ImageFilter.GaussianBlur(6.25)).point(_FAR)
-    diffuse = ImageChops.screen(near, far)
-    diffuse.paste((0, 0, 0), (0, 0, *diffuse.size), _WINDOW)
-    return diffuse.resize(SIZE, Image.Resampling.BILINEAR)
+    bounds = small.getbbox()
+    if not bounds:
+        return Image.new("RGB", size)
+    # Pillow's three extended box passes for sigma 6.25 each reach at
+    # most seven samples. Clip only at the original boundary, where
+    # extending the edge pixel is exactly the uncropped operation.
+    x, y, u, v = bounds
+    pad = 3 * 7
+    box = max(0, x - pad), max(0, y - pad), min(small.width, u + pad), min(small.height, v + pad)
+    sources = small.crop(box)
+    near = sources.filter(ImageFilter.GaussianBlur(1.16)).point(_NEAR)
+    far = sources.filter(ImageFilter.GaussianBlur(6.25)).point(_FAR)
+    diffuse = Image.new("RGB", small.size)
+    diffuse.paste(ImageChops.screen(near, far), box)
+    diffuse.paste(Image.new("RGB", small.size), (0, 0), _WINDOW)
+    return diffuse.resize(size, Image.Resampling.BILINEAR)
 
 
 class Canvas:
@@ -103,3 +115,51 @@ class Canvas:
         lit = ImageChops.screen(self.surface, self.visible)
         direct = lit.resize(SIZE, Image.Resampling.LANCZOS)
         return ImageChops.screen(direct, scatter(self.visible))
+
+
+@dataclass(frozen=True, slots=True)
+class Transfer:
+    """The lit body on black and its per-channel extinction of the room."""
+
+    material: Image.Image
+    lit: Image.Image
+    extinction: Image.Image
+
+    def over(self, room: Image.Image) -> Image.Image:
+        """Add the transmitted background. The foreground already carries alpha."""
+        lit, extinction = self.lit, self.extinction
+        if room.size != lit.size:
+            # Use the same non-negative kernel on both premultiplied terms.
+            # A negative lobe can brighten an opaque silver edge on black.
+            lit = lit.resize(room.size, Image.Resampling.HAMMING)
+            extinction = extinction.resize(room.size, Image.Resampling.HAMMING)
+        return ImageChops.add(lit, ImageChops.multiply(room, ImageChops.invert(extinction)))
+
+
+class Plate(Canvas):
+    """Isolate a single exposure into premultiplied material, light and coverage."""
+
+    def __init__(self, size: tuple[int, int]) -> None:
+        super().__init__(Image.new("RGB", size))
+        self.coverage = Image.new("L", size)
+
+    def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
+        """Apply the patch alpha once to each of the three independent planes."""
+        super().deposit(patch, at, source)
+        x, y = at
+        self.coverage.paste(255, (x, y, x + patch.width, y + patch.height), patch)
+
+    def transfer(self, box: Box | None = None) -> Transfer:
+        """Factor Lumenflow's direct light before resampling or adding the room.
+
+        For material M, coverage A, visible emission V and background B,
+        screen(M + (1-A)B, V) = screen(M,V) + (1-A)(1-V)B, per channel.
+        The visible source has already been attenuated by all nearer surfaces.
+        """
+        material = self.surface.crop(box)
+        extinction = self.visible.crop(box)
+        lit = ImageChops.screen(material, extinction)
+        # A cropped constant image uses Pillow's image-to-image blending
+        # path, with the same byte rounding as a masked solid fill.
+        extinction.paste(Image.new("RGB", lit.size, "white"), (0, 0), self.coverage.crop(box))
+        return Transfer(material, lit, extinction)
