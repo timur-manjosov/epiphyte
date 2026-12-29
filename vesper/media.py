@@ -102,12 +102,11 @@ def _write(frames: list[Image.Image], times: list[int]) -> bytes:
     return out.getvalue()
 
 
-def encode(exposure: motion.Exposure) -> bytes | None:
-    """Quantize one sequence. Pillow retains a second bounded list during save."""
+def _changes(indexed: Iterator[Image.Image]) -> tuple[list[Image.Image], list[int]]:
     frames: list[Image.Image] = []
     times: list[int] = []
     previous = None
-    for image, delay in zip(_indexed(exposure), DURATIONS, strict=True):
+    for image, delay in zip(indexed, DURATIONS, strict=True):
         if previous is None:
             frames.append(image)
         else:
@@ -120,6 +119,12 @@ def encode(exposure: motion.Exposure) -> bytes | None:
             frames.append(sparse)
         previous = image
         times.append(delay)
+    return frames, times
+
+
+def encode(exposure: motion.Exposure) -> bytes | None:
+    """Quantize one sequence. Pillow retains a second bounded list during save."""
+    frames, times = _changes(_indexed(exposure))
     if len(frames) < 12:
         return None
     data = _write(frames, times)
