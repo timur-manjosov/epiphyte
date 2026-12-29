@@ -418,6 +418,30 @@ def test_genuine_milestones_no_tips_and_complete_death():
     verify(bare, 0.9, voice.Mood.LUSH, "🌰🌿")
 
 
+def test_a_guest_can_outgrow_the_host_without_changing_the_fact_of_settlement():
+    import presentation
+
+    seed = 0
+    g = s.genome_from_seed(seed)
+    hosted = s.grow(s.germinate(seed), g, 0.6, s.EPIPHYTE_MIN_AGE)
+    assert hosted.epiphyte and s.is_germ(hosted.epiphyte.structure)
+    assert "second, smaller plant" in presentation.alt_text(hosted, 0.6)
+    still = s.grow(hosted, g, 0.0, 3)
+    assert not still.active_tips and not s.is_dead(still)
+    assert s.is_germ(still.epiphyte.structure)
+    for hours in (6_000, 12_000):
+        body = s.grow(still, g, 1.0, hours)
+        s.validate(body)
+        guest = body.epiphyte.structure
+        assert body.nodes == still.nodes and guest.active_tips
+        assert len(guest.nodes) >= s.EPIPHYTE_MIN_NODES
+        assert (len(guest.nodes) > len(body.nodes)) == (hours == 12_000)
+        assert "A second plant clings to it." in presentation.alt_text(body, 1.0)
+        assert "smaller" not in presentation.compose(body, 1.0, 3600).body
+    # The voice only knows hosting. It cannot safely compare these two bodies.
+    assert all("smaller" not in line for line in voice._HOSTING)
+
+
 def test_utf8_survives_two_unrelated_interpreters_salts_timezones_and_call_orders():
     import subprocess
     import sys

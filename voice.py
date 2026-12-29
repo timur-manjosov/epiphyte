@@ -664,12 +664,12 @@ _SEEDED: tuple[str, ...] = (
 
 _HOSTING: tuple[str, ...] = (
     "🌿 I carry another plant.",
-    "🌿 My wood holds a smaller body.",
+    "🌿 My branch holds a second plant.",
     "🌿 There is another plant on a limb of mine.",
-    "🌿 My wood is home to a second, smaller plant.",
+    "🌿 A branch of mine is home to another plant.",
     "🌿 Another plant has settled on me.",
     "🌿 I have become a host.",
-    "🌿 A smaller plant found a place on my older wood.",
+    "🌿 Another plant found a place on my older wood.",
     "🌿 In time my wood became a home for another plant.",
 )
 

@@ -880,8 +880,12 @@ def alt_text(
             )
     if plant.epiphyte:
         guest = plant.epiphyte.structure
+        # A guest can keep growing after its host loses every tip. Compare
+        # size only below the structural class in which a host can settle one.
+        smaller = len(guest.nodes) < min(len(plant.nodes), structure.EPIPHYTE_MIN_NODES)
+        subject = "A second, smaller plant" if smaller else "A second plant"
         if structure.is_dead(guest):
-            sentences.append("A second, smaller plant on it is dead.")
+            sentences.append(f"{subject} on it is dead.")
         else:
-            sentences.append("A second, smaller plant clings to it.")
+            sentences.append(f"{subject} clings to it.")
     return " ".join(sentences)[:ALT_TEXT_LIMIT]
