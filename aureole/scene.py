@@ -81,9 +81,13 @@ class Subject:
     source: Transfer
     diffuse: Image.Image
 
+    def place(self, room: Image.Image) -> None:
+        """Transmit the room through the lit material before adding scatter."""
+        room.paste(self.source.over(room.crop(self.box)), self.box)
+
     def over(self, room: Image.Image) -> Image.Image:
         """Consume this rendering's private room, then add the scattered light."""
-        room.paste(self.source.over(room.crop(self.box)), self.box)
+        self.place(room)
         return ImageChops.screen(room, self.diffuse)
 
 

@@ -2,6 +2,7 @@
 
 import math
 from contextlib import ExitStack
+from dataclasses import replace
 from io import BytesIO
 from itertools import pairwise
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from PIL import Image, ImageChops
 import flow
 import structure as s
 from aureole import atmosphere, halo, scene, water
-from jadeweave import anatomy, leaves, light, portrait, roots
+from jadeweave import anatomy, composition, leaves, light, portrait, roots
 from vesper import motion
 
 
@@ -51,7 +52,11 @@ def test_one_actual_exposure_for_any_frame_order_and_an_exact_rest(steps, kind, 
     ]
     with ExitStack() as stack:
         stages = [stack.enter_context(patch.object(m, f, wraps=getattr(m, f))) for m, f in stages]
-        mirrors = stack.enter_context(patch.object(water, "reflect", wraps=water.reflect))
+        capture = stack.enter_context(patch.object(water, "mirror", wraps=water.mirror))
+        planes = stack.enter_context(patch.object(water, "_project", wraps=water._project))
+        mirrors = stack.enter_context(
+            patch.object(water.Mirror, "reflect", autospec=True, side_effect=water.Mirror.reflect)
+        )
         study = motion.prepare(plant, moisture, 0.6, True, phase, kind)
         assert study is not None
         peak = study.frame(0.38)
@@ -61,12 +66,17 @@ def test_one_actual_exposure_for_any_frame_order_and_an_exact_rest(steps, kind, 
         assert study.frame(0.38).tobytes() == peak.tobytes()
         for stage in stages:
             stage.assert_called_once()
+        capture.assert_called_once()
+        subject, key = capture.call_args.args
+        assert key == plant.seed
+        material, lit = planes.call_args_list
+        assert material.args[0] is subject.source.material and lit.args[0] is subject.source.lit
+        assert material.args[1:] == lit.args[1:] == (subject.box, subject.frame)
         assert mirrors.call_count == 4
-        observations = [call.args[0] for call in mirrors.call_args_list]
-        assert all(obj.source is observations[0].source for obj in observations)
-        assert all(obj.frame == observations[0].frame for obj in observations)
-        assert all(obj.box == observations[0].box for obj in observations)
-        assert all(obj.diffuse != observations[0].diffuse for obj in observations[1:])
+        surface, diffuse = mirrors.call_args_list[0].args
+        assert surface.frame is subject.frame and diffuse is subject.diffuse
+        for call in mirrors.call_args_list[1:]:
+            assert call.args[0] is surface and call.args[1] != diffuse
     assert peak.size == still.size == (480, 600)
     assert not ImageChops.subtract(still, peak).getbbox()
     delta = ImageChops.difference(still, peak)
@@ -77,6 +87,56 @@ def test_one_actual_exposure_for_any_frame_order_and_an_exact_rest(steps, kind, 
         assert delta.crop((0, scene.WATER_Y, 480, 600)).getbbox()
     assert flow.fingerprint(plant, moisture, 0.6, (), True, phase) == record
     assert flow.paint(plant, moisture, 0.6, (), True, phase) == png
+
+
+@pytest.mark.parametrize("overlap", [-1, 0, 1, 4])
+def test_project_once_but_keep_the_water_behind_overlapping_tissue(overlap):
+    """Make even the first row of the pool matter, with a translucent lower edge."""
+    frame = scene.Frame(17, 2, (240, 238), 172, 240, scene.WATER_Y)
+    bottom = frame.water_y + overlap
+    box = (172, bottom - 68, 308, bottom)
+    plate = composition.Plate((320, 160))
+    plate.deposit(
+        Image.new("RGBA", plate.surface.size, (74, 128, 87, 190)),
+        (0, 0),
+        Image.new("RGB", plate.surface.size, (70, 38, 21)),
+    )
+    room = Image.new("RGB", motion.SIZE, (11, 37, 42))
+    body = scene.Subject(frame, box, plate.transfer(), Image.new("RGB", motion.SIZE, (11, 24, 9)))
+    extras = [Image.new("RGB", motion.SIZE, rgb) for rgb in [(30, 21, 14), (3, 21, 68), (7, 42, 62)]]
+
+    def full_view(subject):
+        private = room.copy()
+        water.reflect(subject, 42).paint(private)
+        return subject.over(private)
+
+    rest = full_view(body)
+    wrong_order = room.copy()
+    wrong_order.paste(body.source.over(wrong_order.crop(box)), box)
+    water.reflect(body, 42).paint(wrong_order)
+    assert (ImageChops.screen(wrong_order, body.diffuse) != rest) == (overlap > 0)
+    expected = []
+    for extra in extras:
+        lit = replace(body, diffuse=ImageChops.screen(body.diffuse, extra))
+        expected.append(ImageChops.subtract(full_view(lit), rest))
+
+    with (
+        patch.object(scene, "focus", return_value=body),
+        patch.object(motion.portrait, "background", return_value=room.copy()),
+        patch.object(motion, "_scatter", return_value=extras),
+        patch.object(water, "_project", wraps=water._project) as project,
+        patch.object(water, "_refract", wraps=water._refract) as refract,
+        patch.object(water, "offsets", wraps=water.offsets) as drift,
+        patch.object(
+            composition.Transfer, "over", autospec=True, side_effect=composition.Transfer.over
+        ) as direct,
+    ):
+        actual = motion.prepare(_grown(1), 1.0, 0.6, False, 0, "first_growth")
+    assert actual == motion.Exposure(rest, *expected)
+    assert project.call_count == 2  # One projection of material and one of direct emission.
+    drift.assert_called_once_with(frame, 42)
+    assert refract.call_count == 5  # Fixed material, then four real light increments.
+    assert direct.call_count == (4 if overlap > 0 else 1)
 
 
 def test_weights_form_a_continuous_one_way_transfer():

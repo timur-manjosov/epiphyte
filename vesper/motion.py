@@ -8,7 +8,7 @@ their water images. The only operation at a new time is raster composition.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -179,19 +179,31 @@ def prepare(
     subject = scene.focus(plate, placement)
     del plate
     room = portrait.background(placement, plant.seed, phase)
+    return _responses(subject, room, signal, plant.seed)
 
-    def show(body: scene.Subject) -> Image.Image:
+
+def _responses(subject: scene.Subject, room: Image.Image, signal: Image.Image, seed: int) -> Exposure:
+    mirror = water.mirror(subject, seed)
+    # Placement and reflection commute only when their rectangles are
+    # disjoint. At the waterline even one row can transmit a changed pool.
+    overlap = subject.box[3] > subject.frame.water_y
+    if not overlap:
+        subject.place(room)
+
+    def show(diffuse: Image.Image) -> Image.Image:
         back = room.copy()
-        water.reflect(body, plant.seed).paint(back)
-        return body.over(back)
+        mirror.reflect(diffuse).paint(back)
+        if overlap:
+            subject.place(back)
+        return ImageChops.screen(back, diffuse)
 
-    rest = show(subject)
+    rest = show(subject.diffuse)
 
     def increment(extra: Image.Image) -> Image.Image:
         # Keep material and direct emission identical. Only scatter increases,
         # within the channel headroom of the same subject and the same pool.
-        lit = replace(subject, diffuse=ImageChops.screen(subject.diffuse, extra))
+        lit = ImageChops.screen(subject.diffuse, extra)
         return ImageChops.subtract(show(lit), rest)
 
-    heart, fold, edge = _scatter(signal, placement)
+    heart, fold, edge = _scatter(signal, subject.frame)
     return Exposure(rest, increment(heart), increment(fold), increment(edge))

@@ -141,9 +141,10 @@ def profile(trial: study.Trial, p: Structure, n: int) -> Report:
         (scene, "focus", "focus"),
         (portrait, "background", "room"),
         (motion, "_scatter", "modulation"),
-        (water, "reflect", "reflection"),
+        (water, "mirror", "reflection"),
+        (water.Mirror, "reflect", "reflection"),
         (water.Reflection, "paint", "reflection"),
-        (scene.Subject, "over", "composite"),
+        (motion, "_responses", "composite"),
         (motion.Exposure, "frame", "frame"),
         (media, "_palette", "palette"),
         (media, "_moving", "mask"),
@@ -201,6 +202,7 @@ def profile(trial: study.Trial, p: Structure, n: int) -> Report:
             assert abs(sum(sums.values()) - dt) < 1e-6 and data == expected
             assert calls["anatomy"] == calls["projection"] == calls["sort_and_geometry"] == 1
             assert calls["optical_graph"] == 1 + (p.epiphyte is not None)
+            assert calls["reflection"] == 1 + 4 + 4 and calls["composite"] == 1
             assert calls["frame"] == len(media.DURATIONS) and calls["encoder"] == 1
             rounds.append({k: round(v * 1000, 4) for k, v in sums.items()})
     pngs, keys = [], []
