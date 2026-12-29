@@ -3,6 +3,7 @@
     python bench/vesper_delivery.py mixed --base ../aureole
     python bench/vesper_delivery.py voice --base ../aureole
     python bench/vesper_delivery.py ack --base ../aureole --motion cups --queued
+    python bench/vesper_delivery.py ack --base ../aureole --motion boundary --queued
 
 Every result comes from a fresh interpreter. The unmodified 1.5 mixed run
 has no GIF and the same three 16-guild rounds. The extra reader cases keep
@@ -115,8 +116,11 @@ async def reading(tag: str, queued: bool) -> Report:
     """Same timing as legacy.ack. Admit motion first, never add a third worker."""
     import vesper_study as study
 
-    trial = next(item for item in study.TRIALS if item.name == tag)
+    import vesper
+
+    trial = next(item for item in study.READINGS if item.name == tag)
     subject = trial.transition()[1].plant
+    assert vesper.affordable(subject)
     drawing = bot._Drawing(*trial.inputs(subject))
     case = jc.scenario("71472")
     p, water = case.p, case.water
@@ -240,7 +244,7 @@ def run() -> None:
     parser.add_argument("task", choices=("voice", "mixed", "ack"))
     parser.add_argument("--base", required=True, type=Path)
     parser.add_argument("--repeat", type=int, default=6)
-    parser.add_argument("--motion", choices=[t.name for t in study.TRIALS], default="cups")
+    parser.add_argument("--motion", choices=[t.name for t in study.READINGS], default="cups")
     parser.add_argument("--queued", action="store_true", help="Also retain the second static request")
     args = parser.parse_args()
     task = args.task

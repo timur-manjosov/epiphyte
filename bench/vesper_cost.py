@@ -50,9 +50,10 @@ from vesper import media, motion
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIALS = {t.name: t for t in study.TRIALS}
+TRIALS[study.BOUNDARY.name] = study.BOUNDARY
 SUBSET = ("stem", "cups", "late", "long")
 DEFAULTS = {
-    "series": (tuple(TRIALS), 12),
+    "series": (tuple(t.name for t in study.TRIALS), 12),
     "profile": (SUBSET, 8),
     "codec": (study.STUDIES, 5),
     "parallel": (SUBSET, 8),

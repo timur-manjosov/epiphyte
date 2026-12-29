@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from jadeweave_study import STANDARD, Life, start
@@ -95,6 +95,11 @@ TRIALS = (
     Trial("bare", 42, 45, 0.1001, 0.0, False, 0, 0.0),
     Trial("long", STANDARD, 336, 0.95, 0.8, False, 1, 0.83, 23500),
 )
+
+# Keep the 84,520-node stress control intact. Give the reader benchmark
+# the same path with an earlier first flower inside the live work limit.
+BOUNDARY = replace(TRIALS[-1], name="boundary", prelude=6500)
+READINGS = (*TRIALS[:-1], BOUNDARY)
 
 STUDIES = ("stem", "cups")
 CONTROLS: tuple[str, ...] = ("plain", "median", "ordered", "diffusion", "local", "apng")
