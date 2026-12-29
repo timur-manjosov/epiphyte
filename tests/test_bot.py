@@ -32,6 +32,7 @@ import presentation
 import render
 import storage
 import structure
+import voice
 
 
 def _make_state(
@@ -332,7 +333,9 @@ def test_epiphyte_channel_shows_confirmation_for_new_guild(monkeypatch) -> None:
 def test_confirm_button_germinates_exactly_once() -> None:
     """Pressing confirm germinates exactly once, with the view's guild/channel."""
     fake_client = MagicMock()
-    fake_client.germinate_plant = AsyncMock()
+    fake_client.germinate_plant = AsyncMock(return_value=True)
+    planted = _make_state(guild_id=99, channel_id=321)
+    fake_client.state.return_value = planted
     fake_client.refresh_channel_message = AsyncMock()
     original_client = bot.client
     bot.client = fake_client
@@ -348,6 +351,11 @@ def test_confirm_button_germinates_exactly_once() -> None:
         assert call_args[0] == 99
         assert call_args[1] == 321
         fake_client.refresh_channel_message.assert_awaited_once_with(99)
+        fake_client.state.assert_called_once_with(99)
+        content = interaction.response.edit_message.await_args.kwargs["content"]
+        greeting, operational = content.split("\n\n", 1)
+        assert greeting == voice.germination_greeting(planted.structure.seed)
+        assert operational.startswith("It lives in ")
     finally:
         bot.client = original_client
 

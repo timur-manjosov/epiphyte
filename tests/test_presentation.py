@@ -371,9 +371,24 @@ def test_every_milestone_the_plant_carries_stays_in_its_own_words():
     own words, rather than having one of them restated as a promoted row.
     """
     plant, moisture_value = _cases()[LifeEvent.BLOOM]
+    # This original fixture has a reserve but zero intensity, so no tip
+    # carries a flower. Keep its seasonal frame and permanent seed line.
+    season = voice.read_state(plant, moisture_value)
+    assert season.blooming and season.seeded and plant.stats.bloom_intensity == 0
+    bare = presentation.compose(plant, moisture_value, TICK)
+    assert bare.event is LifeEvent.BLOOM and bare.fields == ()
+    seed_line, = voice.milestone_lines(season, has_flower=False)
+    assert bare.body == voice.passage(season) + "\n\n" + seed_line
+    assert "🌸" not in bare.body and "🌰" in bare.body
+
+    # Exercise both lines together with the actual minimum opening intensity.
+    stats = dataclasses.replace(plant.stats, bloom_intensity=structure.BLOOM_INTENSITY_FLOOR)
+    plant = dataclasses.replace(plant, stats=stats)
     panel = presentation.compose(plant, moisture_value, TICK)
     state = voice.read_state(plant, moisture_value)
     assert state.blooming and state.seeded
+    assert len(voice.milestone_lines(state)) == 2
+    assert "🌸" in panel.body and "🌰" in panel.body
     for line in voice.milestone_lines(state):
         assert line in panel.body
     assert panel.fields == ()

@@ -622,7 +622,10 @@ def compose(
         title, body = voice.title(state), [voice.passage(state)]
         fields = ()
 
-    milestones = voice.milestone_lines(state)
+    # A flowering season need not put an organ on the current set of tips.
+    # Let that evidence gate only the corresponding line, never the frame.
+    has_flower = state.blooming and any(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
+    milestones = voice.milestone_lines(state, has_flower=has_flower)
     if milestones:
         body.append("\n".join(milestones))
 
