@@ -40,10 +40,63 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 
 import moisture
 import structure
+
+VERSION = "vesper-voice/1"
+
+
+class Motif(IntEnum):
+    """The recurring image in the condition line and greeting."""
+
+    LIGHT = 0
+    WATER = 1
+    QUIET = 2
+
+
+class Cadence(IntEnum):
+    """The length of a spoken breath, independent of the subject."""
+
+    BRIEF = 0
+    FLOWING = 1
+
+
+class Register(IntEnum):
+    """Where the heading, body and milestone lines place their emphasis."""
+
+    FORM = 0
+    TIME = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Signature:
+    """Three independent readings of the existing genome. Never stored."""
+
+    motif: Motif
+    cadence: Cadence
+    register: Register
+
+
+def signature(seed: int) -> Signature:
+    """Read hue in thirds, internode length and branch angle in halves.
+
+    Each cut lies strictly between attainable alleles. A mutation can
+    cross both hue cuts, but can change at most one axis of the voice.
+    """
+    g = structure.genome_from_seed(seed)
+    if g.bloom_hue < 1 / 3:
+        motif = Motif.LIGHT
+    elif g.bloom_hue < 2 / 3:
+        motif = Motif.WATER
+    else:
+        motif = Motif.QUIET
+    return Signature(
+        motif,
+        Cadence.BRIEF if g.internode_length < 10.5 else Cadence.FLOWING,
+        Register.FORM if g.branch_angle < 38 else Register.TIME,
+    )
 
 
 class Mood(Enum):
