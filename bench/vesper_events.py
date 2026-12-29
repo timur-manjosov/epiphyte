@@ -77,6 +77,7 @@ class Transport:
             assert file.uri == embed.image.url
             fmt = file.filename.split(".")[-1]
             assert fmt in ("gif", "png")
+            message.embeds = [embed]
             message.attachments = [
                 SimpleNamespace(
                     filename=file.filename, content_type=f"image/{fmt}", description=file.description

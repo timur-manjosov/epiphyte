@@ -38,6 +38,63 @@ async def resume(client):
     await drained(client)
 
 
+@pytest.mark.parametrize("cut", ["queued", "reanchor", "return", "delivered"])
+def test_cancel_after_display_cannot_lose_the_only_request_for_a_still(tmp_path, monkeypatch, cut):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            original_event = record(client)
+            interrupted = asyncio.Event()
+
+            async def block_once():
+                interrupted.set()
+                await asyncio.Future()
+
+            async def channel(number):
+                if cut == "reanchor" and not interrupted.is_set():
+                    # The private caller has taken the display window but
+                    # hasn't touched the old message or obtained a channel.
+                    await block_once()
+                return dest.channel
+
+            async def edit(**kwargs):
+                if not interrupted.is_set() and cut == "return":
+                    await block_once()
+                return await dest.receive(**kwargs)
+
+            route = client._route
+
+            async def store(state, receipt):
+                await route(state, receipt)
+                if receipt.status == "sent" and cut == "delivered" and not interrupted.is_set():
+                    await block_once()
+
+            monkeypatch.setattr(client, "_text_channel", channel)
+            monkeypatch.setattr(client, "_route", store)
+            dest.edit.side_effect = edit
+            if cut == "reanchor":
+                task = asyncio.create_task(client.reanchor_channel_message(1))
+            else:
+                clock.add(vesper.DISPLAY)
+                client._expire_openings()
+                (task,) = client._outbox.tasks
+            if cut != "queued":
+                await asyncio.wait_for(interrupted.wait(), 10)
+            assert not client._openings and not client._return_timer
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await drained(client)
+            assert dest.names == ["plant.gif", "plant.png"]
+            assert not dest.channel.send.called and not client._retries
+            confirm_png(client, clock, dest)
+            assert record(client) == original_event
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("cut", ["boundary", "water", "refresh"])
 def test_failed_optical_evidence_cannot_drop_an_input_or_block_a_still(tmp_path, monkeypatch, cut):
     async def run():
@@ -59,6 +116,65 @@ def test_failed_optical_evidence_cannot_drop_an_input_or_block_a_still(tmp_path,
             assert dest.names == (["plant.png"] if cut == "boundary" else ["plant.gif", "plant.png"])
             assert client.state(1).clock.ticks == client.state(1).structure.step_count == 1
             confirm_png(client, clock, dest)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["signed", "proxy", "different", "missing", "text", "author", "footer", "fields", "colour", "extra"],
+)
+def test_only_the_edited_panel_and_its_own_attachment_can_confirm_a_display(tmp_path, monkeypatch, reply):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, _):
+
+            async def echo(**kwargs):
+                posted = await dest.receive(**kwargs)
+                item = posted.attachments[0]
+                if item.filename != "plant.gif":
+                    return posted
+                panel = posted.embeds[0]
+                if reply == "signed":
+                    data = panel.to_dict()
+                    data["image"].update(
+                        url=item.url.split("?")[0] + "?signature=two",
+                        proxy_url=item.proxy_url,
+                        width=480,
+                        height=600,
+                    )
+                    posted.embeds = [discord.Embed.from_dict(data)]
+                elif reply == "proxy":
+                    panel.set_image(url=item.proxy_url)
+                elif reply == "different":
+                    panel.set_image(url="https://example.invalid/attachments/old/plant.gif")
+                elif reply == "missing":
+                    posted.embeds.clear()
+                elif reply == "text":
+                    panel.description = "A stale reading."
+                elif reply == "footer":
+                    panel.set_footer(text="A different generation")
+                elif reply == "fields":
+                    panel.add_field(name="Extra", value="Outdated")
+                elif reply == "colour":
+                    panel.colour = 0
+                elif reply == "extra":
+                    posted.embeds.append(panel)
+                elif reply == "author":
+                    return NS(id=posted.id, embeds=[panel], author=NS(id=88), attachments=[item])
+                return posted
+
+            dest.edit.side_effect = echo
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            if reply in ("signed", "proxy"):
+                assert dest.names == ["plant.gif"]
+                assert client._openings[1].moment.displayed(clock.mono)
+                clock.add(vesper.DISPLAY)
+                client._expire_openings()
+                await drained(client)
+            assert dest.names == ["plant.gif", "plant.png"]
+            confirm_png(client, clock, dest)
+            assert not dest.channel.send.called and not client._retries
 
     asyncio.run(run())
 

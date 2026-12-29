@@ -293,10 +293,19 @@ class Outbox:
         self.queue[guild] = None
         self.peak = max(self.peak, len(self.queue))
         if len(self.tasks) < DELIVERIES:
-            task = asyncio.create_task(self._drain())
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+            self._start()
         return True
+
+    def _start(self) -> None:
+        task = asyncio.create_task(self._drain())
+        self.tasks.add(task)
+        task.add_done_callback(self._departed)
+
+    def _departed(self, task: asyncio.Task[None]) -> None:
+        # A worker cancelled before entry never reaches the drain's finally.
+        self.tasks.discard(task)
+        if task.cancelled() and self.queue and not self.tasks and not self.closed:
+            self._start()
 
     async def _drain(self) -> None:
         try:

@@ -156,3 +156,30 @@ def test_outbox_join_observes_the_scheduled_refill_even_after_the_last_drain_lef
         assert seen == [1, 1] and not box.tasks and not box.queue
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_accepted_returns_survive_loss_of_every_unstarted_worker_unless_closed(closing):
+    async def run():
+        seen = []
+
+        async def send(guild):
+            assert len(box.tasks) <= flow.DELIVERIES
+            seen.append(guild)
+
+        box = flow.Outbox(send)
+        offers = list(range(1, flow.QUEUE + 1))
+        for g in offers:
+            assert box.offer(g)
+        assert len(box.tasks) == flow.DELIVERIES
+        workers = tuple(box.tasks)
+        for task in workers:
+            task.cancel()
+        if closing:
+            box.stop()
+        await asyncio.gather(*workers, return_exceptions=True)
+        await box.join()
+        assert seen == ([] if closing else offers)
+        assert not box.tasks and not box.queue and not box.active
+
+    asyncio.run(run())

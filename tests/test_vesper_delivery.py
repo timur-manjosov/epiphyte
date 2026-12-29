@@ -43,8 +43,11 @@ class Destination:
             filename=file.filename,
             content_type="image/gif" if file.filename == "plant.gif" else "image/png",
             description=file.description,
+            url=f"https://example.invalid/attachments/fixture/{file.filename}?signature=one",
+            proxy_url=f"https://example.invalid/proxy/fixture/{file.filename}",
         )
         self.remote.attachments = [item]
+        self.remote.embeds = [embed.copy()]
         return self.remote
 
 

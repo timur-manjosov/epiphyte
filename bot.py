@@ -487,6 +487,30 @@ class _Opening(NamedTuple):
     def file(self, valid: Callable[[], bool]) -> discord.File:
         return _Once(self.data, self.description, valid)
 
+    def matches(self, reply: discord.Message) -> bool:
+        """Check the returned panel against its single confirmed attachment."""
+        if len(reply.embeds) != 1:
+            return False
+        panel = reply.embeds[0]
+        if (
+            panel.title != self.embed.title
+            or panel.description != self.embed.description
+            or panel.colour != self.embed.colour
+            or panel.footer.text != self.embed.footer.text
+            or panel.fields
+        ):
+            return False
+        url = panel.image.url
+        if url == self.embed.image.url:
+            return True
+        # Discord can expand the URI to a signed CDN link. Only the query
+        # may change. A different attachment can have exactly the same name.
+        if not url or not url.startswith("https://"):
+            return False
+        item = reply.attachments[0]
+        path = url.partition("?")[0]
+        return any(path == link.partition("?")[0] for link in (item.url, item.proxy_url))
+
     def receipt(self, wall: float) -> ledger.Receipt:
         return ledger.Receipt(
             "sent", self.image, self.content, _panel(self.embed, media.FILENAME),
@@ -2932,7 +2956,10 @@ class EpiphyteClient(discord.Client):
             receipt = clip.receipt(time.time())
             if (
                 reply.id != m.message
+                or self.user is None
+                or reply.author.id != self.user.id
                 or not _attached(reply, media.FILENAME, media.MIME, receipt.alt)
+                or not clip.matches(reply)
                 or self._still_current(window) is None
                 or not m.confirm(ack)
             ):
@@ -2989,8 +3016,16 @@ class EpiphyteClient(discord.Client):
                         self._discard_opening(guild)
                         self._request(guild)
                 return
-            async with asyncio.timeout(90):
-                await self.refresh_channel_message(guild)
+            try:
+                async with asyncio.timeout(90):
+                    await self.refresh_channel_message(guild)
+            except asyncio.CancelledError:
+                # The timer may already have handed off its only PNG request.
+                # Retain the dirty bit on external cancellation of the worker.
+                task = asyncio.current_task()
+                if task and task.cancelling() and guild in self._boundaries and not self._cache.closed:
+                    self._request(guild)
+                raise
         except Exception as error:  # noqa: BLE001 — isolate one destination
             self._backoff(guild)
             _log.warning("Delivery deferred in guild %s (%s).", guild, type(error).__name__)
@@ -3065,6 +3100,10 @@ class EpiphyteClient(discord.Client):
                     await self._failed(state, unreachable=True)
                     return
                 await self._send_current(guild, channel, reanchor)
+            except asyncio.CancelledError:
+                if window:  # an interrupted reanchor also consumed the return timer
+                    self._request(guild)
+                raise
             except discord.Forbidden:
                 latest = self._states[guild]
                 if self._receipts.get(guild) == ledger.Receipt("creating"):
