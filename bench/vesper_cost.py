@@ -146,7 +146,7 @@ def profile(trial: study.Trial, p: Structure, n: int) -> Report:
         (scene.Subject, "over", "composite"),
         (motion.Exposure, "frame", "frame"),
         (media, "_palette", "palette"),
-        (media, "_fixed", "mask"),
+        (media, "_moving", "mask"),
         (media, "_threshold", "bayer"),
         (ImageChops, "add", "offset"),
         (Image.Image, "quantize", "quantize"),

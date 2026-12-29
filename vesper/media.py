@@ -57,11 +57,11 @@ def _threshold() -> Image.Image:
     return Image.merge("RGB", (tile, tile, tile))
 
 
-def _fixed(exposure: motion.Exposure) -> Image.Image:
+def _moving(exposure: motion.Exposure) -> Image.Image:
     # An upper bound, independent of how any one frame rounds.
     peak = ImageChops.lighter(exposure.heart, ImageChops.lighter(exposure.fold, exposure.edge))
     r, g, b = peak.split()
-    return ImageChops.lighter(r, ImageChops.lighter(g, b)).point([255] + [0] * 255)
+    return ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
 
 
 def _indexed(exposure: motion.Exposure) -> Iterator[Image.Image]:
@@ -71,14 +71,30 @@ def _indexed(exposure: motion.Exposure) -> Iterator[Image.Image]:
     # Error diffusion on the resting portrait once. Repeating it would
     # propagate changes downstream into entirely stationary water and sky.
     sky = samples[0].quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
-    fixed = _fixed(exposure)
-    threshold = _threshold()
+    moving = _moving(exposure)
+    box = moving.getbbox()
+    if box is None:
+        for _ in DURATIONS:
+            yield sky
+        return
+
+    # Only pointwise operations remain. Keep the global Bayer phase even
+    # when the smallest box around the light and its reflection starts odd.
+    mask = moving.crop(box)
+    threshold = _threshold().crop(box)
+    region = type(exposure)(
+        exposure.rest.crop(box),
+        exposure.heart.crop(box),
+        exposure.fold.crop(box),
+        exposure.edge.crop(box),
+    )
     for i in range(steps + 1):
-        rgb = samples.pop(i) if i in samples else exposure.frame(i / steps)
+        rgb = samples.pop(i).crop(box) if i in samples else region.frame(i / steps)
         view = ImageChops.add(rgb, threshold, offset=-128)
         indexed = view.quantize(palette=palette, dither=Image.Dither.NONE)
-        indexed.paste(sky, (0, 0), fixed)
-        yield indexed
+        frame = sky.copy()
+        frame.paste(indexed, box, mask)
+        yield frame
 
 
 def _write(frames: list[Image.Image], times: list[int]) -> bytes:

@@ -36,9 +36,9 @@ def test_local_decoder_plays_a_registered_once_only_sequence(bloom):
     still = Image.open(BytesIO(flow.paint(p, w, v, (), wind, q))).convert("RGB")
     exposure = motion.prepare(p, w, v, wind, q, kind)
     assert exposure is not None
-    with patch.object(motion.Exposure, "frame", side_effect=exposure.frame) as draw:
+    with patch.object(motion.Exposure, "frame", autospec=True, side_effect=motion.Exposure.frame) as draw:
         data = media.encode(exposure)
-    assert sorted(c.args[0] for c in draw.call_args_list) == [i / 16 for i in range(17)]
+    assert sorted(c.args[1] for c in draw.call_args_list) == [i / 16 for i in range(17)]
     assert media.FILENAME == "plant.gif" and data[:6] == b"GIF89a"
     assert 0 < len(data) <= 768 * 1024 < media.MAX_BYTES == 1 << 20
     assert b"NETSCAPE2.0" not in data and b"ANIMEXTS1.0" not in data
@@ -75,6 +75,42 @@ def test_local_decoder_plays_a_registered_once_only_sequence(bloom):
         assert max(ImageStat.Stat(error).rms) < 4
         assert max(b for _, b in error.getextrema()) < 55
     assert _changed(photos[0], photos[6]).crop((0, 508, 480, 600)).getbbox()
+
+
+def test_only_palette_samples_need_the_whole_frame_and_thresholds_stay_globally_registered():
+    # Independent full-canvas oracle. The three responses use different
+    # channels. Their bounding box starts odd, has holes and touches the edge.
+    size = media.SIZE
+    x = Image.linear_gradient("L").resize(size)
+    y = x.transpose(Image.Transpose.ROTATE_90).resize(size)
+    base = Image.merge("RGB", (x, y, ImageChops.screen(x, y)))
+    heart, fold, edge = (Image.new("RGB", size) for _ in range(3))
+    heart.paste((0, 0, 68), (171, 235, 315, 296))
+    fold.paste((0, 83, 0), (219, 340, 349, 440))
+    edge.putpixel((377, 599), (74, 0, 0))
+    exposure = motion.Exposure(base, heart, fold, edge)
+    bound = (378 - 171, 600 - 235)
+
+    reference = motion.Exposure.frame
+    steps = [i / 16 for i in range(17)]
+    samples = {i: reference(exposure, steps[i]) for i in (0, 6, 9)}
+    palette = media._palette(samples)
+    sky = base.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+    threshold = media._threshold()
+    fixed = Image.new("L", size, 255)
+    fixed.paste(0, (171, 235, 315, 296))
+    fixed.paste(0, (219, 340, 349, 440))
+    fixed.putpixel((377, 599), 0)
+    with patch.object(motion.Exposure, "frame", autospec=True, side_effect=reference) as draw:
+        for u, actual in zip(steps, media._indexed(exposure), strict=True):
+            full = ImageChops.add(reference(exposure, u), threshold, offset=-128)
+            expected = full.quantize(palette=palette, dither=Image.Dither.NONE)
+            expected.paste(sky, (0, 0), fixed)
+            assert actual.getpalette() == expected.getpalette() and actual.tobytes() == expected.tobytes()
+    assert sorted(c.args[1] for c in draw.call_args_list) == steps
+    for (view, u), _ in draw.call_args_list:
+        required = size if u * 16 in samples else bound
+        assert {layer.size for layer in (view.rest, view.heart, view.fold, view.edge)} == {required}
 
 
 def test_the_animated_recipe_is_separate_from_both_event_and_content(monkeypatch):
