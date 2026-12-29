@@ -346,7 +346,7 @@ async def exercise(folder: Path, mode: str) -> Report:
                 return_ms=recovery,
                 restored_edit_ms=arrival,
                 through_ms=through,
-                lag_ms=jc.stats(lags, ticker=True),
+                lag_ms=jc.stats(lags),
                 lag_over_ms={k: sum(t > k for t in lags) for k in (15, 30, 50, 100, 200)},
                 **measured,
             )

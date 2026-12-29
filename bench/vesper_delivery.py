@@ -204,7 +204,7 @@ async def reading(tag: str, queued: bool) -> Report:
         scheduled_ms=late,
         callback_ms=entered,
         done_ms=complete,
-        lag_ms=jc.stats(samples, ticker=True),
+        lag_ms=jc.stats(samples),
         lag_over_ms={k: sum(t > k for t in samples) for k in (15, 30, 50, 100, 200)},
         body=expected.hex(),
         guest=len(p.epiphyte.structure.nodes) if p.epiphyte else 0,
@@ -229,7 +229,15 @@ def worker(root: Path, task: str, mode: str, tag: str) -> Report:
         with tempfile.TemporaryDirectory() as work:
             return asyncio.run(mixed(Path(work)))
     if mode in ("before", "after"):
-        return asyncio.run(legacy.ack("71472"))
+        # Retain every wake for the pooled percentiles. The original
+        # workload calls stats only after stopping its probe.
+        original = jc.stats
+
+        def retain(values: list[float], *, ticker: bool = False) -> Report:
+            return original(values)
+
+        with patch.object(jc, "stats", retain):
+            return asyncio.run(legacy.ack("71472"))
     return asyncio.run(reading(tag, mode == "queued"))
 
 
