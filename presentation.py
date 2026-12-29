@@ -782,6 +782,7 @@ def motion_alt(description: str, kind: str) -> str:
     }
     return f"{focus[kind]} {description}"[:ALT_TEXT_LIMIT]
 
+
 # Size and condition do not imply a crown. Even a mature living plant can
 # lose all its growing tips. Describe the foliage separately when present.
 _ALT_BODY: dict[voice.Chapter, str] = {

@@ -513,8 +513,12 @@ class _Opening(NamedTuple):
 
     def receipt(self, wall: float) -> ledger.Receipt:
         return ledger.Receipt(
-            "sent", self.image, self.content, _panel(self.embed, media.FILENAME),
-            flow.digest(self.description), wall,
+            "sent",
+            self.image,
+            self.content,
+            _panel(self.embed, media.FILENAME),
+            flow.digest(self.description),
+            wall,
         )
 
 
@@ -528,8 +532,11 @@ def _animate(reading: _Drawing, kind: str) -> _Opening | None:
     static, embed, description = _describe(reading)
     embed.set_image(url=f"attachment://{media.FILENAME}")
     return _Opening(
-        data, media.fingerprint(static, kind), hashlib.sha256(data).digest(),
-        embed, presentation.motion_alt(description, kind),
+        data,
+        media.fingerprint(static, kind),
+        hashlib.sha256(data).digest(),
+        embed,
+        presentation.motion_alt(description, kind),
     )
 
 
@@ -1689,7 +1696,8 @@ class EpiphyteClient(discord.Client):
             )
             window = self._openings.get(guild)
             if (
-                window and window.appearance
+                window
+                and window.appearance
                 and (water or any(item.domain == "voice" for item in items))
                 and self._still_current(window) is None
             ):
@@ -2808,8 +2816,15 @@ class EpiphyteClient(discord.Client):
         ):
             return False
         moment = vesper.Moment(
-            guild, state.structure, kind, state.channel_id, state.message_id,
-            epoch, previous, _quarter(end.wall), end.mono,
+            guild,
+            state.structure,
+            kind,
+            state.channel_id,
+            state.message_id,
+            epoch,
+            previous,
+            _quarter(end.wall),
+            end.mono,
         )
         if not moment.fresh(time.monotonic()):
             return False
@@ -2851,9 +2866,7 @@ class EpiphyteClient(discord.Client):
         try:
             return self._read_opening(window)
         except Exception as error:  # noqa: BLE001 — invalidate only the optional presentation
-            _log.warning(
-                "Opening invalid in guild %s (%s).", window.moment.event.guild, type(error).__name__
-            )
+            _log.warning("Opening invalid in guild %s (%s).", window.moment.event.guild, type(error).__name__)
             return None
 
     def _read_opening(self, window: _Window) -> _Drawing | None:

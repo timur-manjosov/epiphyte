@@ -377,7 +377,7 @@ def test_every_milestone_the_plant_carries_stays_in_its_own_words():
     assert season.blooming and season.seeded and plant.stats.bloom_intensity == 0
     bare = presentation.compose(plant, moisture_value, TICK)
     assert bare.event is LifeEvent.BLOOM and bare.fields == ()
-    seed_line, = voice.milestone_lines(season, has_flower=False)
+    (seed_line,) = voice.milestone_lines(season, has_flower=False)
     assert bare.body == voice.passage(season) + "\n\n" + seed_line
     assert "🌸" not in bare.body and "🌰" in bare.body
 
