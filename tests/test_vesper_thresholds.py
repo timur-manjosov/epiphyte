@@ -119,6 +119,21 @@ def test_imported_history_starts_with_a_baseline_not_an_inferred_opening():
         ]
 
 
+def test_tissue_loss_on_a_living_plant_is_recorded_but_never_an_opening():
+    with closing(storage.Storage(":memory:")) as store:
+        state = _start(store, _body(42, 120))
+        for _ in range(24):
+            state, witness = _step(store, state, 0.0)
+            assert witness is None
+            if s.dead_node_count(state.structure):
+                break
+        plant = state.structure
+        assert s.dead_node_count(plant) > 0 and not s.is_dead(plant)
+        (row,) = store._connection.execute("SELECT step,lost FROM life_event WHERE kind='tissue_loss'")
+        assert tuple(row) == (plant.step_count, s.dead_node_count(plant))
+        assert store.load_all()[1] == state
+
+
 def test_death_and_succession_are_still_and_only_the_child_can_cross_again():
     with closing(storage.Storage(":memory:")) as store:
         state, witness = _step(store, _start(store, _body()))

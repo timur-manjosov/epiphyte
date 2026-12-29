@@ -69,9 +69,13 @@ def reopen(path, dest):
 
 
 @asynccontextmanager
-async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), *, release="1", initial=None):
+async def window(
+    tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), *, release="1", initial=None, prior=()
+):
     clock = Time()
-    clock.wall += 40 * 86400
+    # Time starts at midnight UTC on New Year's Day. For annual fixtures
+    # the next observed hour must be the one that crosses that boundary.
+    clock.wall += -3600 if prior else 40 * 86400
     monkeypatch.setattr(bot, "time", clock)
     path = tmp_path / "living.db"
     with closing(storage.Storage(str(path))) as store:
@@ -80,6 +84,10 @@ async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), 
             p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, steps)
         for g in range(1, len(others) + 2):
             store.save(storage.GuildState(g, p, water, clock.wall, 99 + g, 54 + g))
+            if prior:
+                with store._connection:
+                    for reading in prior:
+                        store._add_year_tick(g, s.calendar_year(clock.wall), reading, 0)
         store.capture_baseline(clock.wall)
     commission(str(path))
     dest = Destination()

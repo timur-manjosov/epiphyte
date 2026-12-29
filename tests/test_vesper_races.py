@@ -511,6 +511,52 @@ def test_delayed_first_bloom_above_budget_still_commits_and_gets_a_current_png(t
     asyncio.run(run())
 
 
+def test_midnight_bloom_goes_in_the_journal_and_stays_still_after_ring_day(tmp_path, monkeypatch):
+    async def run():
+        seed = 0x5A5A_1234_ABCD_0F0F
+        genome = s.genome_from_seed(seed)
+        banked = s.BLOOM_HEALTHY_STEPS - 1
+        early = s.RING_MIN_TICKS - banked
+        young = s.grow(s.germinate(seed), genome, 0.54, early, 0.5)
+        old = s.grow(young, genome, 0.95, banked, 0.5)
+        assert not old.stats.bloom_count and not s.dead_node_count(old)
+        readings = (0.54,) * early + (0.95,) * banked
+        async with window(tmp_path, monkeypatch, initial=old, prior=readings) as (client, clock, dest, _):
+            year = s.calendar_year(clock.wall)
+            assert (bot._quarter(clock.wall - 1), bot._quarter(clock.wall)) == (3, 0)
+            animate = Mock()
+            monkeypatch.setattr(bot, "_animate", animate)
+            for tick in range(1, bot.RING_DISPLAY_TICKS + 2):
+                if tick > 1:
+                    clock.add(3600)
+                    prime(client, 1, clock.wall)
+                await client.advance_life(1, clock.wall)
+                assert not client._openings
+                await drained(client)
+                if tick in (1, bot.RING_DISPLAY_TICKS + 1):
+                    confirm_png(client, clock, dest)
+                assert dest.remote.attachments[0].filename == "plant.png"
+                state = client.state(1)
+                assert state.structure.stats.bloom_count == 1
+                assert vesper.visible("flowering", state.structure, state.moisture)
+                assert client._yearly[1][year].ticks == tick
+                rings = client._cross_section(1, clock.wall)
+                if tick <= bot.RING_DISPLAY_TICKS:
+                    (ring,) = rings
+                    assert ring.year == year - 1 and not ring.scarred
+                    assert ring.vitality == pytest.approx(sum(readings) / len(readings))
+                else:
+                    assert not rings
+            db = client._storage._connection
+            (row,) = db.execute("SELECT step FROM life_event WHERE kind='flowering'")
+            assert row[0] == old.step_count + 1
+            assert client._yearly == client._storage.load_all_yearly_rings()
+            assert dest.names == ["plant.png", "plant.png"]
+            animate.assert_not_called()
+
+    asyncio.run(run())
+
+
 def test_three_windows_share_one_earliest_deadline_and_a_fourth_is_never_queued(tmp_path, monkeypatch):
     from test_vesper_delivery import Destination
 
