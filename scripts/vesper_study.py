@@ -96,10 +96,10 @@ TRIALS = (
     Trial("long", STANDARD, 336, 0.95, 0.8, False, 1, 0.83, 23500),
 )
 
-# Keep the 84,520-node stress control intact. Give the reader benchmark
-# the same path with an earlier first flower inside the live work limit.
+# Keep both out-of-budget stress controls for optical measurements.
+# Reader trials admit only a flower that could occupy a real slot.
 BOUNDARY = replace(TRIALS[-1], name="boundary", prelude=6500)
-READINGS = (*TRIALS[:-1], BOUNDARY)
+READINGS = TRIALS[:-1]
 
 STUDIES = ("stem", "cups")
 CONTROLS: tuple[str, ...] = ("plain", "median", "ordered", "diffusion", "local", "apng")

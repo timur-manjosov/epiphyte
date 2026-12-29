@@ -3,7 +3,7 @@
     python bench/vesper_delivery.py mixed --base ../aureole
     python bench/vesper_delivery.py voice --base ../aureole
     python bench/vesper_delivery.py ack --base ../aureole --motion cups --queued
-    python bench/vesper_delivery.py ack --base ../aureole --motion boundary --queued
+    python bench/vesper_delivery.py ack --base ../aureole --motion late --queued
 
 Every result comes from a fresh interpreter. The unmodified 1.5 mixed run
 has no GIF and the same three 16-guild rounds. The extra reader cases keep

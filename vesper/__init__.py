@@ -19,7 +19,7 @@ LIFETIME = 90.0  # seconds from the observed boundary, no later than commit
 DISPLAY = 20.0  # seconds from a positive edit response
 # Render admission only. Leave room for a large concurrent still and
 # bound the tip checks even on an unusually dense crown (see VESPER.md).
-MAX_NODES = 25_000
+MAX_NODES = 16_000
 MAX_TIPS = 32
 # A single opening can repeat the synchronous root reading seven times.
 # Limit only these extra scans. Never truncate an ordinary reading.
