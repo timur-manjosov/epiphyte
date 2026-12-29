@@ -60,7 +60,7 @@ def reopen(path, dest):
 
 
 @asynccontextmanager
-async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=()):
+async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=(), *, release="1"):
     clock = Time()
     clock.wall += 40 * 86400
     monkeypatch.setattr(bot, "time", clock)
@@ -72,6 +72,10 @@ async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=()):
         store.capture_baseline(clock.wall)
     commission(str(path))
     dest = Destination()
+    if release is None:
+        monkeypatch.delenv("EPIPHYTE_VESPER_GIF", raising=False)
+    else:
+        monkeypatch.setenv("EPIPHYTE_VESPER_GIF", release)
     client = reopen(path, dest)
     channels = [dest, *others]
     if others:

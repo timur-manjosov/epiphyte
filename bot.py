@@ -133,6 +133,8 @@ _Reading = TypeVar("_Reading")
 TOKEN_ENV = "EPIPHYTE_TOKEN"
 #: Name of the optional environment variable holding the test guild id.
 GUILD_ENV = "EPIPHYTE_GUILD_ID"
+#: Process-wide release after client review. Only the exact value "1" enables GIFs.
+GIF_ENV = "EPIPHYTE_VESPER_GIF"
 
 #: Observed seconds per biological step, shared by the timeline and panels.
 TICK_INTERVAL_SECONDS = observation.STEP
@@ -959,6 +961,7 @@ class EpiphyteClient(discord.Client):
         self._boundaries: dict[int, observation.Boundary] = {}
         self._last_sweep: dict[int, float] = {}
         self._receipts: dict[int, ledger.Receipt] = {}
+        self._gif_enabled = os.getenv(GIF_ENV) == "1"
         self._openings: dict[int, _Window] = {}
         self._return_timer: asyncio.TimerHandle | None = None
         self._states: dict[int, storage.GuildState] = {}
@@ -2738,6 +2741,8 @@ class EpiphyteClient(discord.Client):
         self, guild: int, end: observation.Boundary, kind: str, previous: ledger.Receipt | None
     ) -> bool:
         """Accept only the writer's fresh evidence on an already confirmed route."""
+        if not self._gif_enabled:
+            return False
         state = self._states[guild]
         epoch = self._epochs.get(guild)
         if (

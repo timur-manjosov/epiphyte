@@ -328,3 +328,55 @@ def test_known_loss_of_permissions_never_starts_an_animation_upload(tmp_path, mo
             assert not client._openings and 1 in client._retries
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("release", [None, "0", "true", "1 "])
+def test_gif_requires_release_at_startup_and_misses_are_final(tmp_path, monkeypatch, release):
+    async def run():
+        async with window(tmp_path, monkeypatch, release=release) as (client, clock, dest, path):
+            monkeypatch.setenv("EPIPHYTE_VESPER_GIF", "1")
+            animate = Mock(wraps=bot._animate)
+            monkeypatch.setattr(bot, "_animate", animate)
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            animate.assert_not_called()
+            confirm_png(client, clock, dest)
+            before = record(client)
+            assert client.state(1).structure.step_count == 1
+            assert "first_growth" in {row[3] for row in before["life_event"]}
+            await client.close()
+            restarted = reopen(path, dest)
+            try:
+                await restarted.advance_life(1, clock.wall)
+                await restarted.refresh_channel_message(1)
+                await drained(restarted)
+                animate.assert_not_called()
+                assert record(restarted) == before
+                assert dest.names == ["plant.png"]
+                confirm_png(restarted, clock, dest)
+            finally:
+                await restarted.close()
+
+    asyncio.run(run())
+
+
+def test_disabled_process_can_repair_a_previous_gif(tmp_path, monkeypatch):
+    async def run():
+        async with window(tmp_path, monkeypatch) as (client, clock, dest, path):
+            monkeypatch.delenv("EPIPHYTE_VESPER_GIF")
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            before = record(client)
+            await client.close()
+            restarted = reopen(path, dest)
+            try:
+                restarted._request(1, reconcile=True)
+                await drained(restarted)
+                assert dest.names == ["plant.gif", "plant.png"]
+                assert record(restarted) == before
+                confirm_png(restarted, clock, dest)
+            finally:
+                await restarted.close()
+
+    asyncio.run(run())

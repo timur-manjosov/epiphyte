@@ -111,6 +111,7 @@ def test_private_reanchor_can_end_the_display_but_never_begin_a_second_one(tmp_p
 
 
 def test_sixteen_routes_avoid_48_paints_and_uploads_even_after_motion_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("EPIPHYTE_VESPER_GIF", "1")
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
     from jadeweave_delivery import population
 
