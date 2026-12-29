@@ -462,3 +462,53 @@ def test_three_windows_share_one_earliest_deadline_and_a_fourth_is_never_queued(
             assert channels[-1].names == ["plant.png"] and client._outbox.peak <= flow.DELIVERIES
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("delay", [2, 10])
+def test_an_attached_plant_has_its_own_fan_threshold(tmp_path, monkeypatch, delay):
+    import moisture
+    from jadeweave import leaves
+
+    async def run():
+        # A first journalled opening can follow several unrecorded blooms.
+        # Start five seconds above a rounding boundary of the guest alone.
+        seed = 42
+        host = s.genome_from_seed(seed)
+        guest = s.epiphyte_genome(seed)
+        old = s.grow(s.germinate(seed), host, 1.0, 2345)
+        assert old.epiphyte and not old.stats.in_bloom and old.stats.bloom_count >= 3
+        threshold = (7.5 / (7 * guest.leaf_density)) ** (1 / 1.2)
+        initial = threshold / moisture.decay(1, 3605)
+        async with window(tmp_path, monkeypatch, water=initial, initial=old) as (client, clock, dest, _):
+            observations = []
+
+            async def channel(_):
+                if not observations:
+                    state = client.state(1)
+                    observations.append(client._display(state, clock.wall))
+                    clock.add(delay)
+                    observations.append(client._display(state, clock.wall))
+                return dest.channel
+
+            client._text_channel.side_effect = channel
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            p = client.state(1).structure
+            assert p.epiphyte and p.epiphyte.structure.active_tips
+            start, end = observations
+            assert start > end
+            assert moisture.stage(start) == moisture.stage(end)
+            assert all(vesper.visible("flowering", p, w) for w in observations)
+            assert leaves.count(host, start) == leaves.count(host, end)
+            assert leaves.count(guest, start) - leaves.count(guest, end) == int(delay > 5)
+            if delay < 5:
+                assert dest.names == ["plant.gif"]
+                clock.add(int(vesper.DISPLAY))
+                client._expire_openings()
+                await drained(client)
+                assert dest.names == ["plant.gif", "plant.png"]
+            else:
+                assert dest.names == ["plant.png"]
+            confirm_png(client, clock, dest)
+
+    asyncio.run(run())

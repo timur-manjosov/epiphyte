@@ -413,6 +413,7 @@ class _Appearance(NamedTuple):
     stage: moisture.Stage
     parched: bool
     fans: int
+    guest_fans: int
 
 
 @dataclass(slots=True)
@@ -2920,6 +2921,9 @@ class EpiphyteClient(discord.Client):
         reading = self._drawing(state, now)
         if reading.rings or not vesper.visible(m.event.kind, reading.plant, reading.water):
             return None
+        # A living passenger shares the water but inherits its own leaf
+        # density. Its fan can lose a blade while the host looks the same.
+        guest = reading.plant.epiphyte
         current = _Appearance(
             (state.moisture, state.last_update, state.clock.sample),
             structure.root_spread(reading.voice),
@@ -2927,6 +2931,9 @@ class EpiphyteClient(discord.Client):
             moisture.stage(reading.water),
             reading.water < structure.DIEBACK_MOISTURE_THRESHOLD,
             leaves.count(structure.genome_from_seed(reading.plant.seed), reading.water),
+            leaves.count(structure.epiphyte_genome(reading.plant.seed), reading.water)
+            if guest and guest.structure.active_tips
+            else 0,
         )
         if window.appearance is None:
             window.appearance = current
