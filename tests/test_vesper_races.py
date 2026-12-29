@@ -304,3 +304,74 @@ def test_no_animation_can_start_behind_a_saturated_reader_pool_or_a_stale_deadli
             assert dest.names == ["plant.png"]
 
     asyncio.run(run())
+
+
+def test_eight_committed_openings_lend_one_slot_and_leave_the_other_for_seven_stills(tmp_path, monkeypatch):
+    from test_vesper_delivery import Destination
+
+    async def run():
+        others = [Destination() for _ in range(7)]
+        async with window(tmp_path, monkeypatch, others=others) as (client, clock, dest, _):
+            begun, release = threading.Event(), threading.Event()
+            actual = bot._animate
+
+            def held(*args):
+                begun.set()
+                assert release.wait(10)
+                return actual(*args)
+
+            one = Mock(side_effect=held)
+            monkeypatch.setattr(bot, "_animate", one)
+            try:
+                await client.advance_life(1, clock.wall)
+                await until(begun.is_set)
+                await asyncio.gather(*(client.advance_life(g, clock.wall) for g in range(2, 9)))
+                assert all(state.clock.ticks == 1 for state in client._storage.load_all().values())
+                await until(lambda: all(d.names == ["plant.png"] for d in others))
+                assert not dest.names and client._cache.animating
+                assert len(client._openings) == 1 and client._cache.peak <= flow.PENDING
+            finally:
+                release.set()
+            await drained(client)
+            assert dest.names == ["plant.gif"]
+            clock.add(20)
+            client._expire_openings()
+            await drained(client)
+            one.assert_called_once()
+            assert dest.names == ["plant.gif", "plant.png"]
+            assert all(d.names == ["plant.png"] for d in others)
+            assert not client._openings and not client._return_timer
+
+    asyncio.run(run())
+
+
+def test_three_windows_share_one_earliest_deadline_and_a_fourth_is_never_queued(tmp_path, monkeypatch):
+    from test_vesper_delivery import Destination
+
+    async def run():
+        others = [Destination() for _ in range(3)]
+        async with window(tmp_path, monkeypatch, others=others) as (client, clock, dest, _):
+            channels = [dest, *others]
+            timers = []
+            for guild in range(1, 5):
+                if guild > 1:
+                    clock.add(1)
+                await client.advance_life(guild, clock.wall)
+                await drained(client)
+                assert len(client._openings) == min(guild, 3)
+                timers.append(client._return_timer)
+                assert not any(d.channel.send.called for d in channels)
+            assert [d.names for d in channels] == [["plant.gif"]] * 3 + [["plant.png"]]
+            assert len({t for t in timers if not t.cancelled()}) == 1
+            assert len(client._openings) == flow.DELIVERIES and not client._cache.animating
+            clock.add(16)
+            for i in range(3):
+                clock.add(1)
+                client._expire_openings()
+                await drained(client)
+                assert len(client._openings) == 2 - i
+                assert channels[i].names == ["plant.gif", "plant.png"]
+            assert all(t.cancelled() for t in timers) and client._return_timer is None
+            assert channels[-1].names == ["plant.png"] and client._outbox.peak <= flow.DELIVERIES
+
+    asyncio.run(run())

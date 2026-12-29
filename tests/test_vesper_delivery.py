@@ -60,25 +60,29 @@ def reopen(path, dest):
 
 
 @asynccontextmanager
-async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, population=1):
+async def window(tmp_path, monkeypatch, steps=0, seed=42, water=1.0, others=()):
     clock = Time()
     clock.wall += 40 * 86400
     monkeypatch.setattr(bot, "time", clock)
     path = tmp_path / "living.db"
     with closing(storage.Storage(str(path))) as store:
         p = s.grow(s.germinate(seed), s.genome_from_seed(seed), 1.0, steps)
-        for g in range(1, population + 1):
-            store.save(storage.GuildState(g, p, water, clock.wall, 100, 55))
+        for g in range(1, len(others) + 2):
+            store.save(storage.GuildState(g, p, water, clock.wall, 99 + g, 54 + g))
         store.capture_baseline(clock.wall)
     commission(str(path))
     dest = Destination()
     client = reopen(path, dest)
+    channels = [dest, *others]
+    if others:
+        client._text_channel = AsyncMock(side_effect=lambda cid: channels[cid - 100].channel)
     try:
-        for g in client._states:
+        for g, ch in enumerate(channels, 1):
+            ch.remote.id = 54 + g
             await client.refresh_channel_message(g)
-        assert dest.names == ["plant.png"] * population
-        dest.seen.clear()
-        dest.edit.reset_mock()
+            assert ch.names == ["plant.png"]
+            ch.seen.clear()
+            ch.edit.reset_mock()
         clock.add(3600)
         for g in client._states:
             prime(client, g, clock.wall)
