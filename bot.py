@@ -1918,7 +1918,7 @@ class EpiphyteClient(discord.Client):
         moisture_value: float,
         wood_lost: int,
         target: observation.Clock | None,
-    ) -> None:
+    ) -> str | None:
         """Publish the new body and year only once their events have committed.
 
         A missing grown body means a dead-phase countdown with no growth or
@@ -1944,14 +1944,18 @@ class EpiphyteClient(discord.Client):
             )
             store = self._guild_storage(guild)
             cancelled = False
+            opening: str | None = None
             if store is not None:
                 async with self._guild_db_lock(guild):
                     if grown is None:
                         cancelled = await _finish_write(lambda: store.save(state))
                     else:
-                        cancelled = await _finish_write(
-                            lambda: store.save_tick(state, year, moisture_value, wood_lost, before, now)
-                        )
+
+                        def write() -> None:
+                            nonlocal opening
+                            opening = store.save_tick(state, year, moisture_value, wood_lost, before, now)
+
+                        cancelled = await _finish_write(write)
             watered = self._states[guild]
             if watered is not latest:
                 state = replace(state, moisture=watered.moisture, last_update=watered.last_update)
@@ -1960,6 +1964,7 @@ class EpiphyteClient(discord.Client):
                 self._fold_year(guild, year, moisture_value, wood_lost)
             if cancelled:
                 raise asyncio.CancelledError
+            return opening
 
     # --- the record of finished years (the cross-section) ----------------------
 
@@ -2252,7 +2257,7 @@ class EpiphyteClient(discord.Client):
         if cancelled:
             raise asyncio.CancelledError
 
-    async def _step(self, guild_id: int, now: float, target: observation.Clock | None) -> None:
+    async def _step(self, guild_id: int, now: float, target: observation.Clock | None) -> str | None:
         state = self._states[guild_id]
         elapsed = target.elapsed - state.clock.sample if target and state.clock else now - state.last_update
         current = moisture.decay(state.moisture, elapsed)
@@ -2264,7 +2269,7 @@ class EpiphyteClient(discord.Client):
                 )
             else:
                 await self._store_tick(guild_id, state.structure, None, now, current, 0, target)
-            return
+            return None
 
         genome = structure.genome_from_seed(state.structure.seed)
         breadth = await self._guild_author_breadth(guild_id, now)
@@ -2295,7 +2300,7 @@ class EpiphyteClient(discord.Client):
         # reaches growth.
         wood_lost = structure.dead_node_count(grown) - structure.dead_node_count(state.structure)
         # Growth and the annual record use the same observed sample.
-        await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost, target)
+        return await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost, target)
 
     def _eligible(self, guild: int, actor: discord.User | discord.Member | None) -> bool:
         state = self._states.get(guild)
