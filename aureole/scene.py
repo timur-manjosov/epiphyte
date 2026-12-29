@@ -99,15 +99,23 @@ def focus(plate: Plate, placement: Frame) -> Subject:
     return Subject(placement, box, plate.transfer(work), diffuse)
 
 
-def capture(
-    plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
-) -> Subject:
-    """Resolve the actual host, passenger and roots in one back-to-front exposure."""
+def expose(
+    plate: Plate, plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
+) -> Frame:
+    """Resolve the actual host, passenger and roots onto one working plate."""
     water, spread = portrait.readings(moisture, voice)
     water = max(0.0, min(1.0, water))
     pause = portrait.share_worker
     layers = anatomy.project(anatomy.analyse(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
-    plate = Plate((SIZE[0] * material.SAMPLE, SIZE[1] * material.SAMPLE))
     portrait.expose(plate, layers, marks, water, spread, bloom)
-    return focus(plate, frame(layers[0].envelope))
+    return frame(layers[0].envelope)
+
+
+def capture(
+    plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
+) -> Subject:
+    """Prepare a single focused body for the ordinary portrait."""
+    plate = Plate((SIZE[0] * material.SAMPLE, SIZE[1] * material.SAMPLE))
+    placement = expose(plate, plant, moisture, genome, voice, wind, bloom)
+    return focus(plate, placement)

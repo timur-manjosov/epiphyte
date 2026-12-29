@@ -232,7 +232,7 @@ def _paint(
     source = None
     if not dead and ink.field.power:
         source = _vessel(cross, ridges, ink, (w, h), fine, light, cut)
-    image.deposit(patch, (left, top), source)
+    image.organ("wood", patch, (left, top), source)
 
 
 def paint_arm(image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink) -> None:
