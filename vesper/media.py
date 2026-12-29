@@ -19,6 +19,7 @@ from structure import Structure
 from vesper import motion
 
 FILENAME = "plant.gif"
+MIME = "image/gif"
 MAX_BYTES = 1 << 20
 DURATIONS = (360,) + (170,) * 15 + (690,)  # milliseconds, whole GIF centiseconds
 _SAMPLES = (0, 6, 9)

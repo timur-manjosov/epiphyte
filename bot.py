@@ -121,6 +121,7 @@ import storage
 import structure
 import voice
 from ledger import Person
+from vesper import media
 
 _log = logging.getLogger("epiphyte")
 _Reading = TypeVar("_Reading")
@@ -410,6 +411,70 @@ def _describe(drawing: _Drawing) -> tuple[bytes, discord.Embed, str]:
 def _plant_file(png: bytes, description: str) -> discord.File:
     """Attach the portrait with the description from the same reading."""
     return discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description)
+
+
+def _attached(message: discord.Message, filename: str, mime: str, alt: bytes | None) -> bool:
+    """Check the one attachment, including the media type when Discord supplies it."""
+    if len(message.attachments) != 1:
+        return False
+    item = message.attachments[0]
+    return (
+        item.filename == filename
+        and getattr(item, "content_type", None) in (None, mime)
+        and flow.digest(item.description) == alt
+    )
+
+
+def _panel(embed: discord.Embed, filename: str) -> bytes:
+    return flow.digest(("panel/v1", embed.to_dict(), filename))
+
+
+class _Once(discord.File):
+    """Check at dispatch, after library rate-limit waits. Never rewind for a retry."""
+
+    def __init__(self, data: bytes, description: str, valid: Callable[[], bool]) -> None:
+        super().__init__(io.BytesIO(data), filename=media.FILENAME, description=description)
+        self._valid: Callable[[], bool] | None = valid
+
+    def reset(self, *, seek: int | bool = True) -> None:
+        # discord.py 2.7.1 calls reset(seek=attempt) before each request.
+        check, self._valid = self._valid, None
+        if seek or check is None or not check():
+            raise OSError("Expired or already attempted opening")
+
+
+class _Opening(NamedTuple):
+    """One edit, never a cache entry or a new message."""
+
+    data: bytes
+    image: bytes
+    content: bytes
+    embed: discord.Embed
+    description: str
+
+    def file(self, valid: Callable[[], bool]) -> discord.File:
+        return _Once(self.data, self.description, valid)
+
+    def receipt(self, wall: float) -> ledger.Receipt:
+        return ledger.Receipt(
+            "sent", self.image, self.content, _panel(self.embed, media.FILENAME),
+            flow.digest(self.description), wall,
+        )
+
+
+def _animate(reading: _Drawing, kind: str) -> _Opening | None:
+    """Make the complete replacement from one immutable reading on a render worker."""
+    if reading.rings:
+        return None
+    data = media.animate(reading.plant, reading.water, reading.voice, reading.wind, reading.phase, kind)
+    if not data:
+        return None
+    static, embed, description = _describe(reading)
+    embed.set_image(url=f"attachment://{media.FILENAME}")
+    return _Opening(
+        data, media.fingerprint(static, kind), hashlib.sha256(data).digest(),
+        embed, presentation.motion_alt(description, kind),
+    )
 
 
 def _moisture_now(state: storage.GuildState, now: float) -> float:
@@ -2764,11 +2829,7 @@ class EpiphyteClient(discord.Client):
                 if self.user is None or actual.author.id != self.user.id:
                     await self._failed(state, unreachable=True)
                     return
-                if (
-                    len(actual.attachments) != 1
-                    or actual.attachments[0].filename != PLANT_IMAGE_FILENAME
-                    or flow.digest(actual.attachments[0].description) != previous.alt
-                ):
+                if not _attached(actual, PLANT_IMAGE_FILENAME, "image/png", previous.alt):
                     previous = ledger.Receipt("editing")
                 else:
                     previous = replace(previous, confirmed=now)
@@ -2785,7 +2846,7 @@ class EpiphyteClient(discord.Client):
         drawing = self._drawing(state, now)
         image, embed, description = await asyncio.to_thread(_describe, drawing)
         alt = flow.digest(description)
-        panel = flow.digest(("panel/v1", embed.to_dict(), PLANT_IMAGE_FILENAME))
+        panel = _panel(embed, PLANT_IMAGE_FILENAME)
         confirmed = previous.status == "sent" and state.message_id is not None
         content = previous.content
         png = None

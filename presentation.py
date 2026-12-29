@@ -773,6 +773,15 @@ def compose_instruments(
 #: Discord's limit for an attachment's description (its alt text), in characters.
 ALT_TEXT_LIMIT = 1024
 
+
+def motion_alt(description: str, kind: str) -> str:
+    """Introduce only a motion that survived exposure and encoding."""
+    focus = {
+        "first_growth": "Light briefly traces the first shoot.",
+        "flowering": "Light briefly highlights the plant in flower.",
+    }
+    return f"{focus[kind]} {description}"[:ALT_TEXT_LIMIT]
+
 # Size and condition do not imply a crown. Even a mature living plant can
 # lose all its growing tips. Describe the foliage separately when present.
 _ALT_BODY: dict[voice.Chapter, str] = {
