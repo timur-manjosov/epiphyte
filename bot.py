@@ -2971,9 +2971,7 @@ class EpiphyteClient(discord.Client):
         reading = self._still_current(window)
         if reading is None:
             return False
-        clip = await self._cache.try_animation(
-            partial(_animate, reading, m.event.kind), guard=window.guard
-        )
+        clip = await self._cache.try_animation(partial(_animate, reading, m.event.kind), guard=window.guard)
         del reading
         if clip is None or not m.fresh(time.monotonic()):
             return False

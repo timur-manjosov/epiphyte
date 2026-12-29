@@ -177,11 +177,13 @@ class AnimationGuard:
         self.notice: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
     def stop(self) -> None:
+        """Withdraw permission and wake the waiter on the owning event loop."""
         self._blocked.set()
         if not self.notice.done():
             self.notice.set_result(None)
 
     def allows_start(self) -> bool:
+        """Check time and withdrawal without consulting any loop-owned state."""
         # A thread can start before the loop gets to dispatch the expiry timer.
         # Read only the original interval, the clock and the thread-safe flag.
         current = self._interval is None or self._interval[0] <= self._clock() < self._interval[1]
@@ -242,6 +244,7 @@ class RenderCache:
 
     @property
     def animating(self) -> bool:
+        """Whether an executor job still holds the single animation permit."""
         return self._animation is not None
 
     def can_animate(self) -> bool:
