@@ -15,8 +15,10 @@ import pytest
 from PIL import Image, ImageChops, ImageSequence, ImageStat
 
 import flow
+import history
 import structure as s
 import vesper
+from jadeweave import leaves
 from vesper import media, motion
 
 
@@ -158,6 +160,37 @@ def test_at_most_one_attempt_and_no_attachment_on_hidden_unchanging_or_invalid_r
     ):
         media.animate(*args)
     write.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("seed", "initial", "steps", "water", "breadth", "depth", "voice", "phase", "hidden"),
+    [
+        (0x00FF_FFF8_001F_C07F, 0.12, 3, 0.88, 0.45, 1.0, 0.0, 1, True),
+        (0x00FF_FC00_001F_FF80, 0.08, 37, 1.0, 0.72, 0.45, 0.5, 2, False),
+    ],
+)
+def test_one_real_cup_can_be_hidden_or_leave_too_few_changes(
+    seed, initial, steps, water, breadth, depth, voice, phase, hidden
+):
+    """Two low-warmth openings found at the corners of the genetic space."""
+    genome = s.genome_from_seed(seed)
+    drivers = breadth, 0.45, 0.0, depth
+    sprout = s.grow(s.germinate(seed), genome, initial, steps, *drivers)
+    before = s.grow(sprout, genome, water, 335, *drivers)
+    after = s.grow(before, genome, water, 1, *drivers)
+    assert history.transitions(before, after, 0) == ["flowering"]
+    assert after.stats.bloom_count == 1 and vesper.visible("flowering", after, water)
+    assert sum(leaves.flower(after, water, tip) for tip in after.active_tips) == 1
+
+    exposure = motion.prepare(after, water, voice, False, phase, "flowering")
+    if hidden:
+        assert exposure is None
+    else:
+        assert exposure is not None
+        frames, delays = media._changes(media._indexed(exposure))
+        assert 1 < len(frames) < 12 and sum(delays) == 3600
+    with patch.object(media, "_write", side_effect=AssertionError("Unnecessary GIF")):
+        assert media.animate(after, water, voice, False, phase, "flowering") is None
 
 
 def test_no_implicit_clock_or_rng_and_no_cross_talk_between_foreign_encodings(monkeypatch):
