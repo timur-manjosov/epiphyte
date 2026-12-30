@@ -28,6 +28,7 @@ MAX_PITCH = 148.0
 SPAN_X, SPAN_Y = 420.0, 448.0
 CENTRE = (240.0, 276.0)
 TOLERANCE = 0.45
+STRAIGHT = 1.5  # first chord length in pixels that needs a sampled cubic
 TERMINAL = -2  # -1 means children, but none in the same material run
 
 
@@ -70,12 +71,22 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Chec
     keep[0] = 1
     if plant.epiphyte:
         keep[plant.epiphyte.host_node_id] = 1
+    # A float origin always takes the scaled subtraction. For integer
+    # origins keep _offset's exact difference, even beyond 2**53.
+    real = type(base.x) is float and type(base.y) is float
+    if real:
+        bx, by = base.x * 0.125, base.y * 0.125
+    dead = NodeState.DEAD
     for node in reversed(nodes):
         i, parent = node.id, node.parent_id
         if pause and i and i % CHUNK == 0:
             pause()
-        x[i] = ox + _offset(node.x, base.x)
-        y[i] = oy + _offset(node.y, base.y)
+        if real:
+            x[i] = ox + (node.x * 0.125 - bx)
+            y[i] = oy + (node.y * 0.125 - by)
+        else:
+            x[i] = ox + _offset(node.x, base.x)
+            y[i] = oy + _offset(node.y, base.y)
         if not ends[i]:
             ends[i] = 1
             keep[i] = 1
@@ -83,11 +94,11 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Chec
             continue
         if ends[parent]:
             keep[parent] = 1
-        ends[parent] += ends[i]
-        if continuation[parent] == TERMINAL:
+        else:
             continuation[parent] = -1
+        ends[parent] += ends[i]
         stem = nodes[parent]
-        if (node.state is NodeState.DEAD) != (stem.state is NodeState.DEAD):
+        if (node.state is dead) != (stem.state is dead):
             keep[i] = keep[parent] = 1
         elif node.order == stem.order:
             # First eligible child in birth order. Later insertions on
@@ -161,20 +172,23 @@ def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = No
     for body in bodies:
         pitch = scale * body.genome.internode_length / 8
         length = blade_length(body.genome, pitch)
-        x = [v * scale for v in body.x]
-        y = [-v * scale for v in body.y]
-        left, right = min(left, min(x)), max(right, max(x))
-        top, bottom = min(top, min(y)), max(bottom, max(y))
+        # Multiplication by a positive scale preserves extrema. Read
+        # those directly and form the scaled coordinates just once,
+        # during the interruptible projection below.
+        x, y = body.x, body.y
+        left, right = min(left, min(x) * scale), max(right, max(x) * scale)
+        top, bottom = min(top, -max(y) * scale), max(bottom, -min(y) * scale)
         # Reserve the same breathing room after a terminal dies. A change
         # of state must not zoom or recrop an old skeleton.
         tips = [i for i, nxt in enumerate(body.continuation) if nxt == TERMINAL]
         if tips:
             reach = length * 1.1
-            left = min(left, min(x[t] for t in tips) - reach)
-            right = max(right, max(x[t] for t in tips) + reach)
-            top = min(top, min(y[t] for t in tips) - reach)
-            bottom = max(bottom, max(y[t] for t in tips) + 0.65 * reach)
-        layers.append(Layer(body, x, y, pitch, length, [0.0] * len(x)))
+            left = min(left, min(x[t] for t in tips) * scale - reach)
+            right = max(right, max(x[t] for t in tips) * scale + reach)
+            top = min(top, -max(y[t] for t in tips) * scale - reach)
+            bottom = max(bottom, -min(y[t] for t in tips) * scale + 0.65 * reach)
+        n = len(x)
+        layers.append(Layer(body, [0.0] * n, [0.0] * n, pitch, length, [0.0] * n))
     factor = min(1.0, SPAN_X / max(1.0, right - left), SPAN_Y / max(1.0, bottom - top))
     sag = min(MAX_SAG, 0.21 * upper * factor) * (1 - water)
     cx = CENTRE[0] - factor * (left + right) * 0.5
@@ -189,12 +203,15 @@ def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = No
         layer.envelope = envelope
         layer.pitch *= factor
         layer.length *= factor
-        for i, v in enumerate(layer.y):
+        x, y, distal = layer.x, layer.y, layer.distal
+        raw = layer.body.x
+        for i, value in enumerate(layer.body.y):
             if pause and i and i % CHUNK == 0:
                 pause()
-            h = max(0.0, -v / upper) if upper > 1e-9 else 0.0
-            layer.x[i] = cx + layer.x[i] * factor + sway * h * h
-            layer.y[i] = cy + factor * v + sag * h**1.25
+            v = -value * scale
+            h = -v / upper if v < 0 and upper > 1e-9 else 0.0
+            x[i] = cx + raw[i] * scale * factor + sway * h * h
+            y[i] = cy + factor * v + sag * h**1.25
         # Distance to the farthest terminal. A tiny continuation beside
         # a long lateral or a scar cannot pinch the supporting fork.
         for node in reversed(layer.body.plant.nodes):
@@ -203,8 +220,9 @@ def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = No
                 i = node.id
                 if pause and i % CHUNK == 0:
                     pause()
-                length = math.hypot(layer.x[i] - layer.x[j], layer.y[i] - layer.y[j])
-                layer.distal[j] = max(layer.distal[j], layer.distal[i] + length)
+                length = math.hypot(x[i] - x[j], y[i] - y[j]) + distal[i]
+                if length > distal[j]:
+                    distal[j] = length
     return layers
 
 
@@ -227,39 +245,34 @@ def branches(layer: Layer, host_depth: float = 0.0, pause: Checkpoint = None) ->
     """Visit each edge once, dropping only unresolved centres within tolerance."""
     body = layer.body
     nodes = body.plant.nodes
-    depths = [host_depth] * len(nodes)
     x, y = layer.x, layer.y
-    arms = []
-    visited = 0
+    # A parent precedes its children. Each edge can extend the parent's
+    # run in place or start a new one. Even a skipped centre knows which
+    # run owns it, so a fork inherits the correct depth. O(nodes) space.
+    owners: list[tuple[list[int], float, bool] | None] = [None] * len(nodes)
+    starts = []
+    keep, continuation = body.protected, body.continuation
     for node in nodes:
         i, parent = node.id, node.parent_id
         if parent is None:
             continue
         if pause and i % CHUNK == 0:
             pause()
-        if parent and body.continuation[parent] == i:
-            continue
-        z = depths[parent]
-        if body.continuation[parent] != i and node.order != nodes[parent].order:
-            z = 0.48 * z + body.stream("depth", i).uniform(-0.52, 0.52)
-        ids = [parent, i]
-        last = i
-        while True:
-            visited += 1
-            if pause and visited % CHUNK == 0:
-                pause()
-            depths[i] = z
-            child = body.continuation[i]
-            if child < 0:
-                if i != last:
-                    ids.append(i)
-                break
-            i = child
-            if body.protected[i] or math.hypot(x[i] - x[last], y[i] - y[last]) > TOLERANCE:
+        prior = owners[parent]
+        if prior is not None and continuation[parent] == i:
+            ids = prior[0]
+            last = ids[-1]
+            if keep[i] or continuation[i] < 0 or math.hypot(x[i] - x[last], y[i] - y[last]) > TOLERANCE:
                 ids.append(i)
-                last = i
-        arms.append(Arm(layer, tuple(ids), z, node.state is NodeState.DEAD))
-    return arms
+            owners[i] = prior
+            continue
+        z = host_depth if prior is None else prior[1]
+        if continuation[parent] != i and node.order != nodes[parent].order:
+            z = 0.48 * z + body.stream("depth", i).uniform(-0.52, 0.52)
+        run = ([parent, i], z, node.state is NodeState.DEAD)
+        starts.append(run)
+        owners[i] = run
+    return [Arm(layer, tuple(ids), z, dead) for ids, z, dead in starts]
 
 
 def radius(layer: Layer, support: int) -> float:
@@ -295,7 +308,7 @@ def span(a: Point, b: Point, before: Point, after: Point, bend: float) -> list[P
     """
     dx, dy = b[0] - a[0], b[1] - a[1]
     d = math.hypot(dx, dy)
-    if d < 1.5:
+    if d < STRAIGHT:
         return [b]
     direction = (dx / d, dy / d)
     tx, ty = _bisector(before, direction)
@@ -334,15 +347,20 @@ def _tangent(line: list[Point], i: int, width: float) -> Point:
     # a short, tapered stencil. Never relocate the centre itself.
     last = len(line) - 1
     dx, dy = _unit(line[max(0, i - 1)], line[min(i + 1, last)])
-    reach = min(7.0, 1.1 + width)
+    diameter = 2 * min(7.0, 1.1 + width)
     for k in range(2, min(last, 7) + 1):
-        a, b = line[max(0, i - k)], line[min(last, i + k)]
-        distance = math.dist(a, b)
-        if distance >= 2 * reach:
+        a = line[i - k if i >= k else 0]
+        b = line[i + k if i + k < last else last]
+        x, y = b[0] - a[0], b[1] - a[1]
+        distance = math.hypot(x, y)
+        if distance >= diameter:
             break
-        x, y = _unit(a, b)
-        weight = 1 - distance / (2 * reach)
+        if distance < 1e-8:  # _unit would contribute a zero vector
+            continue
+        x /= distance
+        y /= distance
         if dx * x + dy * y >= 0:
+            weight = 1 - distance / diameter
             dx += x * weight
             dy += y * weight
     d = math.hypot(dx, dy)
@@ -357,31 +375,46 @@ def sections(arm: Arm) -> list[Section]:
     nodes = body.plant.nodes
     points = [(x[i], y[i]) for i in ids]
     start = nodes[ids[0]].parent_id
-    before = _unit(layer.at(start), points[0]) if start is not None else (0.0, 0.0)
     centres = [points[0]]
     owners = [ids[1]]
-    widths = [radius(layer, body.ends[ids[1]])]
+    support = body.ends[ids[1]]
+    end = radius(layer, support)
+    widths = [end]
     forks: dict[int, float] = {}
     bend = (body.genome.angle_jitter - 6.5) / 2.5
     for j in range(1, len(ids)):
         a, b = points[j - 1], points[j]
-        after = _unit(b, points[j + 1]) if j + 1 < len(ids) else (0.0, 0.0)
-        curve = span(a, b, before, after, bend)
-        before = _unit(a, b)
-        centres.extend(curve)
-        owners.extend([ids[j]] * len(curve))
-        if body.protected[ids[j]]:
-            forks[len(centres) - 1] = layer.distal[ids[j]]
-        end = radius(layer, body.ends[ids[j]])
+        node = ids[j]
+        if support != body.ends[node]:
+            support = body.ends[node]
+            end = radius(layer, support)
         initial = widths[-1]
-        widths.extend(initial + (end - initial) * k / len(curve) for k in range(1, len(curve) + 1))
+        if math.dist(a, b) < STRAIGHT:
+            # The single sample is b. Keep even the interpolation order
+            # of the old one-element curve at a change of support.
+            centres.append(b)
+            owners.append(node)
+            widths.append(initial + (end - initial))
+        else:
+            if j > 1:
+                before = _unit(points[j - 2], a)
+            else:
+                before = _unit(layer.at(start), a) if start is not None else (0.0, 0.0)
+            after = _unit(b, points[j + 1]) if j + 1 < len(ids) else (0.0, 0.0)
+            curve = span(a, b, before, after, bend)
+            centres.extend(curve)
+            owners.extend([node] * len(curve))
+            widths.extend(initial + (end - initial) * k / len(curve) for k in range(1, len(curve) + 1))
+        if body.protected[node]:
+            forks[len(centres) - 1] = layer.distal[node]
     # Resolve the tip in screen space, independent of sampling density.
     distance = layer.distal[ids[-1]]
     result = []
+    bx, by = centres[-1]
     for j in range(len(centres) - 1, -1, -1):
-        b = centres[min(j + 1, len(centres) - 1)]
         px, py = centres[j]
-        distance = max(forks.get(j, 0.0), distance + math.hypot(b[0] - px, b[1] - py))
+        distance = max(forks.get(j, 0.0), distance + math.hypot(bx - px, by - py))
+        bx, by = px, py
         r = widths[j]
         taper = 1 - math.exp(-distance / (4.6 * r + 5.0))
         radius_here = max(0.45, r * (0.11 + 0.89 * taper**0.72))
