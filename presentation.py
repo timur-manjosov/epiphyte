@@ -60,6 +60,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 import moisture
+import snapshot
 import structure
 import voice
 from jadeweave import leaves
@@ -449,8 +450,7 @@ def _dead_wood_field(plant: structure.Structure) -> Field:
     Moisture says how bad the weather is; this says how much of the body is
     already gone for good, which is the part that will still be legible next month.
     """
-    dead = structure.NodeState.DEAD
-    lost = sum(1 for node in plant.nodes if node.state is dead)
+    lost = snapshot.lost(plant)
     return Field("Wood lost", f"{lost} of {len(plant.nodes)}")
 
 
@@ -866,8 +866,7 @@ def alt_text(
         "Fine gold rings frame it above dark water that reflects its shape.",
     ]
     if state.mood is not voice.Mood.DEAD:
-        dead = structure.NodeState.DEAD
-        if any(node.state is dead for node in plant.nodes):
+        if snapshot.has_scars(plant):
             sentences.append("Silvery dead wood marks the stems.")
         if not plant.active_tips:
             sentences.append("The living stem has no growing tips.")

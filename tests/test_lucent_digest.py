@@ -12,6 +12,7 @@ import pytest
 
 import aureole
 import flow
+import snapshot
 import structure as s
 
 SEED = 0x5A5A_1234_ABCD_0F0F
@@ -44,15 +45,15 @@ def test_repeated_reads_share_only_the_body_not_the_display(monkeypatch: pytest.
     # Recorded by the pristine Vesper process, before any changes to the record classes.
     expected = "12eec75a9f9434125f22e90d2dacc390be3fc0c6eb4d8262a28a829c6be7dd31"
     assert flow._body(p).hex() == expected
-    original = flow._body
+    original = flow._scan
     traversals = 0
 
-    def counted(plant: s.Structure) -> bytes:
+    def counted(plant: s.Structure) -> snapshot.Facts:
         nonlocal traversals
         traversals += 1
         return original(plant)
 
-    monkeypatch.setattr(flow, "_body", counted)
+    monkeypatch.setattr(flow, "_scan", counted)
     first = _key(p)
     assert first == flow.digest(
         (flow.VERSION, aureole.VERSION, flow.GROWN_RUNTIME, expected, 0.7, 0.0, False, 0)
@@ -82,8 +83,8 @@ def test_a_reused_address_must_not_return_a_previous_digest(monkeypatch: pytest.
     q = replace(p, step_count=p.step_count + 1)
     old = flow._body(p)
     # Represent address reuse directly so this test never depends on allocator behaviour.
-    stale = OrderedDict({id(q): (weakref.ref(p), old)})
-    monkeypatch.setattr(flow, "_digests", stale)
+    stale = OrderedDict({id(q): (weakref.ref(p), snapshot.Facts(old, 0))})
+    monkeypatch.setattr(snapshot, "_recent", stale)
     assert flow._shared_body(q) == flow._body(q) != old
     assert stale[id(q)][0]() is q
     del p
@@ -93,23 +94,23 @@ def test_a_reused_address_must_not_return_a_previous_digest(monkeypatch: pytest.
 
 def test_old_results_are_bounded_and_eviction_cannot_change_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
     p = _loaded()
-    family = [replace(p, step_count=p.step_count + i) for i in range(flow.MAX_CACHE + 2)]
-    monkeypatch.setattr(flow, "_digests", OrderedDict())
+    family = [replace(p, step_count=p.step_count + i) for i in range(snapshot.LIMIT + 2)]
+    monkeypatch.setattr(snapshot, "_recent", OrderedDict())
     keys = [_key(q) for q in family]
     assert len(set(keys)) == len(family)
-    assert len(flow._digests) == flow.MAX_CACHE
-    assert id(family[0]) not in flow._digests
-    assert _key(family[0]) == keys[0] and len(flow._digests) == flow.MAX_CACHE
+    assert len(snapshot._recent) == snapshot.LIMIT
+    assert id(family[0]) not in snapshot._recent
+    assert _key(family[0]) == keys[0] and len(snapshot._recent) == snapshot.LIMIT
 
 
 def test_only_success_is_reusable(monkeypatch: pytest.MonkeyPatch) -> None:
     p = _loaded()
-    original = flow._body
+    original = flow._scan
     ready = threading.Event()
     release = threading.Event()
     calls = 0
 
-    def unstable(plant: s.Structure) -> bytes:
+    def unstable(plant: s.Structure) -> snapshot.Facts:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -118,7 +119,7 @@ def test_only_success_is_reusable(monkeypatch: pytest.MonkeyPatch) -> None:
         assert release.wait(5)
         return original(plant)
 
-    monkeypatch.setattr(flow, "_body", unstable)
+    monkeypatch.setattr(flow, "_scan", unstable)
     with pytest.raises(ValueError, match="unavailable"):
         _key(p)
     assert not flow._hashing
@@ -156,3 +157,36 @@ def test_cannot_memoize_mutable_or_incoherent_records() -> None:
         with pytest.raises(ValueError):
             _key(malformed)
         assert not flow._hashing
+
+
+@pytest.mark.parametrize("dead", [False, True])
+def test_one_complete_traversal_per_host_also_serves_alt_text_and_instruments(
+    monkeypatch: pytest.MonkeyPatch, dead: bool
+) -> None:
+    import presentation
+
+    p = _loaded(2688)
+    if dead:
+        p = replace(p, nodes=tuple(replace(n, state=s.NodeState.DEAD) for n in p.nodes), active_tips=())
+    s.validate(p)
+
+    def describe() -> tuple[str, presentation.Panel]:
+        return presentation.alt_text(p, 0.7), presentation.compose_instruments(p, 0.7, 3600)
+
+    expected = describe()
+    _key(p)
+    state = vars(s.Node)["state"]
+    reads = 0
+
+    def counted(node: s.Node) -> s.NodeState:
+        nonlocal reads
+        reads += 1
+        value: s.NodeState = state.__get__(node, s.Node)
+        return value
+
+    # Count actual graph reads without relying on a wall-clock threshold.
+    monkeypatch.setattr(s.Node, "state", property(counted))
+    assert describe() == expected
+    assert reads < 16
+    assert describe() == expected
+    assert reads < 32

@@ -45,6 +45,7 @@ from enum import Enum, IntEnum
 from functools import cached_property
 
 import moisture
+import snapshot
 import structure
 
 VERSION = "vesper-voice/1"
@@ -221,7 +222,7 @@ def _chapter_of(node_count: int) -> Chapter:
 
 def _mood_of(plant: structure.Structure, moisture_value: float, chapter: Chapter) -> Mood:
     """Map the plant's condition to a mood (see :func:`read_state` for the order)."""
-    if structure.is_dead(plant):
+    if snapshot.is_dead(plant):
         return Mood.DEAD
     if chapter is Chapter.SEEDLING:
         return Mood.REBORN if plant.generation > 1 else Mood.SEEDLING

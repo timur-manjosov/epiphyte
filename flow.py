@@ -9,7 +9,6 @@ import struct
 import sys
 import threading
 import time
-import weakref
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
@@ -23,6 +22,7 @@ from PIL import features
 
 import aureole
 import render
+import snapshot
 import structure
 from jadeweave import portrait
 
@@ -89,6 +89,11 @@ def _check_record(plant: structure.Structure) -> None:
 
 
 def _body(plant: structure.Structure) -> bytes:
+    """Uncached wire digest, including when replaying earlier receipts."""
+    return _scan(plant).digest
+
+
+def _scan(plant: structure.Structure) -> snapshot.Facts:
     """Stream complete model fields, without another copy of a multi-MB JSON tree."""
     _check_record(plant)
     passenger = plant.epiphyte
@@ -104,7 +109,8 @@ def _body(plant: structure.Structure) -> bytes:
     )
     checksum = hashlib.sha256(digest(header))
     pack = _NODE.pack
-    node, tip = structure.Node, structure.NodeState.TIP
+    node, tip, dead = structure.Node, structure.NodeState.TIP, structure.NodeState.DEAD
+    lost = 0
     tips = iter(plant.active_tips)
     for n in plant.nodes:
         if (
@@ -121,6 +127,8 @@ def _body(plant: structure.Structure) -> bytes:
             owner = next(tips, None)
             if type(owner) is not int or owner != n.id:
                 raise ValueError("Inconsistent active tips")
+        elif n.state is dead:
+            lost += 1
         # These small updates hold the GIL. Give the loop a turn even
         # when several different old bodies are being read together.
         if n.id and n.id % _HANDOFF == 0:
@@ -159,11 +167,10 @@ def _body(plant: structure.Structure) -> bytes:
         raise ValueError("Inconsistent active tips")
     if passenger:
         checksum.update(_body(passenger.structure))
-    return checksum.digest()
+    return snapshot.Facts(checksum.digest(), lost)
 
 
 _hashing: dict[int, Future[bytes]] = {}
-_digests: OrderedDict[int, tuple[weakref.ReferenceType[structure.Structure], bytes]] = OrderedDict()
 _body_lock = threading.Lock()
 
 
@@ -171,7 +178,7 @@ def _shared_body(plant: structure.Structure) -> bytes:
     """Share one in-progress traversal of the same frozen body across workers.
 
     The owner holds the object through publication. For bodies of at least
-    one streaming block, retain only a weak witness and the 32-byte result.
+    one streaming block, retain a weak witness, 32 bytes and a tissue count.
     Never hash the graph as a Python key, trust an address alone or keep
     the owner's Future (which could carry a failure and traceback).
     """
@@ -179,10 +186,8 @@ def _shared_body(plant: structure.Structure) -> bytes:
     guest = plant.epiphyte
     substantial = len(plant.nodes) + (len(guest.structure.nodes) if guest else 0) >= _HANDOFF
     with _body_lock:
-        cached = _digests.get(address)
-        if cached is not None and cached[0]() is plant:
-            _digests.move_to_end(address)
-            return cached[1]
+        if substantial and (cached := snapshot.recall(plant)):
+            return cached.digest
         first = _hashing.get(address)
         if first is None:
             work: Future[bytes] = Future()
@@ -192,13 +197,12 @@ def _shared_body(plant: structure.Structure) -> bytes:
     # Read inline on the owning worker, outside the lock. No other job or
     # permit is needed to finish this traversal, including its passenger.
     try:
-        result = _body(plant)
         if substantial:
-            with _body_lock:
-                _digests[address] = weakref.ref(plant), result
-                _digests.move_to_end(address)
-                while len(_digests) > MAX_CACHE:
-                    _digests.popitem(last=False)
+            facts = _scan(plant)
+            snapshot.remember(plant, facts)
+            result = facts.digest
+        else:
+            result = _body(plant)
     except BaseException as error:
         work.set_exception(error)
         raise
