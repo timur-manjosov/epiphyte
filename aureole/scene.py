@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+import weakref
+from dataclasses import dataclass, fields
 
 from PIL import Image, ImageChops
 
+import snapshot
 from jadeweave import SIZE, anatomy, composition, lamina, material, portrait, wood
 from jadeweave.anatomy import Envelope, Point
 from jadeweave.composition import Box, Plate, Transfer
@@ -25,6 +27,7 @@ WATER_Y = 518
 # the two admitted painters and release it before projection.
 _LARGE_READ = threading.Lock()
 _READ_LIMIT = 16 * anatomy.CHUNK
+_last: tuple[weakref.ReferenceType[anatomy.Body], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,15 +119,67 @@ def focus(plate: Plate, placement: Frame) -> Subject:
     return Subject(placement, box, plate.transfer(work), diffuse)
 
 
+def _borrow(plant: Structure, genome: Genome) -> list[anatomy.Body] | None:
+    """Resolve the whole weak set under the read lock, or release it before a miss."""
+    group: list[anatomy.Body] = []
+    for ref in _last:
+        body = ref()
+        if body is None or (not group and (body.plant is not plant or body.genome != genome)):
+            return None
+        group.append(body)
+    return group or None
+
+
 def _bodies(plant: Structure, genome: Genome, pause: anatomy.Checkpoint) -> list[anatomy.Body]:
+    global _last
     guest = plant.epiphyte
     size = len(plant.nodes) + (len(guest.structure.nodes) if guest else 0)
     if size <= _READ_LIMIT:
         return anatomy.analyse(plant, genome, pause)
-    # No transport, SQLite, other worker or event-loop operation is
-    # required to complete the read. Even an exception returns the turn.
+    # Only the fingerprint worker has verified the full frozen graph.
+    # A direct render, an eviction or a nonstandard genome need no cache.
+    share = (
+        snapshot.recall(plant) is not None
+        and type(genome) is Genome
+        and all(type(getattr(genome, f.name)) is float for f in fields(Genome))
+    )
+    # One weak set, held alive only by overlapping views. Never pair a
+    # surviving host with a missing guest. The caller owns its list and
+    # projects fresh coordinates for the current weather after release.
     with _LARGE_READ:
-        return anatomy.analyse(plant, genome, pause)
+        if not share:
+            return anatomy.analyse(plant, genome, pause)
+        prior = _borrow(plant, genome)
+        if prior:
+            return prior
+        bodies = anatomy.analyse(plant, genome, pause)
+        _last = tuple(weakref.ref(body) for body in bodies)
+        return bodies
+
+
+def _resolve(
+    plate: composition.Canvas | None,
+    plant: Structure,
+    moisture: float,
+    genome: Genome,
+    voice: float,
+    wind: bool,
+    bloom: Colour,
+) -> tuple[composition.Canvas, Frame]:
+    water, spread = portrait.readings(moisture, voice)
+    water = max(0.0, min(1.0, water))
+    pause = portrait.share_worker
+    layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
+    marks = portrait.arrange(layers, water, pause)
+    placement = frame(layers[0].envelope)
+    if plate is None:
+        # A still needs the three large buffers only from the first deposit.
+        # Motion and optical observers supply their own instrumented canvas.
+        plate = Plate((SIZE[0] * material.SAMPLE, SIZE[1] * material.SAMPLE))
+    portrait.expose(
+        plate, layers, marks, water, spread, bloom, lamina.paint_leaf, wood.BOUGH, placement.root_limit
+    )
+    return plate, placement
 
 
 def expose(
@@ -136,23 +191,14 @@ def expose(
     wind: bool,
     bloom: Colour,
 ) -> Frame:
-    """Resolve the actual host, passenger and roots onto one working plate."""
-    water, spread = portrait.readings(moisture, voice)
-    water = max(0.0, min(1.0, water))
-    pause = portrait.share_worker
-    layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
-    marks = portrait.arrange(layers, water, pause)
-    placement = frame(layers[0].envelope)
-    portrait.expose(
-        plate, layers, marks, water, spread, bloom, lamina.paint_leaf, wood.BOUGH, placement.root_limit
-    )
-    return placement
+    """Resolve the actual host, passenger and roots onto a supplied working plate."""
+    return _resolve(plate, plant, moisture, genome, voice, wind, bloom)[1]
 
 
 def capture(
     plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
 ) -> Subject:
     """Prepare a single focused body for the ordinary portrait."""
-    plate = Plate((SIZE[0] * material.SAMPLE, SIZE[1] * material.SAMPLE))
-    placement = expose(plate, plant, moisture, genome, voice, wind, bloom)
+    plate, placement = _resolve(None, plant, moisture, genome, voice, wind, bloom)
+    assert isinstance(plate, Plate)
     return focus(plate, placement)

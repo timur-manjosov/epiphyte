@@ -61,9 +61,12 @@ def test_sampling_never_crosses_a_cusp_a_fork_or_a_cubic():
     layer.y[2] = math.nextafter(y, 64.0)
     assert 2 not in wood._samples(arm).ids
     layer.y[2] = 64.0
-    layer.body.protected[3] = 1
+    original = layer.body
+    protected = bytearray(original.protected)
+    protected[3] = 1
+    layer.body = replace(original, protected=bytes(protected))
     assert wood._samples(arm) is arm
-    layer.body.protected[3] = 0
+    layer.body = original
     layer.x[2] = layer.x[3] + 0.1
     assert 2 in wood._samples(arm).ids
     layer.x[3] = layer.x[1]

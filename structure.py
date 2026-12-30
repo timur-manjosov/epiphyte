@@ -648,7 +648,7 @@ class Epiphyte:
     structure: Structure
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Genome:
     """The heritable shape parameters of a plant, derived from its seed.
 

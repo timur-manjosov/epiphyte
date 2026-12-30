@@ -42,18 +42,18 @@ class Bounds:
     high: float
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class Body:
-    """One graph in shared space. The arrays have the original node indices."""
+    """Unprojected anatomy in original node order. Each view owns a separate Layer."""
 
     plant: Structure
     genome: Genome
     passenger: bool
-    x: list[float]
-    y: list[float]
-    ends: list[int]
-    continuation: list[int]
-    protected: bytearray
+    x: tuple[float, ...]
+    y: tuple[float, ...]
+    ends: tuple[int, ...]
+    continuation: tuple[int, ...]
+    protected: bytes
     skeleton: Bounds
     terminals: Bounds
 
@@ -142,11 +142,11 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Chec
         plant,
         genome,
         anchor is not None,
-        x,
-        y,
-        ends,
-        continuation,
-        keep,
+        tuple(x),
+        tuple(y),
+        tuple(ends),
+        tuple(continuation),
+        bytes(keep),
         Bounds(left, right, lower, upper),
         Bounds(tip_left, tip_right, tip_low, tip_high),
     )
