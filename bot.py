@@ -98,7 +98,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass, replace
@@ -3769,6 +3769,20 @@ async def on_command_error(interaction: discord.Interaction, error: app_commands
         _log.warning("Could not tell the invoker that /%s failed in guild %s.", name, interaction.guild_id)
 
 
+@contextlib.contextmanager
+def _binding_display(guild: int, channel: int) -> Iterator[None]:
+    """Keep the live display owed if a binding command loses its caller after commit."""
+    try:
+        yield
+    except BaseException:
+        state = client.state(guild)
+        if state and state.channel_id == channel and guild in client._boundaries:
+            # Re-enter the ordinary lane. The durable receipt still decides
+            # whether to reconcile, edit, create or leave a confirmed post.
+            client._request(guild)
+        raise
+
+
 class ConfirmGerminationView(discord.ui.View):
     """One-time confirmation gate before a guild's first, permanent plant germinates.
 
@@ -3783,6 +3797,7 @@ class ConfirmGerminationView(discord.ui.View):
         self._guild_id = guild_id
         self._channel = channel
         self._author_id = author_id
+        self._confirming = asyncio.Lock()
         self.message: discord.Message | None = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -3796,16 +3811,19 @@ class ConfirmGerminationView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         """Grey out the confirm button on the original message once the window expires."""
-        self.confirm.disabled = True
-        if self.message is not None:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(
-                    content=(
-                        "This confirmation window has expired and nothing was created. "
-                        "Run `/epiphyte-channel` again if you'd still like to plant one."
-                    ),
-                    view=self,
-                )
+        async with self._confirming:
+            if self.confirm.disabled:
+                return
+            self.confirm.disabled = True
+            if self.message is not None:
+                with contextlib.suppress(discord.HTTPException):
+                    await self.message.edit(
+                        content=(
+                            "This confirmation window has expired. "
+                            "Use `/epiphyte-channel` again to choose a channel."
+                        ),
+                        view=self,
+                    )
 
     @discord.ui.button(label="Understood — plant it", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -3816,31 +3834,44 @@ class ConfirmGerminationView(discord.ui.View):
         dialog no longer applies: it says so instead of silently resetting the
         plant that just came up (see :meth:`EpiphyteClient.germinate_plant`).
         """
-        planted = await client.germinate_plant(self._guild_id, self._channel.id, time.time())
-        self.stop()
-        if not planted:
-            await interaction.response.edit_message(
-                content=(
-                    "This server already has a plant now — another confirmation "
-                    "must have gone through first. This dialog no longer applies; "
-                    "run `/epiphyte-channel` again if you want to move the existing plant."
-                ),
-                view=None,
-            )
+        if self._confirming.locked() or self.confirm.disabled or self.is_finished():
+            await interaction.response.defer()
             return
-        state = client.state(self._guild_id)
-        greeting = voice.germination_greeting(state.structure.seed) if state else ""
-        warning = permission_warning(self._channel)
-        await interaction.response.edit_message(
-            content=(
-                f"{greeting}\n\n"
-                f"It lives in {self._channel.mention} from now on. Messages from people in visible "
-                "channels water it, and it will grow there on its own over time."
-                + (f"\n\n{warning}" if warning else "")
-            ),
-            view=None,
-        )
-        await client.refresh_channel_message(self._guild_id)
+        async with self._confirming:
+            # A component can defer the update of its own private message.
+            # A cold guild opening or the first SQL commit can outlast the
+            # interaction deadline even without a competing confirmation.
+            await interaction.response.defer()
+            with _binding_display(self._guild_id, self._channel.id):
+                planted = await client.germinate_plant(self._guild_id, self._channel.id, time.time())
+                self.confirm.disabled = True
+                self.stop()
+                state = client.state(self._guild_id)
+                if not planted:
+                    content = (
+                        "This server already has a plant now. Another confirmation went through first. "
+                        "Use `/epiphyte-channel` again to move the existing plant."
+                        if state
+                        else "I couldn't confirm this planting. Please check the plant before retrying."
+                    )
+                    await interaction.edit_original_response(content=content, view=None)
+                    return
+                assert state is not None
+                greeting = voice.germination_greeting(state.structure.seed)
+                warning = permission_warning(self._channel)
+                try:
+                    await interaction.edit_original_response(
+                        content=(
+                            f"{greeting}\n\n"
+                            f"It lives in {self._channel.mention} from now on. Messages from people in "
+                            "visible channels water it, and it will grow there on its own over time."
+                            + (f"\n\n{warning}" if warning else "")
+                        ),
+                        view=None,
+                    )
+                except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
+                    _log.warning("Private planting reply unavailable (%s).", type(exc).__name__)
+                await client.refresh_channel_message(self._guild_id)
 
 
 @client.tree.command(
@@ -3891,30 +3922,38 @@ async def epiphyte_channel(interaction: discord.Interaction, channel: discord.Te
 
     previous = client.state(guild_id)
     waiting = (
-        client._lane(guild_id).locked()
+        client._storage_path is not None
+        or client._lane(guild_id).locked()
         or client._message_lock(guild_id).locked()
         or client._guild_db_lock(guild_id).locked()
         or (previous and previous.channel_id != channel.id and previous.message_id is not None)
     )
     if waiting:
         await interaction.response.defer(ephemeral=True, thinking=True)
-    await client.set_channel(guild_id, channel.id, clean_up=True)
-    try:
-        warning = permission_warning(channel)
-        confirmation = (
-            f"🌱 The plant now lives in {channel.mention}. Messages from people in visible "
-            "channels water it, and it will grow there on its own over time."
-            + (f"\n\n{warning}" if warning else "")
-        )
-        if waiting:
-            await interaction.followup.send(confirmation, ephemeral=True)
-        else:
-            await interaction.response.send_message(confirmation, ephemeral=True)
-    except (discord.Forbidden, discord.HTTPException):
-        _log.exception("Failed to confirm channel binding for guild %s.", guild_id)
+    with _binding_display(guild_id, channel.id):
+        await client.set_channel(guild_id, channel.id, clean_up=True)
+        try:
+            # Removing the old post can take time outside the delivery
+            # lane. A newer binding can already have replaced this one.
+            current = client.state(guild_id)
+            if not current or current.channel_id != channel.id:
+                confirmation = "The display channel changed again before I could confirm your choice."
+            else:
+                warning = permission_warning(channel)
+                confirmation = (
+                    f"🌱 The plant now lives in {channel.mention}. Messages from people in visible "
+                    "channels water it, and it will grow there on its own over time."
+                    + (f"\n\n{warning}" if warning else "")
+                )
+            if waiting:
+                await interaction.followup.send(confirmation, ephemeral=True)
+            else:
+                await interaction.response.send_message(confirmation, ephemeral=True)
+        except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
+            _log.warning("Private channel reply unavailable (%s).", type(exc).__name__)
 
-    # Post (or refresh) the living message in the now-current channel.
-    await client.refresh_channel_message(guild_id)
+        # Post (or refresh) the living message in the now-current channel.
+        await client.refresh_channel_message(guild_id)
 
 
 @client.tree.command(

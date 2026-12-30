@@ -119,12 +119,14 @@ def test_binding_confirmation_crosses_a_disconnect_before_direct_refresh(tmp_pat
                 await client.on_disconnect()
 
             if existing:
-                interaction.response.send_message.side_effect = accepted
+                interaction.followup.send.side_effect = accepted
                 await bot.epiphyte_channel.callback(interaction, home)
+                interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
             else:
                 view = bot.ConfirmGerminationView(1, home, interaction.user.id)
-                interaction.response.edit_message.side_effect = accepted
+                interaction.edit_original_response.side_effect = accepted
                 await view.confirm.callback(interaction)
+                interaction.response.defer.assert_awaited_once_with()
             assert len(confirmed) == 1
             assert 1 not in client._boundaries
             endpoint.send.assert_not_awaited()

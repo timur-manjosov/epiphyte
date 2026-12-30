@@ -132,6 +132,7 @@ def _make_interaction(
     interaction.response.is_done = MagicMock(return_value=False)
     interaction.followup.send = AsyncMock(return_value=MagicMock())
     interaction.original_response = AsyncMock(return_value=MagicMock())
+    interaction.edit_original_response = AsyncMock()
     interaction.extras = {}
     return interaction
 
@@ -384,7 +385,9 @@ def test_confirm_button_germinates_exactly_once() -> None:
         assert call_args[1] == 321
         fake_client.refresh_channel_message.assert_awaited_once_with(99)
         fake_client.state.assert_called_once_with(99)
-        content = interaction.response.edit_message.await_args.kwargs["content"]
+        interaction.response.defer.assert_awaited_once_with()
+        interaction.edit_original_response.assert_awaited_once()
+        content = interaction.edit_original_response.await_args.kwargs["content"]
         greeting, operational = content.split("\n\n", 1)
         assert greeting == voice.germination_greeting(planted.structure.seed)
         assert operational.startswith("It lives in ")
@@ -483,11 +486,15 @@ def test_second_confirmation_dialog_does_not_reset_the_plant(monkeypatch) -> Non
     assert state_after_second.channel_id == channel_a.id
 
     # The first dialog reports the normal success message.
-    first_kwargs = interaction_a.response.edit_message.await_args.kwargs
+    interaction_a.response.defer.assert_awaited_once_with()
+    interaction_a.edit_original_response.assert_awaited_once()
+    first_kwargs = interaction_a.edit_original_response.await_args.kwargs
     assert channel_a.mention in first_kwargs["content"]
 
     # The second dialog is told plainly that it no longer applies.
-    second_kwargs = interaction_b.response.edit_message.await_args.kwargs
+    interaction_b.response.defer.assert_awaited_once_with()
+    interaction_b.edit_original_response.assert_awaited_once()
+    second_kwargs = interaction_b.edit_original_response.await_args.kwargs
     assert "already has a plant" in second_kwargs["content"]
     assert second_kwargs["view"] is None
 
