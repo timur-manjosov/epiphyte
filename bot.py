@@ -973,6 +973,24 @@ def _submit(work: Callable[[], _Reading]) -> asyncio.Future[_Reading]:
     return asyncio.get_running_loop().run_in_executor(None, copy_context().run, work)
 
 
+async def _limited_read(permits: asyncio.Semaphore, read: Callable[[], _Reading]) -> _Reading:
+    """Keep the worker's place even when its caller stops waiting."""
+    await permits.acquire()
+    try:
+        job = _submit(read)
+    except BaseException:
+        permits.release()
+        raise
+
+    def finished(worker: asyncio.Future[_Reading]) -> None:
+        permits.release()
+        if not worker.cancelled():
+            worker.exception()  # A departed client may no longer be waiting.
+
+    job.add_done_callback(finished)
+    return await asyncio.shield(job)
+
+
 async def _finish_write(write: Callable[[], None]) -> bool:
     """Hold the caller's lock through a worker commit, even if its waiter is cancelled.
 
@@ -1047,6 +1065,9 @@ class EpiphyteClient(discord.Client):
         self._guild_storages: dict[int, storage.Storage] = {}
         self._lanes: dict[int, asyncio.Lock] = {}
         self._slots = asyncio.Semaphore(flow.DELIVERIES)
+        # A delivery can time out while its description is still running.
+        # Its replacement can claim the lane, but cannot add a fourth job.
+        self._public_reads = asyncio.Semaphore(flow.DELIVERIES)
         self._cache = flow.RenderCache()
         self._descriptions = asyncio.Semaphore(flow.PENDING)
         self._outbox = flow.Outbox(self._deliver)
@@ -2830,20 +2851,7 @@ class EpiphyteClient(discord.Client):
 
     async def _read_portrait(self, read: Callable[[], _Reading]) -> _Reading:
         """Bound private reads until the worker finishes, even if the viewer leaves."""
-        await self._descriptions.acquire()
-        try:
-            job = _submit(read)
-        except BaseException:
-            self._descriptions.release()
-            raise
-
-        def finished(worker: asyncio.Future[_Reading]) -> None:
-            self._descriptions.release()
-            if not worker.cancelled():
-                worker.exception()  # A cancelled viewer no longer awaits the result.
-
-        job.add_done_callback(finished)
-        return await asyncio.shield(job)
+        return await _limited_read(self._descriptions, read)
 
     def _drawing(self, state: storage.GuildState, now: float) -> _Drawing:
         """Take one synchronous reading after defer or public reconciliation."""
@@ -2987,6 +2995,7 @@ class EpiphyteClient(discord.Client):
             or self._outbox.closed
             or self._lane(guild).locked()
             or self._slots.locked()
+            or self._public_reads.locked()
             or not self._cache.can_animate()
             or not self._can_recheck_opening(guild)
             or not vesper.affordable(state.structure)
@@ -3108,6 +3117,7 @@ class EpiphyteClient(discord.Client):
             self._outbox.queue
             or self._dirty
             or self._slots.locked()
+            or self._public_reads.locked()
             or self._descriptions.locked()
             or self._lane(guild).locked()
             or self._receipts.get(guild) is not m.previous
@@ -3459,7 +3469,7 @@ class EpiphyteClient(discord.Client):
         state = replace(self._states[guild])
         now = time.time()
         drawing = self._drawing(state, now)
-        image, embed, description = await asyncio.to_thread(_describe, drawing)
+        image, embed, description = await _limited_read(self._public_reads, lambda: _describe(drawing))
         if checked is not None and not _matches_panel(checked, embed):
             force_edit = True
         alt = flow.digest(description)

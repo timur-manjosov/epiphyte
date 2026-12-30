@@ -46,6 +46,63 @@ def _confirmed(client, attachment):
     assert not client._retries and not client._dirty
 
 
+def test_cancelled_public_descriptions_cannot_fill_the_executor(tmp_path, monkeypatch):
+    async def run():
+        async with _fixture(tmp_path, monkeypatch) as (client, endpoint):
+            loop = asyncio.get_running_loop()
+            started = asyncio.Queue()
+            resolved, leave = asyncio.Event(), threading.Event()
+            describe, submit = bot._describe, loop.run_in_executor
+            submitted = 0
+
+            def hold(reading):
+                loop.call_soon_threadsafe(started.put_nowait, True)
+                assert leave.wait(20)
+                return describe(reading)
+
+            def count(executor, fn, *args):
+                nonlocal submitted
+                submitted += 1
+                return submit(executor, fn, *args)
+
+            async def ready(channel):
+                resolved.set()
+                return endpoint
+
+            monkeypatch.setattr(bot, "_describe", hold)
+            monkeypatch.setattr(loop, "run_in_executor", count)
+            monkeypatch.setattr(client, "_text_channel", ready)
+            # Private viewers already own their eight independent places.
+            for _ in range(flow.PENDING):
+                await client._descriptions.acquire()
+            final = None
+            try:
+                for _ in range(flow.DELIVERIES):
+                    request = asyncio.create_task(client.refresh_channel_message(1))
+                    await asyncio.wait_for(started.get(), 5)
+                    request.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await request
+                assert submitted == flow.DELIVERIES
+                resolved.clear()
+                final = asyncio.create_task(client.refresh_channel_message(1))
+                # The lane is available. The next reader must yield before
+                # submitting, even though its predecessors no longer wait.
+                await asyncio.wait_for(resolved.wait(), 5)
+                endpoint.send.assert_not_awaited()
+                assert submitted == flow.DELIVERIES
+            finally:
+                leave.set()
+                for _ in range(flow.PENDING):
+                    client._descriptions.release()
+                if final:
+                    await asyncio.wait_for(final, 5)
+            endpoint.send.assert_awaited_once()
+            _confirmed(client, endpoint.send.await_args.kwargs["file"])
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("existing", [False, True])
 def test_binding_confirmation_crosses_a_disconnect_before_direct_refresh(tmp_path, monkeypatch, existing):
     async def run():

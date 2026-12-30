@@ -219,5 +219,6 @@ def idle(client: bot.EpiphyteClient) -> None:
         or cache.capacity._value != flow.PENDING
         or cache.workers._value != flow.RENDERS
         or client._slots._value != flow.DELIVERIES
+        or client._public_reads._value != flow.DELIVERIES
     ):
         raise ValueError("Unfinished work or incorrect resource accounting")
