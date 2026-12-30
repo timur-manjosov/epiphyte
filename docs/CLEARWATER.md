@@ -213,6 +213,14 @@ input that crosses a session boundary is dropped. A post-resume event is
 dated at receipt, subject to the same duplicate fence. No reconstruction
 of a missed conversation or retrospective simulation.
 
+Lucent takes both coordinates of a boundary together at local receipt,
+before waiting for the guild timeline or doing UTC expiry. This includes
+audibility changes. A wait behind a committed step cannot lengthen a room
+visit or masquerade as a clock jump. A scheduled pulse carries the same
+observation-session check across those waits. UTC retention still runs
+while disconnected. A due hour already observed in a previous session
+can finish its commit. Its optional motion cannot cross into the new one.
+
 For guild g store `(W,E,S,K)`, the UTC high-water mark in seconds, observed
 seconds since commissioning, observed coordinate of the last moisture
 sample and completed biological hours. All values are finite and nonnegative.
