@@ -26,14 +26,22 @@ NOW = 1_782_864_000.0
 
 
 def _events(store: storage.Storage, guild: int = 1) -> list[tuple]:
-    return [tuple(row) for row in store._connection.execute(
-        "SELECT kind,generation,step,lost FROM life_event WHERE guild_id=? ORDER BY rowid", (guild,)
-    )]
+    return [
+        tuple(row)
+        for row in store._connection.execute(
+            "SELECT kind,generation,step,lost FROM life_event WHERE guild_id=? ORDER BY rowid", (guild,)
+        )
+    ]
 
 
-@pytest.mark.parametrize(("fixture", "count", "bad"), [
-    ("legacy_phase7.sql", 2, 0), ("current_01ac108.sql", 4, 0), ("corrupt_guilds.sql", 1, 4),
-])
+@pytest.mark.parametrize(
+    ("fixture", "count", "bad"),
+    [
+        ("legacy_phase7.sql", 2, 0),
+        ("current_01ac108.sql", 4, 0),
+        ("corrupt_guilds.sql", 1, 4),
+    ],
+)
 def test_preflight_backup_origin_and_restart(tmp_path, fixture, count, bad):
     path = Path(_restore(fixture, tmp_path))
     original = _stored_bodies(str(path))
@@ -82,12 +90,18 @@ def test_lossless_portrait_of_host_and_original_sprout(tmp_path):
             if guild == 1002:
                 assert state.structure.epiphyte is not None
                 assert meta["years"] == [[2026, 1, 0.83, 0]]
-            assert png == render.render_legacy(
-                state.structure, meta["moisture"], structure.genome_from_seed(state.structure.seed),
-                meta["voice_activity"],
-            ).getvalue()
-            assert _events(store, guild) == [("baseline", state.structure.generation,
-                                              state.structure.step_count, None)]
+            assert (
+                png
+                == render.render_legacy(
+                    state.structure,
+                    meta["moisture"],
+                    structure.genome_from_seed(state.structure.seed),
+                    meta["voice_activity"],
+                ).getvalue()
+            )
+            assert _events(store, guild) == [
+                ("baseline", state.structure.generation, state.structure.step_count, None)
+            ]
 
 
 @pytest.mark.parametrize("failure", ["image", "insert", "concurrent"])
@@ -121,8 +135,9 @@ def test_failed_capture_is_not_activation(tmp_path, monkeypatch, failure):
         assert store.capture_baseline(NOW) == (4, 0)
 
 
-@pytest.mark.parametrize("change", ["DELETE FROM plant_portrait", "UPDATE plant_portrait SET png=x'00'",
-                                    "DELETE FROM life_event"])
+@pytest.mark.parametrize(
+    "change", ["DELETE FROM plant_portrait", "UPDATE plant_portrait SET png=x'00'", "DELETE FROM life_event"]
+)
 def test_damaged_history_fails_closed(tmp_path, change):
     path = _captured("legacy_phase7.sql", tmp_path)
     with closing(sqlite3.connect(path)) as db, db:
@@ -235,8 +250,10 @@ def test_dry_life_and_succession(tmp_path):
         with pytest.raises(history.HistoryError):
             store.rebirth(heir)
         assert store.load_all_yearly_rings() == {}
-        assert _events(store)[-2:] == [("succession", 1, state.structure.step_count, None),
-                                      ("germination", 2, 0, None)]
+        assert _events(store)[-2:] == [
+            ("succession", 1, state.structure.step_count, None),
+            ("germination", 2, 0, None),
+        ]
         raw, params = store._connection.execute(
             "SELECT structure,parameters FROM plant_portrait WHERE kind='final'"
         ).fetchone()
@@ -245,8 +262,10 @@ def test_dry_life_and_succession(tmp_path):
     assert baseline.verify(backup.backup(path, tmp_path / "line-copy.db")) == (1, 0)
 
 
-@pytest.mark.parametrize("statement", ["INSERT ON plant_portrait", "INSERT ON life_event",
-                                       "UPDATE ON plant_state", "DELETE ON yearly_ring"])
+@pytest.mark.parametrize(
+    "statement",
+    ["INSERT ON plant_portrait", "INSERT ON life_event", "UPDATE ON plant_state", "DELETE ON yearly_ring"],
+)
 def test_succession_is_one_transaction(tmp_path, statement):
     path = _captured("current_01ac108.sql", tmp_path)
     with closing(storage.Storage(path)) as store:
@@ -366,9 +385,9 @@ def test_later_sample_never_becomes_a_fictitious_observation_time(tmp_path):
     assert client.state(guild) == store.load_all()[guild]
     assert client.state(guild).last_update == NOW + 90
     db = store._connection
-    params = json.loads(db.execute(
-        "SELECT parameters FROM plant_portrait WHERE guild_id=1003 AND kind='final'"
-    ).fetchone()[0])
+    params = json.loads(
+        db.execute("SELECT parameters FROM plant_portrait WHERE guild_id=1003 AND kind='final'").fetchone()[0]
+    )
     assert params["captured_at"] == NOW and params["last_update"] == NOW + 90
     assert params["origin"] == "succession_capture"
     observations = db.execute(

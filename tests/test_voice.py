@@ -23,8 +23,7 @@ def _plant(nodes: int = 1, *, seed: int = 12345, generation: int = 1) -> structu
     """A structure with ``nodes`` living nodes — enough for the voice to read."""
     base = structure.germinate(seed, generation=generation)
     extra = tuple(
-        dataclasses.replace(base.nodes[0], id=index, parent_id=index - 1)
-        for index in range(1, nodes)
+        dataclasses.replace(base.nodes[0], id=index, parent_id=index - 1) for index in range(1, nodes)
     )
     return dataclasses.replace(base, nodes=base.nodes + extra, step_count=nodes)
 
@@ -73,9 +72,7 @@ def test_selection_survives_a_new_process():
         " generation=1, blooming=False, seeded=False, hosting=False, vivid_bloom=False);"
         "print(voice.passage(state))"
     )
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=True
-    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == voice.passage(state)
 
 
@@ -149,9 +146,7 @@ def test_a_dead_plant_outranks_every_other_mood():
     plant = _plant(50)
     dead = dataclasses.replace(
         plant,
-        nodes=tuple(
-            dataclasses.replace(node, state=structure.NodeState.DEAD) for node in plant.nodes
-        ),
+        nodes=tuple(dataclasses.replace(node, state=structure.NodeState.DEAD) for node in plant.nodes),
     )
     assert voice.read_state(dead, 1.0).mood is Mood.DEAD
 
@@ -213,8 +208,13 @@ def test_the_pools_are_wide_enough_to_watch_daily():
         + list(voice._MOODS.values())
         + list(voice._CHAPTERS.values())
         + [
-            voice._BLOOM_VIVID, voice._BLOOM_MODEST, voice._SEEDED, voice._HOSTING,
-            voice._GERMINATION, voice._RING_TITLES, voice._RINGS,
+            voice._BLOOM_VIVID,
+            voice._BLOOM_MODEST,
+            voice._SEEDED,
+            voice._HOSTING,
+            voice._GERMINATION,
+            voice._RING_TITLES,
+            voice._RINGS,
         ]
     )
     for pool in pools:
@@ -225,9 +225,25 @@ def test_the_pools_are_wide_enough_to_watch_daily():
 def test_the_plant_never_breaks_character():
     """No line may name the machinery the plant is not supposed to know about."""
     forbidden = {
-        "discord", "channel", "channels", "server", "servers", "message", "messages",
-        "bot", "bots", "command", "commands", "guild", "guilds", "moisture", "tick",
-        "ticks", "embed", "user", "users",
+        "discord",
+        "channel",
+        "channels",
+        "server",
+        "servers",
+        "message",
+        "messages",
+        "bot",
+        "bots",
+        "command",
+        "commands",
+        "guild",
+        "guilds",
+        "moisture",
+        "tick",
+        "ticks",
+        "embed",
+        "user",
+        "users",
     }
     everything = [
         line
@@ -236,9 +252,14 @@ def test_the_plant_never_breaks_character():
             + list(voice._MOODS.values())
             + list(voice._CHAPTERS.values())
             + [
-            voice._BLOOM_VIVID, voice._BLOOM_MODEST, voice._SEEDED, voice._HOSTING,
-            voice._GERMINATION, voice._RING_TITLES, voice._RINGS,
-        ]
+                voice._BLOOM_VIVID,
+                voice._BLOOM_MODEST,
+                voice._SEEDED,
+                voice._HOSTING,
+                voice._GERMINATION,
+                voice._RING_TITLES,
+                voice._RINGS,
+            ]
         )
         for line in pool
     ]

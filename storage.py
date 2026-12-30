@@ -902,8 +902,10 @@ class Storage:
         if self.key:
             raise history.HistoryError("Use an atomic input or tick")
         validate_state(state)
-        if self._connection.execute("SELECT 1 FROM plant_state WHERE guild_id=? AND last_update>?",
-                                    (state.guild_id,state.last_update)).fetchone():
+        if self._connection.execute(
+            "SELECT 1 FROM plant_state WHERE guild_id=? AND last_update>?",
+            (state.guild_id, state.last_update),
+        ).fetchone():
             raise history.HistoryError("Stale watering")
         self._connection.execute(
             "UPDATE plant_state SET moisture = :moisture, last_update = :last_update "
@@ -1026,9 +1028,7 @@ class Storage:
         successor's germination (unlike the tables :meth:`rebirth` wipes) — see the
         module docstring.
         """
-        rows = self._connection.execute(
-            "SELECT guild_id, day_bucket, count FROM daily_activity"
-        ).fetchall()
+        rows = self._connection.execute("SELECT guild_id, day_bucket, count FROM daily_activity").fetchall()
         result: dict[int, dict[int, int]] = {}
         for row in rows:
             if row["guild_id"] in self._blocked:
@@ -1078,8 +1078,7 @@ class Storage:
         into what :func:`structure.thread_qualifies` needs.
         """
         rows = self._connection.execute(
-            "SELECT guild_id, thread_id, author_id, message_count, first_seen, last_seen "
-            "FROM thread_activity"
+            "SELECT guild_id, thread_id, author_id, message_count, first_seen, last_seen FROM thread_activity"
         ).fetchall()
         result: dict[int, dict[int, dict[Person, tuple[int, float, float]]]] = {}
         for row in rows:
@@ -1141,9 +1140,7 @@ class Storage:
             )
         return result
 
-    def record_year_tick(
-        self, guild_id: int, year: int, moisture: float, wood_lost: int
-    ) -> None:
+    def record_year_tick(self, guild_id: int, year: int, moisture: float, wood_lost: int) -> None:
         """Fold one metabolic tick into its calendar year's running record.
 
         Written as an accumulating upsert rather than a read-modify-write, so

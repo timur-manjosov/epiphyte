@@ -64,9 +64,7 @@ def test_alt_text_mentions_what_the_picture_shows() -> None:
 
     host = _grown(60)
     limb = next(node for node in host.nodes if node.order >= 1)
-    hosting = dataclasses.replace(
-        host, epiphyte=structure.Epiphyte(limb.id, structure.germinate(3))
-    )
+    hosting = dataclasses.replace(host, epiphyte=structure.Epiphyte(limb.id, structure.germinate(3)))
     assert "second, smaller plant" in presentation.alt_text(hosting, 0.6)
 
 

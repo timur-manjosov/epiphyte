@@ -55,8 +55,12 @@ def create_schema(db: sqlite3.Connection) -> None:
 
 
 def record(
-    db: sqlite3.Connection, guild: int, plant: structure.Structure, at: float,
-    kind: str, lost: int | None = None,
+    db: sqlite3.Connection,
+    guild: int,
+    plant: structure.Structure,
+    at: float,
+    kind: str,
+    lost: int | None = None,
 ) -> None:
     """Record a committed observation, never an inferred past date."""
     if not math.isfinite(at):
@@ -110,8 +114,13 @@ def source(db: sqlite3.Connection, guild: int, at: float) -> Source:
     if row is None:
         raise HistoryError("Missing predecessor")
     raw, sample, updated, dead_ticks = row
-    if not (math.isfinite(at) and math.isfinite(updated) and 0 <= sample <= 1
-            and type(dead_ticks) is int and dead_ticks >= 0):
+    if not (
+        math.isfinite(at)
+        and math.isfinite(updated)
+        and 0 <= sample <= 1
+        and type(dead_ticks) is int
+        and dead_ticks >= 0
+    ):
         raise HistoryError("Invalid sample")
     years = tuple(
         (year, ticks, total, lost)
@@ -121,8 +130,14 @@ def source(db: sqlite3.Connection, guild: int, at: float) -> Source:
         )
     )
     for year, ticks, total, lost in years:
-        if not (type(year) is int and type(ticks) is int and ticks > 0
-                and 0 <= total <= ticks and type(lost) is int and lost >= 0):
+        if not (
+            type(year) is int
+            and type(ticks) is int
+            and ticks > 0
+            and 0 <= total <= ticks
+            and type(lost) is int
+            and lost >= 0
+        ):
             raise HistoryError("Invalid annual record")
     weights = db.execute("SELECT weight, last_seen FROM voice_presence WHERE guild_id=?", (guild,))
     decayed = []
@@ -167,10 +182,15 @@ class Portrait:
 def _check_inputs(plant: structure.Structure) -> None:
     # Validate what an archival portrait will use, without changing the general
     # legacy loader or calling an unrenderable but readable life "captured".
-    if (type(plant.seed) is not int or not 0 <= plant.seed < 2**63
-            or type(plant.step_count) is not int or plant.step_count < 0
-            or type(plant.generation) is not int or plant.generation < 1
-            or not 0 <= plant.stats.bloom_intensity <= 1):
+    if (
+        type(plant.seed) is not int
+        or not 0 <= plant.seed < 2**63
+        or type(plant.step_count) is not int
+        or plant.step_count < 0
+        or type(plant.generation) is not int
+        or plant.generation < 1
+        or not 0 <= plant.stats.bloom_intensity <= 1
+    ):
         raise HistoryError("Invalid portrait identity or life statistics")
     for node in plant.nodes:
         if not all(math.isfinite(x) for x in (node.x, node.y, node.angle, node.axis_angle)):

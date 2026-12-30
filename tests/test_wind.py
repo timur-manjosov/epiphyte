@@ -69,8 +69,14 @@ def test_the_wind_has_nowhere_to_reach_growth_or_vitality_from():
     the weather could feed back into the plant through, which is what makes this
     an appearance rather than a sixth signal."""
     assert set(inspect.signature(grow).parameters) == {
-        "structure", "genome", "moisture", "steps",
-        "breadth", "rhythm", "reaction_warmth", "thread_depth",
+        "structure",
+        "genome",
+        "moisture",
+        "steps",
+        "breadth",
+        "rhythm",
+        "reaction_warmth",
+        "thread_depth",
     }
     assert set(inspect.signature(wind_is_stirring).parameters) == {"seconds_since_typing"}
     # The moisture model is likewise untouched: no function of it takes, returns
@@ -93,8 +99,7 @@ def test_nothing_about_the_wind_is_ever_persisted():
     assert not [key for key in structure.serialize(body) if "wind" in key]
     # And the round trip is indifferent to it: a body that was drawn windswept
     # deserializes to exactly the body that was drawn still.
-    assert structure.serialize(structure.deserialize(structure.serialize(body))) == \
-        structure.serialize(body)
+    assert structure.serialize(structure.deserialize(structure.serialize(body))) == structure.serialize(body)
 
 
 def test_the_only_thing_the_bot_keeps_is_one_timestamp_per_guild():
@@ -176,8 +181,10 @@ def test_more_typists_change_nothing_end_to_end():
     assert client._wind(3, now + 5.0) is alone is True
 
     body, genome = _body(steps=200)
-    assert render.render(body, TENDED, genome, 0.0, True).getvalue() == \
+    assert (
         render.render(body, TENDED, genome, 0.0, True).getvalue()
+        == render.render(body, TENDED, genome, 0.0, True).getvalue()
+    )
 
 
 def test_a_guild_nobody_has_typed_in_reads_as_still():
@@ -222,8 +229,10 @@ def test_both_wind_states_are_fully_deterministic():
     body, genome = _body(steps=300)
     gust = render.render(body, TENDED, genome, 0.0, True).getvalue()
     assert render.render(body, TENDED, genome, 0.0, True).getvalue() == gust
-    assert render.render(body, TENDED, genome, 0.0, False).getvalue() == \
+    assert (
         render.render(body, TENDED, genome, 0.0, False).getvalue()
+        == render.render(body, TENDED, genome, 0.0, False).getvalue()
+    )
 
 
 def test_a_plant_always_takes_the_gust_the_same_way():
@@ -233,16 +242,16 @@ def test_a_plant_always_takes_the_gust_the_same_way():
     other = genome_from_seed(SEED + 1)
     body, genome = _body(steps=300)
     twin = grow(germinate(SEED + 1), other, TENDED, 300, breadth=0.7, rhythm=0.5)
-    assert render.render(body, TENDED, genome, 0.0, True).getvalue() != \
-        render.render(twin, TENDED, other, 0.0, True).getvalue()
-    leans = {
-        seed % 2 == 0 for seed in (SEED, SEED + 1)
-    }
+    assert (
+        render.render(body, TENDED, genome, 0.0, True).getvalue()
+        != render.render(twin, TENDED, other, 0.0, True).getvalue()
+    )
+    leans = {seed % 2 == 0 for seed in (SEED, SEED + 1)}
     assert leans == {True, False}  # the two test plants lean opposite ways
 
 
 def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
-    """"Subtle" as a number. The measure Phase 17 used for the root system —
+    """\"Subtle" as a number. The measure Phase 17 used for the root system —
     share of the frame that changes — is the wrong instrument for a coherent
     shift of an object that is already there, so the bound is the displacement
     itself: at most a few pixels at the highest tip, falling away quadratically
@@ -253,7 +262,7 @@ def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
     assert top_lean < render._DROOP_MAX / render.SUPERSAMPLE / 10.0
     # Quadratic falloff: half way up the plant the lean is a quarter of that —
     # a single pixel, which is why the body reads as leaning rather than bending.
-    assert top_lean * 0.5 ** render._WIND_FALLOFF <= 1.0
+    assert top_lean * 0.5**render._WIND_FALLOFF <= 1.0
 
     still, blown = _pixels(False), _pixels(True)
     changed = [
@@ -284,8 +293,10 @@ def test_a_sprout_is_left_out_of_the_weather():
     a body with no trunk to flare."""
     sprout = germinate(SEED)
     genome = genome_from_seed(SEED)
-    assert render.render(sprout, TENDED, genome, 0.0, True).getvalue() == \
-        render.render(sprout, TENDED, genome).getvalue()
+    assert (
+        render.render(sprout, TENDED, genome, 0.0, True).getvalue()
+        == render.render(sprout, TENDED, genome).getvalue()
+    )
 
 
 def test_the_cross_section_is_out_of_reach_of_the_wind():

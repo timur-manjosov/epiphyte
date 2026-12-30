@@ -90,12 +90,12 @@ from structure import (
 )
 
 # Nord palette (RGB), matching the table in CLAUDE.md.
-BACKGROUND = (46, 52, 64)    # #2E3440
-EARTH = (59, 66, 82)         # #3B4252
-STEM_BOTTOM = (94, 74, 59)   # #5E4A3B rooted brown
-STEM_TOP = (143, 188, 187)   # #8FBCBB living teal
-LEAF = (163, 190, 140)       # #A3BE8C
-ACCENT = (136, 192, 208)     # #88C0D0 bud
+BACKGROUND = (46, 52, 64)  # #2E3440
+EARTH = (59, 66, 82)  # #3B4252
+STEM_BOTTOM = (94, 74, 59)  # #5E4A3B rooted brown
+STEM_TOP = (143, 188, 187)  # #8FBCBB living teal
+LEAF = (163, 190, 140)  # #A3BE8C
+ACCENT = (136, 192, 208)  # #88C0D0 bud
 
 #: Bleached driftwood grey of dead wood — constant, unaffected by vitality (a
 #: scar). Light and desaturated, so it reads as dead against the cool living teal.
@@ -111,7 +111,7 @@ PARCH_STRENGTH = 0.72
 BLOOM_RAMP: tuple[tuple[int, int, int], ...] = (
     (136, 192, 208),  # #88C0D0
     (180, 142, 173),  # #B48EAD
-    (191, 97, 106),   # #BF616A
+    (191, 97, 106),  # #BF616A
     (208, 135, 112),  # #D08770
     (235, 203, 139),  # #EBCB8B
 )
@@ -338,9 +338,7 @@ def render_legacy(
     draw.rectangle((0, earth_top, _W, _H), fill=EARTH)
 
     if len(structure.nodes) > 1:
-        _draw_structure(
-            draw, structure, genome, vitality, earth_top, root_spread(voice_activity), wind
-        )
+        _draw_structure(draw, structure, genome, vitality, earth_top, root_spread(voice_activity), wind)
     else:
         _draw_sprout(draw, vitality, genome, earth_top)
 
@@ -397,7 +395,7 @@ def _draw_leaves(
     instead of jittering every tick. As vitality falls the count drops to zero —
     the leaves fall — and the colour parches; on recovery they return.
     """
-    count = round(genome.leaf_density * _LEAF_CLUSTER_MAX * vitality ** 1.2)
+    count = round(genome.leaf_density * _LEAF_CLUSTER_MAX * vitality**1.2)
     if count <= 0:
         return
     rng = random.Random(f"leaf:{node_id}")
@@ -447,8 +445,10 @@ def _draw_blossom(
     rng = random.Random(f"bloom:{node_id}")
     if rng.random() >= intensity:
         return  # this tip's draw did not clear the bloom's abundance this life
-    radius = _BLOSSOM_RADIUS * genome.leaf_size * (
-        _INTENSITY_RADIUS_FLOOR + (1.0 - _INTENSITY_RADIUS_FLOOR) * intensity
+    radius = (
+        _BLOSSOM_RADIUS
+        * genome.leaf_size
+        * (_INTENSITY_RADIUS_FLOOR + (1.0 - _INTENSITY_RADIUS_FLOOR) * intensity)
     )
     phase = rng.uniform(0.0, 2.0 * math.pi)
     cx, cy = tip_px
@@ -456,11 +456,9 @@ def _draw_blossom(
         angle = phase + petal * 2.0 * math.pi / _PETALS
         px = cx + radius * 0.95 * math.cos(angle)
         py = cy + radius * 0.95 * math.sin(angle)
-        draw.ellipse((px - radius * 0.8, py - radius * 0.8, px + radius * 0.8, py + radius * 0.8),
-                     fill=color)
+        draw.ellipse((px - radius * 0.8, py - radius * 0.8, px + radius * 0.8, py + radius * 0.8), fill=color)
     eye = _lerp_color(color, BLOSSOM_EYE, 0.6)
-    draw.ellipse((cx - radius * 0.6, cy - radius * 0.6, cx + radius * 0.6, cy + radius * 0.6),
-                 fill=eye)
+    draw.ellipse((cx - radius * 0.6, cy - radius * 0.6, cx + radius * 0.6, cy + radius * 0.6), fill=eye)
 
 
 def _draw_seed_head(
@@ -579,11 +577,11 @@ def _stem_segments(
             color = DEAD_WOOD
         else:
             color = _parch(_lerp_color(STEM_BOTTOM, STEM_TOP, middle), vitality)
-        frac = (tip_counts[node.id] ** 0.5) / (max_tips ** 0.5)
+        frac = (tip_counts[node.id] ** 0.5) / (max_tips**0.5)
         flare = 0.0
         if middle < _ROOT_FLARE_REACH:
             fade = 1.0 - middle / _ROOT_FLARE_REACH
-            flare = base_flare * frac * fade ** _ROOT_FLARE_FALLOFF
+            flare = base_flare * frac * fade**_ROOT_FLARE_FALLOFF
         width = max(_MIN_STEM, _MIN_STEM + (max_width - _MIN_STEM) * frac + flare)
         segments.append((pixels[parent.id], pixels[node.id], color, width))
     return segments
@@ -709,9 +707,7 @@ def _draw_structure(
 
     epiphyte_pixels = {node_id: to_px(x, y) for node_id, (x, y) in epiphyte_world.items()}
     if structure.epiphyte is not None:
-        epiphyte_heights = {
-            node_id: height_fraction(y) for node_id, (_, y) in epiphyte_world.items()
-        }
+        epiphyte_heights = {node_id: height_fraction(y) for node_id, (_, y) in epiphyte_world.items()}
         segments += _stem_segments(
             structure.epiphyte.structure,
             epiphyte_pixels,

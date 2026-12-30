@@ -203,9 +203,7 @@ def test_depth_and_breadth_vary_independently_across_all_four_corners():
     """High/low breadth crossed with high/low thread depth: each dimension's
     own effect holds in the presence of every setting of the other, so neither
     washes the other out."""
-    corners = {
-        (breadth, depth): _grown(breadth, depth) for breadth in (0.0, 1.0) for depth in (0.0, 1.0)
-    }
+    corners = {(breadth, depth): _grown(breadth, depth) for breadth in (0.0, 1.0) for depth in (0.0, 1.0)}
 
     # Depth's signature (deep-order fraction) holds at both breadth extremes.
     assert _deep_fraction(corners[(0.0, 1.0)]) > _deep_fraction(corners[(0.0, 0.0)])

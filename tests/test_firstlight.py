@@ -57,10 +57,13 @@ random.seed(int(sys.argv[1]))
 sys.stdout.buffer.write(firstlight.portrait(42, 0.75).getvalue())"""
     expected = art.portrait(42, 0.75).getvalue()
     for salt in ("13", "4123"):
-        assert subprocess.check_output(
-            [sys.executable, "-c", code, salt],
-            env={**os.environ, "PYTHONHASHSEED": salt},
-        ) == expected
+        assert (
+            subprocess.check_output(
+                [sys.executable, "-c", code, salt],
+                env={**os.environ, "PYTHONHASHSEED": salt},
+            )
+            == expected
+        )
 
 
 @given(st.integers(0, MAX))

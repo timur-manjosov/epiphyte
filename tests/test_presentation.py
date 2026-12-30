@@ -84,9 +84,7 @@ def _bloomable_stats() -> structure.LifeStats:
 
 def _epiphyte() -> structure.Epiphyte:
     """A small second organism riding a host limb, aged a few hundred steps."""
-    return structure.Epiphyte(
-        host_node_id=0, structure=_plant(60, seed=777, steps=240)
-    )
+    return structure.Epiphyte(host_node_id=0, structure=_plant(60, seed=777, steps=240))
 
 
 #: One plant-and-moisture pair per life event, chosen so ``voice.read_state``
@@ -194,9 +192,7 @@ def test_sigil_survives_a_new_process():
     plant a new mark on every restart — which is no mark at all.
     """
     script = "import presentation; print(presentation.sigil(4242))"
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=True
-    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     assert result.stdout.strip() == presentation.sigil(4242)
 
 
@@ -246,9 +242,7 @@ def test_every_event_with_instruments_has_its_own_row():
     assert rows[LifeEvent.DEATH] == ()
 
     populated = {event: row for event, row in rows.items() if row}
-    assert len(set(populated.values())) == len(populated), (
-        f"life events share an instrument row: {populated}"
-    )
+    assert len(set(populated.values())) == len(populated), f"life events share an instrument row: {populated}"
 
 
 def test_every_life_event_has_its_own_accent():
@@ -275,8 +269,7 @@ def test_bloom_accent_pales_toward_snow_as_intensity_falls():
 
         def distance_from_snow(color: int) -> int:
             return sum(
-                abs(((color >> shift) & 0xFF) - ((presentation.SNOW >> shift) & 0xFF))
-                for shift in (16, 8, 0)
+                abs(((color >> shift) & 0xFF) - ((presentation.SNOW >> shift) & 0xFF)) for shift in (16, 8, 0)
             )
 
         assert distance_from_snow(modest) < distance_from_snow(vivid), f"seed {seed}"
@@ -520,19 +513,13 @@ def test_the_readings_panel_includes_what_the_plant_does_have():
     )
 
     successor, successor_moisture = _cases()[LifeEvent.REBIRTH]
-    assert "Its line" in _names(
-        presentation.compose_instruments(successor, successor_moisture, TICK).fields
-    )
+    assert "Its line" in _names(presentation.compose_instruments(successor, successor_moisture, TICK).fields)
 
     host, host_moisture = _cases()[LifeEvent.EPIPHYTE]
-    assert "Epiphyte" in _names(
-        presentation.compose_instruments(host, host_moisture, TICK).fields
-    )
+    assert "Epiphyte" in _names(presentation.compose_instruments(host, host_moisture, TICK).fields)
 
     steady, steady_moisture = _cases()[LifeEvent.STEADY]
-    with_record = _names(
-        presentation.compose_instruments(steady, steady_moisture, TICK, _RINGS).fields
-    )
+    with_record = _names(presentation.compose_instruments(steady, steady_moisture, TICK, _RINGS).fields)
     assert "Rings" in with_record and "Scar rings" in with_record
 
 

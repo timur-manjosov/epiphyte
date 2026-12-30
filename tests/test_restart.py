@@ -86,7 +86,9 @@ def _dump(code: Path, db: str) -> dict:
     """Load ``db`` with the ``storage.py`` found in ``code``, in a fresh process."""
     out = subprocess.run(
         [sys.executable, "-c", _DUMP.format(code=str(code), db=db)],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     return json.loads(out)
 
@@ -99,7 +101,10 @@ def _one_lifetime(db: str, cwd: Path, active: bool = True) -> None:
     """
     child = subprocess.Popen(
         [sys.executable, "-c", _LIFETIME.format(root=str(ROOT), db=db, active=active)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=cwd,
     )
     assert child.stdout is not None
     for line in child.stdout:  # log lines may come first
@@ -141,7 +146,8 @@ def _previous_version(tmp_path: Path) -> Path:
     for module in ("storage.py", "structure.py", "moisture.py"):
         source = subprocess.run(
             ["git", "-C", str(ROOT), "show", f"{PREVIOUS}:{module}"],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         if source.returncode != 0:
             pytest.skip(f"{PREVIOUS} is not in this clone's history")

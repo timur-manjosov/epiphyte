@@ -56,14 +56,46 @@ def _dump(connection: sqlite3.Connection, path: Path) -> None:
 def _legacy_body(seed: int, with_dead: bool) -> str:
     """A Phase-6/7 body: seed, step_count and nodes without ``axis_angle``."""
     nodes = [
-        {"id": 0, "parent_id": None, "x": 0.0, "y": 0.0, "angle": 90.0,
-         "birth_step": 0, "order": 0, "state": "woody"},
-        {"id": 1, "parent_id": 0, "x": 0.5, "y": 10.0, "angle": 88.0,
-         "birth_step": 1, "order": 0, "state": "woody"},
-        {"id": 2, "parent_id": 1, "x": 6.0, "y": 17.0, "angle": 50.0,
-         "birth_step": 2, "order": 1, "state": "dead" if with_dead else "tip"},
-        {"id": 3, "parent_id": 1, "x": 0.8, "y": 20.0, "angle": 91.0,
-         "birth_step": 2, "order": 0, "state": "tip"},
+        {
+            "id": 0,
+            "parent_id": None,
+            "x": 0.0,
+            "y": 0.0,
+            "angle": 90.0,
+            "birth_step": 0,
+            "order": 0,
+            "state": "woody",
+        },
+        {
+            "id": 1,
+            "parent_id": 0,
+            "x": 0.5,
+            "y": 10.0,
+            "angle": 88.0,
+            "birth_step": 1,
+            "order": 0,
+            "state": "woody",
+        },
+        {
+            "id": 2,
+            "parent_id": 1,
+            "x": 6.0,
+            "y": 17.0,
+            "angle": 50.0,
+            "birth_step": 2,
+            "order": 1,
+            "state": "dead" if with_dead else "tip",
+        },
+        {
+            "id": 3,
+            "parent_id": 1,
+            "x": 0.8,
+            "y": 20.0,
+            "angle": 91.0,
+            "birth_step": 2,
+            "order": 0,
+            "state": "tip",
+        },
     ]
     return json.dumps({"seed": seed, "step_count": 3, "nodes": nodes})
 
@@ -103,12 +135,12 @@ def _blooming_host_with_epiphyte() -> structure.Structure:
     """
     seed = 0x1234_5678_9ABC
     genome = structure.genome_from_seed(seed)
-    host = structure.grow(structure.germinate(seed, generation=3, parent_seed=77, lineage_blooms=1),
-                          genome, 0.8, 40)
+    host = structure.grow(
+        structure.germinate(seed, generation=3, parent_seed=77, lineage_blooms=1), genome, 0.8, 40
+    )
     limb = next(node for node in host.nodes if node.order >= 1 and node.state is structure.NodeState.WOODY)
     passenger_seed = structure._epiphyte_seed(seed)
-    passenger = structure.grow(structure.germinate(passenger_seed),
-                               structure.epiphyte_genome(seed), 0.8, 12)
+    passenger = structure.grow(structure.germinate(passenger_seed), structure.epiphyte_genome(seed), 0.8, 12)
     return replace(
         host,
         stats=structure.LifeStats(
@@ -132,14 +164,22 @@ def build_current(path: Path) -> None:
     db.unlink(missing_ok=True)
     store = storage.Storage(str(db))
     seed = 0x00C0_FFEE
-    growing = structure.grow(structure.germinate(seed), structure.genome_from_seed(seed), 0.75, 60,
-                             0.8, 0.6, 0.3, 0.7)
+    growing = structure.grow(
+        structure.germinate(seed), structure.genome_from_seed(seed), 0.75, 60, 0.8, 0.6, 0.3, 0.7
+    )
     states = [
         storage.GuildState(1001, growing, 0.61, NOW - 600.0, 5001, 6001),
         storage.GuildState(1002, _blooming_host_with_epiphyte(), 0.83, NOW - 60.0, 5002, 6002),
         storage.GuildState(1003, _dead_body(), 0.01, NOW - 3600.0, 5003, 6003, dead_ticks=2),
-        storage.GuildState(1004, structure.germinate(0x5EED_0004), 0.0, NOW - 86400.0, 5004, 6004,
-                           channel_unreachable_since=NOW - 43200.0),
+        storage.GuildState(
+            1004,
+            structure.germinate(0x5EED_0004),
+            0.0,
+            NOW - 86400.0,
+            5004,
+            6004,
+            channel_unreachable_since=NOW - 43200.0,
+        ),
     ]
     for state in states:
         store.save(state)
@@ -183,8 +223,9 @@ def build_corrupt(path: Path) -> None:
     store = storage.Storage(str(db))
     store.save(storage.GuildState(2001, structure.germinate(21), 0.5, NOW, 5021, 6021))
     store.close()
-    body = structure.serialize(structure.grow(structure.germinate(22), structure.genome_from_seed(22),
-                                              0.8, 10))
+    body = structure.serialize(
+        structure.grow(structure.germinate(22), structure.genome_from_seed(22), 0.8, 10)
+    )
     bad_parent = json.loads(json.dumps(body))
     bad_parent["nodes"][2]["parent_id"] = 2  # a node may not be its own parent
     bad_state = json.loads(json.dumps(body))
@@ -215,13 +256,10 @@ def schema_snapshot(connection: sqlite3.Connection) -> dict[str, list[list[objec
     """Return every table's ``PRAGMA table_info`` rows, keyed by table name."""
     tables = [
         row[0]
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
-        )
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     ]
     return {
-        table: [list(row) for row in connection.execute(f"PRAGMA table_info({table})")]
-        for table in tables
+        table: [list(row) for row in connection.execute(f"PRAGMA table_info({table})")] for table in tables
     }
 
 

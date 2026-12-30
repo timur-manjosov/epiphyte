@@ -113,7 +113,7 @@ def effective_water_amount(
     single person's total contribution per window is capped no matter how many
     messages they send, while several people each add their own share.
     """
-    return base_amount * (falloff ** prior_waterings)
+    return base_amount * (falloff**prior_waterings)
 
 
 def next_watering(

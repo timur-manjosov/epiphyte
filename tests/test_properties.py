@@ -71,9 +71,7 @@ def test_i1_watering_stays_in_range(value: float, amount: float) -> None:
     st.floats(min_value=0.0, max_value=1e8, allow_nan=False),
     st.floats(min_value=0.0, max_value=1e8, allow_nan=False),
 )
-def test_i2_longer_silence_never_leaves_more_moisture(
-    value: float, shorter: float, extra: float
-) -> None:
+def test_i2_longer_silence_never_leaves_more_moisture(value: float, shorter: float, extra: float) -> None:
     assert moisture.decay(value, shorter + extra) <= moisture.decay(value, shorter)
 
 
@@ -120,9 +118,7 @@ def test_i4_ids_are_indices_and_parents_come_first(seed: int, life: list[tuple])
 
 @_KERNEL
 @given(_SEED, _LIFE, _CHAPTER)
-def test_i5_dead_wood_never_revives_and_nothing_moves(
-    seed: int, life: list[tuple], chapter: tuple
-) -> None:
+def test_i5_dead_wood_never_revives_and_nothing_moves(seed: int, life: list[tuple], chapter: tuple) -> None:
     before = structure.germinate(seed)
     for earlier in life:
         before = _grow(before, earlier)
@@ -132,7 +128,12 @@ def test_i5_dead_wood_never_revives_and_nothing_moves(
     for old in before.nodes:
         new = after.nodes[old.id]
         assert (new.parent_id, new.x, new.y, new.angle, new.birth_step, new.order) == (
-            old.parent_id, old.x, old.y, old.angle, old.birth_step, old.order
+            old.parent_id,
+            old.x,
+            old.y,
+            old.angle,
+            old.birth_step,
+            old.order,
         )
         if old.state is structure.NodeState.DEAD:
             assert new.state is structure.NodeState.DEAD
@@ -142,17 +143,14 @@ def test_i5_dead_wood_never_revives_and_nothing_moves(
 
 @_KERNEL
 @given(_SEED, _LIFE, _CHAPTER, st.integers(0, 40))
-def test_i6_growth_is_chunk_invariant(
-    seed: int, life: list[tuple], chapter: tuple, split: int
-) -> None:
+def test_i6_growth_is_chunk_invariant(seed: int, life: list[tuple], chapter: tuple, split: int) -> None:
     plant = structure.germinate(seed)
     for earlier in life:
         plant = _grow(plant, earlier)
     steps = chapter[1]
     split = min(split, steps)
     at_once = _grow(plant, chapter)
-    in_two = _grow(_grow(plant, (chapter[0], split, *chapter[2:])),
-                   (chapter[0], steps - split, *chapter[2:]))
+    in_two = _grow(_grow(plant, (chapter[0], split, *chapter[2:])), (chapter[0], steps - split, *chapter[2:]))
     assert in_two == at_once
 
 
@@ -173,9 +171,7 @@ def test_i8_active_tips_cache_matches_a_fresh_scan(seed: int, life: list[tuple])
     for chapter in life:
         plant = _grow(plant, chapter)
         for body in _bodies(plant):
-            scanned = tuple(
-                node.id for node in body.nodes if node.state is structure.NodeState.TIP
-            )
+            scanned = tuple(node.id for node in body.nodes if node.state is structure.NodeState.TIP)
             assert body.active_tips == scanned
 
 

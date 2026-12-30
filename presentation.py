@@ -240,8 +240,16 @@ SIGILS: tuple[str, ...] = ("❦", "❧", "❀", "❁", "❃", "❋", "✾", "✽
 #: counter. Beyond the tenth the plain number takes over — a line that long has
 #: earned the right to be stated flatly.
 _ORDINALS: tuple[str, ...] = (
-    "first", "second", "third", "fourth", "fifth",
-    "sixth", "seventh", "eighth", "ninth", "tenth",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
 )
 
 
@@ -652,8 +660,7 @@ INSTRUMENT_TITLE = "Readings"
 #: than about the plant — it exists to keep a reader from mistaking a block of
 #: gauges for something the plant said.
 INSTRUMENT_NOTE = (
-    "Everything this plant's current state actually consists of. "
-    "Instruments beside it, not its own words."
+    "Everything this plant's current state actually consists of. Instruments beside it, not its own words."
 )
 
 #: The events whose rows the readings panel is assembled from, in the order their
@@ -667,11 +674,11 @@ INSTRUMENT_NOTE = (
 #: be passes, and the order below is the reading order of the finished panel.
 _INSTRUMENT_EVENTS: tuple[LifeEvent, ...] = (
     LifeEvent.FLOURISHING,  # moisture, stage, age, crown
-    LifeEvent.DIEBACK,      # + wood lost
-    LifeEvent.BLOOM,        # + flowerings
-    LifeEvent.EPIPHYTE,     # + the passenger's age
-    LifeEvent.REBIRTH,      # + the line behind it
-    LifeEvent.RINGS,        # + the finished years, and which of them scarred
+    LifeEvent.DIEBACK,  # + wood lost
+    LifeEvent.BLOOM,  # + flowerings
+    LifeEvent.EPIPHYTE,  # + the passenger's age
+    LifeEvent.REBIRTH,  # + the line behind it
+    LifeEvent.RINGS,  # + the finished years, and which of them scarred
 )
 
 
@@ -840,8 +847,10 @@ def alt_text(
 
     if structure.is_germ(plant):
         dry = moisture.stage(moisture_value) in (moisture.Stage.WITHERED, moisture.Stage.DRY)
-        light = "Its dry shell reveals fine golden threads." if dry else (
-            "Its translucent folds look fresh and green around a warm inner light."
+        light = (
+            "Its dry shell reveals fine golden threads."
+            if dry
+            else ("Its translucent folds look fresh and green around a warm inner light.")
         )
         return f"A closed jade seed floats in gold rings above dark water. {light}"[:ALT_TEXT_LIMIT]
 

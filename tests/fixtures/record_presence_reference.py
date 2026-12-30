@@ -126,12 +126,17 @@ def main() -> None:
         for module in MODULES:
             source = subprocess.run(
                 ["git", "-C", str(ROOT), "show", f"{COMMIT}:{module}"],
-                check=True, capture_output=True, text=True,
+                check=True,
+                capture_output=True,
+                text=True,
             ).stdout
             (Path(checkout) / module).write_text(source, encoding="utf-8")
         result = subprocess.run(
             [sys.executable, "-I", "-c", _DRIVER, checkout],
-            input=json.dumps(inputs), check=True, capture_output=True, text=True,
+            input=json.dumps(inputs),
+            check=True,
+            capture_output=True,
+            text=True,
         )
     outputs = json.loads(result.stdout)
     OUT.write_text(

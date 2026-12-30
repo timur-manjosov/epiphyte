@@ -238,6 +238,7 @@ def plant_command(workdir: str, repeat: int = 15) -> dict[str, Any]:
         def mark(name: str, marks: dict[str, float] = marks) -> Any:
             async def record(*_args: Any, **_kwargs: Any) -> None:
                 marks.setdefault(name, time.perf_counter())
+
             return record
 
         interaction = MagicMock()
@@ -312,7 +313,9 @@ def startup(workdir: str) -> dict[str, Any]:
         client._storage.close()
     out = subprocess.run(
         [sys.executable, "-c", _STARTUP_CHILD.format(root=str(ROOT), db=db)],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.split()
     elapsed, rss_before_kb, rss_after_kb = float(out[0]), int(out[1]), int(out[2])
     return {
@@ -329,8 +332,11 @@ def main() -> None:
         "label": label,
         "python": sys.version.split()[0],
         "cpu": next(
-            (line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
-             if line.startswith("model name")),
+            (
+                line.split(":", 1)[1].strip()
+                for line in Path("/proc/cpuinfo").read_text().splitlines()
+                if line.startswith("model name")
+            ),
             "unknown",
         ),
     }

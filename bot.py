@@ -597,7 +597,7 @@ def _audible_channel_id(state: discord.VoiceState, afk_channel_id: int | None) -
         return None
     audible = structure.voice_is_audible(
         connected=True,
-        muted=state.mute or state.self_mute or getattr(state,"suppress",False) is True,
+        muted=state.mute or state.self_mute or getattr(state, "suppress", False) is True,
         deafened=state.deaf or state.self_deaf,
         in_afk_channel=afk_channel_id is not None and channel.id == afk_channel_id,
     )
@@ -659,9 +659,7 @@ def build_instrument_embed(
     beside it, from one reading of the state, so the readings describe the same
     instant as the picture they are attached to.
     """
-    return _pour(
-        presentation.compose_instruments(plant, moisture_value, TICK_INTERVAL_SECONDS, rings)
-    )
+    return _pour(presentation.compose_instruments(plant, moisture_value, TICK_INTERVAL_SECONDS, rings))
 
 
 def build_help_pages() -> list[discord.Embed]:
@@ -900,9 +898,7 @@ class PlantSnapshotView(discord.ui.View):
     for the living channel message, and nothing for the next invocation.
     """
 
-    def __init__(
-        self, plant_embed: discord.Embed, readings_embed: discord.Embed, author_id: int
-    ) -> None:
+    def __init__(self, plant_embed: discord.Embed, readings_embed: discord.Embed, author_id: int) -> None:
         super().__init__(timeout=PLANT_VIEW_TIMEOUT_SECONDS)
         self._faces = (plant_embed, readings_embed)
         self._showing_readings = False
@@ -1193,7 +1189,7 @@ class EpiphyteClient(discord.Client):
         logged once here, by guild id and failure kind only.
         """
         key = identity.read_key()
-        storage.check_activation(path,key)
+        storage.check_activation(path, key)
         store = storage.Storage(path)
         try:
             states, quarantined = store.start(key)
@@ -3425,8 +3421,7 @@ async def plant(interaction: discord.Interaction) -> None:
     state = client.state(guild_id)
     if state is None or state.channel_id is None:
         await interaction.response.send_message(
-            "No channel set yet. Use `/epiphyte-channel` to choose which channel "
-            "the plant lives in.",
+            "No channel set yet. Use `/epiphyte-channel` to choose which channel the plant lives in.",
             ephemeral=True,
         )
         return
@@ -3589,9 +3584,7 @@ class ConfirmGerminationView(discord.ui.View):
     description="Choose the channel the plant is displayed in.",
 )
 @app_commands.describe(channel="The text channel the plant's living message is posted in.")
-async def epiphyte_channel(
-    interaction: discord.Interaction, channel: discord.TextChannel
-) -> None:
+async def epiphyte_channel(interaction: discord.Interaction, channel: discord.TextChannel) -> None:
     """Bind the plant's display channel and post its living message there.
 
     Restricted to members with Manage Channels or Administrator (see
@@ -3689,7 +3682,7 @@ def _private_errors(record: logging.LogRecord) -> bool:
             frames.append(f"  {frame.f_globals.get('__name__')}.{frame.f_code.co_name}, line {tb.tb_lineno}")
             tb = tb.tb_next
         record.exc_info = None
-        record.exc_text = "\n".join(["Traceback (most recent call last)",*frames]) if frames else None
+        record.exc_text = "\n".join(["Traceback (most recent call last)", *frames]) if frames else None
     return True
 
 
@@ -3893,8 +3886,7 @@ def main() -> None:
     token = os.getenv(TOKEN_ENV)
     if not token:
         raise SystemExit(
-            f"Environment variable {TOKEN_ENV} is not set. "
-            "The bot cannot start without a token."
+            f"Environment variable {TOKEN_ENV} is not set. The bot cannot start without a token."
         )
     _configure_logging()
     executor = ThreadPoolExecutor(thread_name_prefix=WORKER_THREAD_PREFIX)

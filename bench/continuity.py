@@ -68,8 +68,12 @@ def measure(target: int, folder: Path) -> dict[str, object]:
     elapsed = time.perf_counter() - start
     size = path.stat().st_size
     results: dict[str, object] = {
-        "nodes": len(body.nodes), "original": original_size, "backup_capture_verify_ms": elapsed * 1000,
-        "baseline_added": size - original_size, "rss_before_peak": peak, "rss_peak": _rss(),
+        "nodes": len(body.nodes),
+        "original": original_size,
+        "backup_capture_verify_ms": elapsed * 1000,
+        "baseline_added": size - original_size,
+        "rss_before_peak": peak,
+        "rss_peak": _rss(),
     }
     with closing(storage.Storage(str(path))) as store:
         results["journal"] = _journal(store)
@@ -79,8 +83,9 @@ def measure(target: int, folder: Path) -> dict[str, object]:
         if len(body.nodes) == 1:
             return results
         # A synthetic last state for the cost experiment. No drought history is fabricated.
-        dead = replace(body, nodes=tuple(replace(n, state=structure.NodeState.DEAD) for n in body.nodes),
-                       active_tips=())
+        dead = replace(
+            body, nodes=tuple(replace(n, state=structure.NodeState.DEAD) for n in body.nodes), active_tips=()
+        )
         with store._connection as db:
             db.execute("UPDATE plant_state SET structure=?", (json.dumps(structure.serialize(dead)),))
         child = replace(state, structure=structure.germinate_successor(dead), last_update=NOW + 3600)
