@@ -49,7 +49,8 @@ def original(path: Path, source: Report) -> str:
     return file_digest(path)
 
 
-def _identities(before: sqlite3.Connection, after: sqlite3.Connection, key: bytes) -> dict[str, int]:
+def identities(before: sqlite3.Connection, after: sqlite3.Connection, key: bytes) -> dict[str, int]:
+    """Check all four conversions and the unchanged non-identity fields in memory."""
     counts = {}
     for domain, (name, field) in ledger.PEOPLE.items():
         sql = f"SELECT * FROM {name} ORDER BY rowid"
@@ -148,7 +149,7 @@ def migrated(before: Path, after: Path, key: bytes, source: Report) -> Report:
             sql = f"SELECT * FROM {table} ORDER BY rowid"
             if any(a != b for a, b in zip(old.execute(sql), db.execute(sql), strict=True)):
                 raise ValueError("A legacy value changed")
-        counts = _identities(old, db, key)
+        counts = identities(old, db, key)
         ledger.verify(db, key)
         if any(
             db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ledger.SCHEMA if t != "observation"
