@@ -136,13 +136,29 @@ def write(root: Path, evidence: Report, observations: Report) -> Report:
     return manifest
 
 
+def _record(path: Path) -> Report:
+    data = validation.read(path, LIMIT)
+    try:
+        record = json.loads(data)
+    except ValueError as error:
+        raise ValueError(f"Invalid JSON in {path.name}") from error
+    if not isinstance(record, dict):
+        raise ValueError(f"Expected a JSON object in {path.name}")
+    return record
+
+
 def check(root: Path, expected: str | None = None) -> Report:
     """Reconstruct from the actual files. Optionally require an independently kept digest."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Expected an ordinary laboratory directory")
-    evidence = json.loads(validation.read(root / "evidence.json", LIMIT))
-    observations = json.loads(validation.read(root / "observations.json", LIMIT))
-    manifest, payloads = _records(root, evidence, observations)
+    evidence = _record(root / "evidence.json")
+    observations = _record(root / "observations.json")
+    try:
+        manifest, payloads = _records(root, evidence, observations)
+    except (AttributeError, IndexError, KeyError, OverflowError, TypeError) as error:
+        # Only translate malformed nested data at the external read boundary.
+        # Preserve internal generation errors and specific validation messages.
+        raise ValueError("Invalid nested data in evidence.json or observations.json") from error
     for name, data in payloads.items():
         if validation.read(root / name, LIMIT) != data:
             raise ValueError(f"Mismatch in {name}")

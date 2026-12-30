@@ -77,3 +77,18 @@ def test_reject_inherited_settings_without_echo_or_output(tmp_path):
     assert result.returncode == 2 and "settings" in result.stderr
     assert "synthetic-invalid" not in result.stderr + result.stdout
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("filename", ["evidence.json", "observations.json"])
+@pytest.mark.parametrize("fragment", ["[]", '{"unfinished":'])
+def test_check_names_an_incomplete_record_instead_of_crashing(tmp_path, filename, fragment):
+    root = tmp_path / "partial"
+    root.mkdir()
+    files = {"evidence.json": '{"profile":"smoke","candidate":{}}', "observations.json": "{}"}
+    files[filename] = fragment
+    for name, value in files.items():
+        (root / name).write_text(value)
+    result = call(tmp_path, "check", root)
+    assert result.returncode == 2, result.stderr
+    assert filename in result.stderr and "Traceback" not in result.stderr
+    assert {p.name: p.read_text() for p in root.iterdir()} == files

@@ -1,5 +1,6 @@
 """Verify correspondence separately from any recorded checksum or file order."""
 
+import json
 import shutil
 from copy import deepcopy
 
@@ -38,6 +39,23 @@ def test_manifest_rebuild_and_independent_digest(capture):
     assert "paint_ms" in (root / "measurements.csv").read_text()
     with pytest.raises(ValueError, match="reference"):
         records.check(root, "0" * 64)
+
+
+@pytest.mark.parametrize("filename", ["evidence.json", "observations.json"])
+def test_incomplete_nested_record_is_a_readback_error(capture, filename):
+    root, evidence, observations = capture
+    records.write(root, evidence, observations)
+    target = root / filename
+    data = json.loads(target.read_bytes())
+    if filename == "evidence.json":
+        data["candidate"]["samples"]["first"]["history"] = None
+    else:
+        data["candidate"]["smoke"] = None
+    broken = json.dumps(data).encode()
+    target.write_bytes(broken)
+    with pytest.raises(ValueError, match=filename):
+        records.check(root)
+    assert target.read_bytes() == broken
 
 
 def test_altered_reference_missing_unknown_or_replaced_files_are_refused(capture):
