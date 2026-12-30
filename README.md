@@ -13,7 +13,7 @@ shows, unflatteringly, how alive a server actually is.
   <img src="assets/reviews/aureole/life-1-7-aureole.png" alt="Four small flowers above an open crown reflected in the pool" width="31%">
 </p>
 
-All three pictures follow one simulated plant at steps 1, 2 and 402.
+These three Aureole 1.5 studies follow one simulated plant at steps 1, 2 and 402.
 **Firstlight** gives each seed a shape of its own. As water reaches it, light
 gathers behind the translucent folds. Even at full moisture it can stay closed.
 At the first extension, **Jadeweave** gives each stem and leaf its shape.
@@ -30,6 +30,10 @@ seconds, light can follow a [first shoot](assets/reviews/vesper/stem-resonance.g
 or [gather in open flowers](assets/reviews/vesper/cups-resonance.gif).
 The plant spends almost all its time still.
 [See both moments without motion](assets/reviews/vesper/treatments.jpg).
+
+**Lucent** brings the crown closer. At the turn of a recorded year,
+the plant can show you the grain of its wood. The silver in the cut
+belongs to the same losses you can see among its branches.
 
 The project's production deployment remains on hold through review
 of 1.7 Lucent. **Upgrading an existing database?** Follow the
@@ -255,15 +259,16 @@ The next ordinary view picks it up. If the bot is offline from March
 to July, it can return to a new light without adding those months to
 the plant's age. [See the same branches under all four skies](assets/reviews/aureole/phases.jpg).
 
-**Once a year, the rings.** For the first 24 recorded steps of a new UTC year, the plant
-stops showing itself and shows a cross-section of its own trunk: one ring per
-finished year, read from the centre outward. A year lived well is a wide dark
-band; a quiet stretch is thin and pale; a year a drought cost it wood is a grey
-scar ring — the same drought that left the pale branches on the ordinary
-picture, seen from the other angle. The year in progress is never drawn, because
-a ring is finished wood. This is not a seventh dimension; it is the same history
-the plant already lived, read backward for a time. A new generation starts its
-rings over, since no trunk can contain a year in which it did not exist.
+**Once a year, the rings.** During the first 24 recorded steps of a new
+UTC year, you may see a section through the trunk. Read it from the centre
+out. Each band belongs to an earlier year with at least 720 observed
+hours. If there are none, the ordinary portrait stays in place. A wetter
+year gets a larger share of the wood. Its colour runs deeper too, so a
+series of dry years stays pale even when it fills the whole cut. Silver
+marks a year that cost the plant wood. The little spot at the centre and
+the gold at the edge do not count as years. Many thin bands can merge
+to the eye. The written count still includes them all. A successor starts
+its own record.
 
 **A little wind.** While somebody in the server is typing, the crown leans a few
 pixels — a minute and a half after the last keystroke it stands still again. It

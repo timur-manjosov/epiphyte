@@ -47,14 +47,93 @@ that head have tree `133c2c28efd8dc1b0c8e8e9d249947cf15c9cb35`.
 Before 1.6 the remote `main` ref and fetched `origin/main` agreed on
 the merge. Its ancestry includes Firstlight through Lumenflow.
 
-**Aureveil 1.6 Vesper · READY FOR REVIEW**.
-`feat/aureveil-1-6-vesper` starts at that exact Aureole merge.
-One feature PR to `main` for technical, visual and literary review.
+**Aureveil 1.6 Vesper · MERGED**.
+[PR #18](https://github.com/timur-manjosov/epiphyte/pull/18) is in
+`d0a5eb0c495932c2fd0f464338ab13b962d8e6d5`. The first parent is the
+Aureole merge above. The second parent is the reviewed Vesper head
+`032c3f22c184018a33100170bcf6553e25537c82`. Both it and the merge have
+tree `976c94b706e4ca610d9f6660cea6ff21ca52d83a`. The fetched main ref,
+remote main and local base agreed before this step. The earlier label
+described the time of handoff. The six merges and this commission
+resolve the earlier hold on starting Lucent.
+
+**Aureveil 1.7 Lucent · IN VALIDATION**.
+`feat/aureveil-1-7-lucent` starts at that exact Vesper merge.
+This is Ascension step seven, the end of Upgrade I. Review and merge
+remain human decisions. No tag or deployment. The existing installation
+still predates Firstlight. No production data was used.
+
+[Botanical laboratory](LAB.md) · [Stopped upgrade](../DEPLOY.md#firstlight-upgrade) ·
+[Host sizing](../DEPLOY.md#host-budget) · [Static acceptance](../DEPLOY.md#static-acceptance) ·
+[Motion review](../DEPLOY.md#motion-review)
+
+## Lucent changes
+
+* **Same living model.** The founder, inherited fields, loss, clock
+  equation, annual journal, HMAC domains, active writer and archive
+  schema keep their contracts. Local waits cannot move the observation
+  into a later session or extend a recorded room visit. The installed
+  balance mirrors follow actual committed expiry. Read the
+  previous text from the current row. Copy only verified
+  identical full blocks. Check the predecessor again before writing.
+* **Bounded work.** A cancelled owner releases active capacity only
+  once the submitted work finishes. Derive a complete image identity
+  and scar count together. Reuse readings only on the same living
+  immutable object. Overlapping very large analyses can borrow a
+  frozen skeleton. Projection, lighting and paint are independent.
+  Recheck freshness before local handoff and preserve uncertain receipts.
+* **Measured optics.** Keep every organ. Represent a folded membrane
+  and its vessels on one projected grid. Preserve scar edges, joints
+  and leaf seats when sampling fine wood. A single fixed camera gives
+  the body more space in the picture and places the roots close to
+  the water. `aureole/2` and `rings/2` name the deliberate changes.
+  Read an annual section from recorded years alone. A full portrait
+  still does not imply a known pre-baseline childhood.
+* **Quiet delivery.** The same three commands, one public message
+  and a passive two-sided private snapshot. No new public setting.
+  Public GIFs default to off. Even when enabled they have a bounded
+  admission window and no backlog. A missing, late or cancelled
+  opening returns to the current still. An optional local summary of
+  service maxima, disabled by default, carries no per-person data.
+* **Offline evidence.** Six profiles separate repeated scientific
+  records from measurements. The stopped-transfer exercise uses an
+  authentic synthetic Nord population, Firstlight evidence and the
+  Clearwater writer. Review [recovery](../DEPLOY.md#interrupted-jobs-and-release-holds)
+  before any maintenance. The operator owns the original backup,
+  credentials, volume choice, manual exceptions and every real start.
+* **Scope.** No new service, external dependency, Activity, growth
+  model or observation source. No Chronoseed schema or private chronicle.
+  The [roadmap](ROADMAP.md) remains the approved sequence.
+
+## Lucent verification
+
+The original checkout passed 1,840 tests. All 1,452 pinned visual files
+were reproduced before the change and again with the exact geometry and
+lighting optimisations. A later intentional optics change has its own
+projection version. At this checkpoint the full release comparison,
+independent rebuild and handoff are still in progress.
+
+### Six inherited conditions
+
+| Condition | Engineering status at this checkpoint | Decision still needed |
+| --- | --- | --- |
+| Dense 218-node crown | Improved, open. First extended paired cold p95 467.59 → 380.16 ms, n = 288 per arm. | 300 ms target missed. Require a host check and an explicit budget decision. |
+| Mixed 16-guild service | Improved, open. Through the last mock edit the initial median fell from 3.434 to 2.651 s, n = 48. | Shortfall against 2.40 s. Evaluate the longer comparison too. |
+| Scheduled private acknowledgement | Improved, open. First peak p95 60.43 → 9.83 ms, 48 bursts of eight per arm. | Its uncertainty interval spans 10 ms. Recheck under representative contention. |
+| Rare loop stalls | Improved, open. The peak comparison still includes individual wakes over 200 ms. | Determine which delays persist on the target machine. |
+| Anatomy at 48 pixels | Improved, open. A moderate contrast count grew in 85/85 comparisons. At a stricter threshold three dry cases lost contrast pixels. | Review the driest forks, passenger and surviving leaf at actual size. |
+| Body and water | Improved, open. Median occupied area grew by a factor of 1.25 in paired controls. At a 48/255 coverage cut median clear rows fell from 89 to 63. | Judge the gold, space below the foot and reflection in the full progression. |
+
+Keep the deployment hold. Leave public motion disabled. The optional
+opening still needs a separate return and client review with autoplay
+off, Reduced Motion and screen readers. Historical claims below apply
+to the editions in which they were measured.
+
+## Earlier Vesper record
+
 [Design and evidence](VESPER.md) · [Study files](../assets/reviews/vesper)
-· [Client checks](VESPER.md#client-review). No 1.6 merge, release tag,
-production data, migration or deployment. The existing installation still
-predates Firstlight. Preserve the [cumulative stopped upgrade and restore](../DEPLOY.md#firstlight-upgrade)
-and hold deployment through approval of 1.7 Lucent.
+· [Client checks](VESPER.md#client-review). The 1.6 merge is verified
+above. The following sections preserve the commissioning conditions.
 
 ## Vesper changes
 
@@ -242,8 +321,8 @@ Discord network traffic.
 
 ### Lucent obligations
 
-Keep all six Aureole conditions open for a separately commissioned
-**1.7 Lucent**.
+Vesper carried forward these six Aureole conditions. Their
+[current status](#six-inherited-conditions) is tracked separately.
 
 1. Bring the dense 218-node crown back towards 300 ms p95.
 2. Aim below 2.40 s for the mixed 16-guild run.
@@ -1154,14 +1233,9 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Review [Vesper](VESPER.md), including the [actual study files](../assets/reviews/vesper),
-[words across generations](../assets/reviews/vesper/voices.md),
-[measured limits](VESPER.md#measurement-protocol) and
-[Discord client requirements](VESPER.md#client-review). Keep public
-motion disabled and deployment on hold. Technical, artistic and literary
-approval and the merge remain maintainer decisions. **1.7 Lucent**
-is next on the roadmap. It requires separate authorization and a
-verified 1.6 merge. No later update has started.
+Finish the Lucent review evidence. Engineering review, visual and literary
+acceptance, merge and permission to deploy remain maintainer decisions.
+Keep public motion disabled. No later development step is authorised.
 
 ## Roadmap progress
 
@@ -1172,8 +1246,8 @@ verified 1.6 merge. No later update has started.
 | 1.3 | Jadeweave | MERGED |
 | 1.4 | Lumenflow | MERGED |
 | 1.5 | Aureole | MERGED |
-| 1.6 | Vesper | READY FOR REVIEW |
-| 1.7 | Lucent | PLANNED |
+| 1.6 | Vesper | MERGED |
+| 1.7 | Lucent | IN VALIDATION |
 | 2.1 | Chronoseed | PLANNED |
 | 2.2 | Reawakening | PLANNED |
 | 2.3 | Phyllosphere | PLANNED |
