@@ -425,6 +425,12 @@ seed and the SQLite contracts in `storage.py` and `history.py`.
 The suite covers real temporary databases, decoded
 pixels, offline Discord interactions and process restarts.
 
+For a quick offline comparison, see the [botanical laboratory](docs/LAB.md).
+With the locked environment active and no application settings, run
+`python -I -B scripts/lucent_lab.py smoke ../quick` from a Git checkout.
+Use a new output directory. Longer profiles cover genetics, complete
+synthetic lives, pressure and migration separately.
+
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q -ra
