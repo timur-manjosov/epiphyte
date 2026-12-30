@@ -86,6 +86,7 @@ def _edition(root: Path) -> Report:
             for f in ("structure", "observation", "moisture", "history")
         },
         flow=flow.VERSION[0],
+        runtime=list(flow.GROWN_RUNTIME),
         seed=render.FIRSTLIGHT,
         grown=aureole.VERSION,
         annual=render.RINGS,
