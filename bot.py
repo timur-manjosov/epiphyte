@@ -2474,7 +2474,10 @@ class EpiphyteClient(discord.Client):
         state = self._states[guild_id]
         elapsed = target.elapsed - state.clock.sample if target and state.clock else now - state.last_update
         current = moisture.decay(state.moisture, elapsed)
-        if structure.is_dead(state.structure):
+        body = state.structure
+        # A verified live tip rules out death. Without one, checking the
+        # whole skeleton can take an entire interaction scheduling budget.
+        if not body.active_tips and await asyncio.to_thread(structure.is_dead, body):
             dead_ticks = state.dead_ticks + 1
             if dead_ticks >= DEAD_PHASE_TICKS:
                 await self._store_rebirth(
@@ -2494,24 +2497,15 @@ class EpiphyteClient(discord.Client):
         # makes it independent of the four values above by construction. Its
         # table is still swept here, where every other per-tick sweep happens.
         await self._prune_voice_presence(guild_id, now)
-        grown = await asyncio.to_thread(
-            structure.grow,
-            state.structure,
-            genome,
-            current,
-            1,
-            breadth,
-            rhythm,
-            reaction_warmth,
-            thread_depth,
-        )
-        # The wood a ring will eventually be drawn from: `wood_lost` is the
-        # dieback this very step performed, read off the two bodies rather than
-        # re-derived from a second drought threshold of its own, so a scar ring
-        # and the grey branch it corresponds to are one event (see
-        # structure.rings()). Nothing read back from the year record ever
-        # reaches growth.
-        wood_lost = structure.dead_node_count(grown) - structure.dead_node_count(state.structure)
+
+        def advance() -> tuple[structure.Structure, int]:
+            grown = structure.grow(body, genome, current, 1, breadth, rhythm, reaction_warmth, thread_depth)
+            # Keep both scans on the worker. A scar records the wood the
+            # step actually killed. The writer checks it independently.
+            loss = structure.dead_node_count(grown) - structure.dead_node_count(body)
+            return grown, loss
+
+        grown, wood_lost = await asyncio.to_thread(advance)
         # Growth and the annual record use the same observed sample.
         return await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost, target)
 
