@@ -138,6 +138,10 @@ GUILD_ENV = "EPIPHYTE_GUILD_ID"
 GIF_ENV = "EPIPHYTE_VESPER_GIF"
 #: Container restarts require a separately commissioned installation.
 EXISTING_ENV = "EPIPHYTE_REQUIRE_EXISTING"
+#: Optional operator log. One timer and one five-minute window, no event records.
+HEALTH_ENV = "EPIPHYTE_HEALTH_LOG"
+HEALTH_WINDOW = 300.0
+HEALTH_SAMPLE = 1.0
 
 #: Observed seconds per biological step, shared by the timeline and panels.
 TICK_INTERVAL_SECONDS = observation.STEP
@@ -986,6 +990,20 @@ async def _finish_write(write: Callable[[], None]) -> bool:
     return cancelled
 
 
+@dataclass(slots=True)
+class _Health:
+    """Local service maxima in seconds or slots. Only touched by the event loop."""
+
+    end: float
+    lag: float = 0.0
+    png: float = 0.0
+    ack: float = 0.0
+    reply: float = 0.0
+    queue: int = 0
+    waiting: int = 0
+    media: int = 0
+
+
 class EpiphyteClient(discord.Client):
     """Discord client with its own command tree (slash commands only).
 
@@ -1045,6 +1063,8 @@ class EpiphyteClient(discord.Client):
         self._last_sweep: dict[int, float] = {}
         self._receipts: dict[int, ledger.Receipt] = {}
         self._gif_enabled = os.getenv(GIF_ENV) == "1"
+        self._health: _Health | None = None
+        self._health_timer: asyncio.TimerHandle | None = None
         self._openings: dict[int, _Window] = {}
         self._return_timer: asyncio.TimerHandle | None = None
         self._states: dict[int, storage.GuildState] = {}
@@ -1194,6 +1214,41 @@ class EpiphyteClient(discord.Client):
         )
         self._scheduler.start()
         _log.info("Observation scheduled every %s seconds.", observation.PULSE)
+        self._start_health()
+
+    def _start_health(self) -> None:
+        if self._shut_down or self._health is not None or os.getenv(HEALTH_ENV) != "1":
+            return
+        now = asyncio.get_running_loop().time()
+        self._health = _Health(now + HEALTH_WINDOW)
+        self._sample_health(now)
+
+    def _sample_health(self, due: float) -> None:
+        """Sample, never catch up. Shorter spikes between timer turns can be missed."""
+        peak = self._health
+        if peak is None:
+            return
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        peak.lag = max(peak.lag, now - due)
+        peak.queue = max(peak.queue, len(self._outbox.queue))
+        peak.waiting = max(peak.waiting, len(self._dirty))
+        peak.media = max(peak.media, len(self._cache.pending) + self._cache.animating)
+        if now >= peak.end:
+            _log.info(
+                "Service maxima lag_ms=%.1f png_ms=%.1f ack_ms=%.1f reply_ms=%.1f "
+                "queue=%d waiting=%d media=%d",
+                peak.lag * 1000,
+                peak.png * 1000,
+                peak.ack * 1000,
+                peak.reply * 1000,
+                peak.queue,
+                peak.waiting,
+                peak.media,
+            )
+            self._health = _Health(now + HEALTH_WINDOW)
+        next_due = now + HEALTH_SAMPLE
+        self._health_timer = loop.call_at(next_due, self._sample_health, next_due)
 
     async def _abandon_startup(self) -> None:
         """Stop starting up because a shutdown has begun meanwhile.
@@ -1285,6 +1340,9 @@ class EpiphyteClient(discord.Client):
             return
         self._shut_down = True
         self._online = False
+        if self._health_timer is not None:
+            self._health_timer.cancel()
+            self._health_timer = self._health = None
         self._outbox.stop()
         self._cache.stop()
         self._dirty.clear()
@@ -2805,7 +2863,12 @@ class EpiphyteClient(discord.Client):
         args = _Drawing(plant, moisture_value, voice_activity, rings, wind, phase)
         if key is None:
             key = await self._read_portrait(lambda: flow.fingerprint(*args))
-        return await self._cache.get(key, lambda: flow.paint(*args))
+        # Latency at the PNG boundary, including sharing, queues and cache hits.
+        started = asyncio.get_running_loop().time() if self._health else 0.0
+        png = await self._cache.get(key, lambda: flow.paint(*args))
+        if self._health:
+            self._health.png = max(self._health.png, asyncio.get_running_loop().time() - started)
+        return png
 
     async def _channel_trouble_message(self, channel_id: int) -> str:
         """Explain, for /plant, why the living message currently isn't showing.
@@ -3543,6 +3606,7 @@ async def plant(interaction: discord.Interaction) -> None:
     acknowledgement window and the user would see a bare "This interaction
     failed"; the replies that need no render still answer directly.
     """
+    started = asyncio.get_running_loop().time() if client._health else 0.0
     guild_id = await require_guild(interaction)
     if guild_id is None:
         return
@@ -3561,6 +3625,8 @@ async def plant(interaction: discord.Interaction) -> None:
     # post may move while Discord acknowledges or the private PNG renders.
     anchor = client._anchor(state)
     await interaction.response.defer(ephemeral=True, thinking=True)
+    if client._health:
+        client._health.ack = max(client._health.ack, asyncio.get_running_loop().time() - started)
     state = client.state(guild_id) or state
     drawing = client._drawing(state, time.time())
 
@@ -3584,6 +3650,8 @@ async def plant(interaction: discord.Interaction) -> None:
             wait=True,
         )
         interaction.extras[ANSWERED_EXTRA] = True
+        if client._health:
+            client._health.reply = max(client._health.reply, asyncio.get_running_loop().time() - started)
     except (discord.Forbidden, discord.HTTPException):
         _log.exception("Failed to send the /plant snapshot for guild %s.", guild_id)
         return
