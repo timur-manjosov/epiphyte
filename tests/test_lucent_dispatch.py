@@ -135,3 +135,106 @@ def test_failed_executor_submission_restores_both_slots() -> None:
         _available(cache, 0)
 
     asyncio.run(run())
+
+
+def test_a_refused_task_frees_the_image_admission_before_any_paint():
+    async def run():
+        cache = flow.RenderCache()
+        rejected = []
+
+        def refuse(coro):
+            rejected.append(coro)
+            raise RuntimeError("no tasks accepted")
+
+        with (
+            patch.object(asyncio, "create_task", refuse),
+            pytest.raises(RuntimeError, match="no tasks accepted"),
+        ):
+            await cache.get(b"first", lambda: pytest.fail("unadmitted paint"))
+        try:
+            _available(cache, 0)
+            assert rejected[0].cr_frame is None
+        finally:
+            rejected[0].close()
+        assert await cache.get(b"first", lambda: b"ok") == b"ok"
+
+    asyncio.run(run())
+
+
+def test_a_refused_outbox_task_gives_the_dirty_bit_back_to_the_caller():
+    async def run():
+        sent = []
+        rejected = []
+
+        async def send(guild):
+            sent.append(guild)
+
+        def refuse(coro):
+            rejected.append(coro)
+            raise RuntimeError("no tasks accepted")
+
+        box = flow.Outbox(send)
+        try:
+            with patch.object(asyncio, "create_task", refuse):
+                assert not box.offer(1)
+            assert not box.queue and not box.tasks and rejected[0].cr_frame is None
+        finally:
+            rejected[0].close()
+        assert box.offer(1)
+        await box.join()
+        assert sent == [1]
+
+    asyncio.run(run())
+
+
+def test_all_failed_workers_leave_the_rest_of_the_fifo_runnable():
+    async def run():
+        seen = []
+        gate = asyncio.Event()
+        full = asyncio.Event()
+
+        async def send(guild):
+            seen.append(guild)
+            if len(seen) == flow.DELIVERIES:
+                full.set()
+            await gate.wait()
+            if guild <= flow.DELIVERIES:
+                raise RuntimeError("failed destination")
+
+        box = flow.Outbox(send)
+        for guild in range(1, 21):
+            assert box.offer(guild)
+        await asyncio.wait_for(full.wait(), 2)
+        original = tuple(box.tasks)
+        gate.set()
+        failures = await asyncio.gather(*original, return_exceptions=True)
+        assert len(failures) == flow.DELIVERIES and all(isinstance(e, RuntimeError) for e in failures)
+        await asyncio.wait_for(box.join(), 2)
+        assert seen == list(range(1, 21))
+        assert not box.active and not box.queue and not box.tasks
+
+    asyncio.run(run())
+
+
+def test_a_full_fifo_can_recover_if_replacing_a_cancelled_worker_was_refused():
+    async def run():
+        seen = []
+
+        async def send(guild):
+            seen.append(guild)
+
+        box = flow.Outbox(send)
+        for guild in range(flow.QUEUE):
+            assert box.offer(guild)
+        with patch.object(asyncio, "create_task", side_effect=RuntimeError("busy")):
+            workers = list(box.tasks)
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            assert not box.tasks and len(box.queue) == flow.QUEUE
+        box.resume()
+        await box.join()
+        assert seen == list(range(flow.QUEUE))
+        assert not box.queue and not box.tasks and not box.active
+
+    asyncio.run(run())

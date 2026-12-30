@@ -327,7 +327,13 @@ class RenderCache:
                 self.capacity.release()
                 continue
             self.misses += 1
-            task = asyncio.create_task(self._render(key, fn))
+            work = self._render(key, fn)
+            try:
+                task = asyncio.create_task(work)
+            except BaseException:
+                work.close()
+                self.capacity.release()
+                raise
             self.pending[key] = task
             self.peak = max(self.peak, len(self.pending) + self.animating)
             task.add_done_callback(partial(self._finished, key))
@@ -438,25 +444,38 @@ class Outbox:
         if self.closed:
             return False
         if guild in self.queue:
-            return True
+            return bool(self.tasks) or self._start()
         if len(self.queue) >= QUEUE or guild in self.active:
             return False
         self.queue[guild] = None
         self.peak = max(self.peak, len(self.queue))
-        if len(self.tasks) < DELIVERIES:
-            self._start()
+        if len(self.tasks) < DELIVERIES and not self._start() and not self.tasks:
+            # With no worker to service it, leave this request to the
+            # caller's ordinary dirty bit. Never lose a committed hour.
+            del self.queue[guild]
+            return False
         return True
 
-    def _start(self) -> None:
-        task = asyncio.create_task(self._drain())
+    def _start(self) -> bool:
+        work = self._drain()
+        try:
+            task = asyncio.create_task(work)
+        except RuntimeError:
+            work.close()
+            return False
         self.tasks.add(task)
         task.add_done_callback(self._departed)
+        return True
+
+    def resume(self) -> None:
+        """Recover the remaining FIFO when the last owner left unexpectedly."""
+        if self.queue and not self.tasks and not self.closed:
+            self._start()
 
     def _departed(self, task: asyncio.Task[None]) -> None:
         # A worker cancelled before entry never reaches the drain's finally.
         self.tasks.discard(task)
-        if task.cancelled() and self.queue and not self.tasks and not self.closed:
-            self._start()
+        self.resume()
 
     async def _drain(self) -> None:
         try:

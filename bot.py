@@ -3085,6 +3085,7 @@ class EpiphyteClient(discord.Client):
         self._refill()
 
     def _refill(self) -> None:
+        self._outbox.resume()
         for _ in range(len(self._dirty)):
             if len(self._outbox.queue) >= flow.QUEUE or self._shut_down:
                 break
