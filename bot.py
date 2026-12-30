@@ -406,6 +406,14 @@ class _Drawing(NamedTuple):
     phase: int
 
 
+class _Anchor(NamedTuple):
+    """The observation session and exact destination seen by a private viewer."""
+
+    epoch: object | None
+    channel: int | None
+    message: int | None
+
+
 class _Appearance(NamedTuple):
     """Source sample and discrete features. Natural decay continues during an edit."""
 
@@ -3165,14 +3173,17 @@ class EpiphyteClient(discord.Client):
         state = self._states.get(guild)
         if state and state.channel_id == channel and state.message_id in ids:
             self._removed[guild] = state.message_id
-            self._request(guild, reconcile=True)
+            # Keep the tombstone even if visibility was lost while the
+            # event was waiting. READY will reconcile in the new session.
+            if not self._key or guild in self._boundaries:
+                self._request(guild, reconcile=True)
 
     async def on_guild_channel_update(
         self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel
     ) -> None:
         self._visibility(after.guild)
         state = self._states.get(after.guild.id)
-        if state and state.channel_id == after.id:
+        if state and state.channel_id == after.id and (not self._key or after.guild.id in self._boundaries):
             self._request(after.guild.id, reconcile=True)
 
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
@@ -3198,14 +3209,20 @@ class EpiphyteClient(discord.Client):
     async def refresh_channel_message(self, guild_id: int) -> None:
         await self._publish(guild_id, False)
 
-    async def reanchor_channel_message(self, guild_id: int) -> None:
-        await self._publish(guild_id, True)
+    def _anchor(self, state: storage.GuildState) -> _Anchor:
+        return _Anchor(self._epochs.get(state.guild_id), state.channel_id, state.message_id)
 
-    async def _publish(self, guild: int, reanchor: bool) -> None:
+    async def reanchor_channel_message(self, guild_id: int, *, expected: _Anchor | None = None) -> None:
+        """Only move the post a viewer saw when asking for their snapshot."""
+        await self._publish(guild_id, True, expected)
+
+    async def _publish(self, guild: int, reanchor: bool, expected: _Anchor | None = None) -> None:
         epoch = self._epochs.get(guild)
         async with self._lane(guild), self._slots:
             state = self._states.get(guild)
             if not state or not state.channel_id or self._shut_down or self._epochs.get(guild) is not epoch:
+                return
+            if expected is not None and (expected != self._anchor(state) or (self._key and epoch is None)):
                 return
             window = self._openings.get(guild)
             if window:
@@ -3535,6 +3552,9 @@ async def plant(interaction: discord.Interaction) -> None:
         )
         return
 
+    # Capture three scalar references before the first wait. The public
+    # post may move while Discord acknowledges or the private PNG renders.
+    anchor = client._anchor(state)
     await interaction.response.defer(ephemeral=True, thinking=True)
     state = client.state(guild_id) or state
     drawing = client._drawing(state, time.time())
@@ -3564,7 +3584,7 @@ async def plant(interaction: discord.Interaction) -> None:
         return
 
     if client.living_message_needs_reanchor(state):
-        await client.reanchor_channel_message(guild_id)
+        await client.reanchor_channel_message(guild_id, expected=anchor)
 
 
 @plant.error
