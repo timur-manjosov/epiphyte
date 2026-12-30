@@ -1819,7 +1819,18 @@ class SerializedEpiphyte(TypedDict):
     structure: SerializedStructure
 
 
-class SerializedStructure(TypedDict):
+class BodyFields(TypedDict):
+    """Scalar fields and statistics preceding the optional guest and geometry."""
+
+    seed: int
+    step_count: int
+    generation: int
+    parent_seed: int | None
+    lineage_blooms: int
+    stats: SerializedStats
+
+
+class SerializedStructure(BodyFields):
     """The stored body: exactly the JSON :func:`serialize` writes.
 
     This is the persisted format (``plant_state.structure``); its key set is
@@ -1828,22 +1839,12 @@ class SerializedStructure(TypedDict):
     plain mapping rather than this type.
     """
 
-    seed: int
-    step_count: int
-    generation: int
-    parent_seed: int | None
-    lineage_blooms: int
-    stats: SerializedStats
     epiphyte: SerializedEpiphyte | None
     nodes: list[SerializedNode]
 
 
-def serialize(structure: Structure) -> SerializedStructure:
-    """Return a JSON-serialisable dict fully describing ``structure`` (pure).
-
-    An epiphyte is nested as a structure of its own, since that is exactly what it
-    is.
-    """
+def body_fields(structure: Structure) -> BodyFields:
+    """Return the scalar prefix common to an archived and a living body."""
     return {
         "seed": structure.seed,
         "step_count": structure.step_count,
@@ -1857,6 +1858,31 @@ def serialize(structure: Structure) -> SerializedStructure:
             "in_bloom": structure.stats.in_bloom,
             "bloom_intensity": structure.stats.bloom_intensity,
         },
+    }
+
+
+def serialize_nodes(nodes: Iterable[Node]) -> list[SerializedNode]:
+    """Encode the given run in order, preserving integer coordinates as integers."""
+    return [
+        {
+            "id": node.id,
+            "parent_id": node.parent_id,
+            "x": node.x,
+            "y": node.y,
+            "angle": node.angle,
+            "birth_step": node.birth_step,
+            "order": node.order,
+            "state": node.state.value,
+            "axis_angle": node.axis_angle,
+        }
+        for node in nodes
+    ]
+
+
+def serialize(structure: Structure) -> SerializedStructure:
+    """Return a JSON-serialisable dict with a nested structure for any epiphyte."""
+    return {
+        **body_fields(structure),
         "epiphyte": (
             None
             if structure.epiphyte is None
@@ -1865,20 +1891,7 @@ def serialize(structure: Structure) -> SerializedStructure:
                 "structure": serialize(structure.epiphyte.structure),
             }
         ),
-        "nodes": [
-            {
-                "id": node.id,
-                "parent_id": node.parent_id,
-                "x": node.x,
-                "y": node.y,
-                "angle": node.angle,
-                "birth_step": node.birth_step,
-                "order": node.order,
-                "state": node.state.value,
-                "axis_angle": node.axis_angle,
-            }
-            for node in structure.nodes
-        ],
+        "nodes": serialize_nodes(structure.nodes),
     }
 
 
@@ -1894,6 +1907,8 @@ def _real(value: float) -> None:
 
 def validate(structure: Structure) -> None:
     """Check a decoded or proposed graph in linear time, without coercion."""
+    if type(structure) is not Structure or type(structure.stats) is not LifeStats:
+        raise ValueError("Expected an immutable body")
     for counter in (structure.step_count, structure.seed, structure.generation, structure.lineage_blooms):
         _counter(counter)
     if structure.parent_seed is not None:
@@ -1919,6 +1934,8 @@ def validate(structure: Structure) -> None:
         raise ValueError("Invalid node array")
     tips = iter(structure.active_tips)
     for index, node in enumerate(structure.nodes):
+        if type(node) is not Node:
+            raise ValueError("Expected an immutable node")
         for number in (node.x, node.y, node.angle, node.axis_angle):
             _real(number)
         for counter in (node.id, node.birth_step, node.order):
@@ -1949,6 +1966,8 @@ def validate(structure: Structure) -> None:
         raise ValueError("Invalid tip cache")
     passenger = structure.epiphyte
     if passenger is not None:
+        if type(passenger) is not Epiphyte or type(passenger.structure) is not Structure:
+            raise ValueError("Expected an immutable epiphyte")
         _counter(passenger.host_node_id)
         if (
             passenger.host_node_id >= len(structure.nodes)

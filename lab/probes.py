@@ -189,6 +189,8 @@ def observe(trace: Timeline) -> Iterator[None]:
         sync(structure, "validate", Phase.VALIDATE)
         sync(structure, "validate_step", Phase.VALIDATE)
         sync(structure, "serialize", Phase.SERIALISE)
+        if hasattr(storage, "body_json"):
+            sync(storage.body_json, "encode", Phase.SERIALISE)
         codec = SimpleNamespace(loads=json.loads, dumps=_timed(trace, Phase.SERIALISE, json.dumps))
         hooks.enter_context(patch.object(storage, "json", codec))
         sync(flow, "fingerprint", Phase.KEY)

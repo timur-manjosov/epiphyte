@@ -101,7 +101,6 @@ so that guilds it had already marked "done" still get swept by this one. See
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -109,6 +108,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import backup
+import body_json
 import history
 import ledger
 import moisture as hydration
@@ -245,7 +245,7 @@ class Storage:
         # loop's own thread, serialized by its own lock — check_same_thread=False
         # lets that worker thread touch the connection at all.
         self._blocked: set[int] = set()
-        self._verified: dict[int, tuple[structure.Structure, bytes]] = {}
+        self._verified: dict[int, body_json.Record] = {}
         self.key: bytes | None = None
         self._connection = sqlite3.connect(
             backup.read_only_uri(path) if readonly else path, uri=readonly, check_same_thread=False
@@ -467,7 +467,7 @@ class Storage:
         if active and not history.check_origin(db, guild, body):
             raise history.HistoryError("Missing origin")
         if active:
-            self._verified[guild] = body, hashlib.sha256(row["structure"].encode()).digest()
+            self._verified[guild] = body_json.Record.loaded(body, row["structure"])
         return state
 
     def load_all_states(self) -> tuple[dict[int, GuildState], dict[int, str]]:
@@ -700,8 +700,10 @@ class Storage:
             "SELECT structure,last_update,dead_ticks,moisture FROM plant_state WHERE guild_id=?",
             (state.guild_id,),
         ).fetchone()
-        if row is not None and decode_structure(row[0]) != body:
-            raise history.HistoryError("A changed body requires a tick or succession")
+        if row is not None:
+            verified = self._verified.get(state.guild_id)
+            if (not verified or verified.read(body, row[0]) is None) and decode_structure(row[0]) != body:
+                raise history.HistoryError("A changed body requires a tick or succession")
         with db:
             db.execute("BEGIN IMMEDIATE")
             if row is not None:
@@ -760,10 +762,8 @@ class Storage:
         if row is None:
             raise history.HistoryError("Missing plant")
         verified = self._verified.get(guild)
-        if verified and verified[0] is previous and hashlib.sha256(row[0].encode()).digest() == verified[1]:
-            prior = verified[0]
-        else:
-            prior = decode_structure(row[0])
+        source = verified.read(previous, row[0]) if verified else None
+        prior = source.record.body if source else decode_structure(row[0])
         if after == prior:
             return None
         if (
@@ -777,7 +777,7 @@ class Storage:
             raise history.HistoryError("Stale or nonconsecutive tick")
         structure.validate_step(prior, after)
         previous = prior
-        encoded = json.dumps(structure.serialize(after), allow_nan=False)
+        encoded, proposed = body_json.encode(after, source)
         events = history.transitions(previous, after, wood_lost)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -796,7 +796,8 @@ class Storage:
                 history.record(db, guild, after, at, kind, wood_lost if kind == "tissue_loss" else None)
 
         if self.key:
-            self._verified[guild] = after, hashlib.sha256(encoded.encode()).digest()
+            # Never publish an offset into a rolled-back document.
+            self._verified[guild] = proposed
         for kind in events:
             if kind in ("first_growth", "flowering"):
                 # Optional evidence, after COMMIT. Failure must not prevent
