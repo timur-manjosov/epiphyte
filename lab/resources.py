@@ -41,15 +41,17 @@ class Witnesses:
         if not 1 <= limit <= 65_536:
             raise ValueError("Invalid reference budget")
         self.limit = limit
+        self._lock = threading.Lock()
         self.observations: Counter[str] = Counter()
         self._watched: list[tuple[str, weakref.ReferenceType[object]]] = []
 
     def add(self, label: str, obj: object) -> None:
         """Watch the actual object, independent of equality or address reuse."""
-        if len(self._watched) >= self.limit:
-            raise ValueError("Split the retention experiment into shorter blocks")
-        self._watched.append((label, weakref.ref(obj)))
-        self.observations[label] += 1
+        with self._lock:
+            if len(self._watched) >= self.limit:
+                raise ValueError("Split the retention experiment into shorter blocks")
+            self._watched.append((label, weakref.ref(obj)))
+            self.observations[label] += 1
 
     def living(self) -> dict[str, int]:
         """Count pending observations by role. A role can include repeated observations."""
