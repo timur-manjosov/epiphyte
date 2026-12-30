@@ -248,6 +248,15 @@ def prepare(
     return Portrait(*key, snapshot.raw, params, png, _digest(*key, snapshot.raw, params, png))
 
 
+@dataclass(frozen=True, slots=True)
+class _Life:
+    """All an event can read once its generation's continuity has been checked."""
+
+    seed: int
+    step_count: int
+    dead: bool
+
+
 def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure) -> bool:
     """Check capture/event pairs back to this guild's first recorded life.
 
@@ -262,11 +271,15 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
     ).fetchall()
     portraits = db.execute(
         "SELECT generation, kind, version, structure, parameters, png, digest "
-        "FROM plant_portrait WHERE guild_id=? ORDER BY generation",
+        "FROM plant_portrait WHERE guild_id=? ORDER BY generation,kind",
         (guild,),
     )
-    bodies = {generation: plant}
+    # A baseline precedes the final portrait of the same generation. Check
+    # that full pair, then carry only the successor seedling across the
+    # boundary. Opening a long history must not keep every skeleton alive.
+    bodies = {generation: _Life(seed, plant.step_count, structure.is_dead(plant))}
     baseline: structure.Structure | None = None
+    successor: structure.Structure | None = None
     archived: dict[tuple[int, str], tuple[int, int, float]] = {}
     for gen, kind, version, raw, params, png, digest in portraits:
         if version != 1 or digest != _digest(guild, gen, kind, raw, params, png):
@@ -284,18 +297,27 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
         if kind == "final":
             if gen in bodies or not structure.is_dead(saved):
                 raise HistoryError("Invalid predecessor")
-            bodies[gen] = saved
-        elif baseline is not None:
-            raise HistoryError("Multiple baselines")
+            if baseline is not None:
+                structure.validate_continuation(baseline, saved)
+                baseline = None
+            if successor is not None:
+                structure.validate_continuation(successor, saved)
+            successor = structure.germinate_successor(saved)
+            bodies[gen] = _Life(saved.seed, saved.step_count, True)
+        elif kind != "baseline" or baseline is not None or successor is not None:
+            raise HistoryError("Invalid or repeated baseline")
         else:
             baseline = saved
         archived[gen, kind] = data["seed"], data["step"], data["captured_at"]
+        del saved, raw, png, params, data
     if not origins and not archived:
         if db.execute("SELECT 1 FROM life_event WHERE guild_id=? LIMIT 1", (guild,)).fetchone():
             raise HistoryError("Biological events without an origin")
         return False
-    if baseline:
-        structure.validate_continuation(baseline, bodies[baseline.generation])
+    if baseline is not None:
+        structure.validate_continuation(baseline, plant)
+    if successor is not None:
+        structure.validate_continuation(successor, plant)
     for gen, step, kind, event_seed, observed, lost, version in db.execute(
         "SELECT generation,step,kind,seed,observed_at,lost,version FROM life_event WHERE guild_id=?",
         (guild,),
@@ -320,7 +342,7 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
                 "death",
             }
             or (kind == "tissue_loss" and (type(lost) is not int or lost < 1))
-            or (kind == "death" and not structure.is_dead(bodies[gen]))
+            or (kind == "death" and not bodies[gen].dead)
         ):
             raise HistoryError("Invalid life event")
     expected = origins[0][0] if origins else 0
@@ -335,10 +357,8 @@ def check_origin(db: sqlite3.Connection, guild: int, plant: structure.Structure)
         if event == "succession":
             if current != event_seed or archived.pop((gen, "final"), None) != (event_seed, step, at):
                 raise HistoryError("Missing predecessor")
-            child = bodies.get(gen + 1)
-            if child is None:
+            if gen + 1 not in bodies:
                 raise HistoryError("Missing descendant")
-            structure.validate_continuation(structure.germinate_successor(bodies[gen]), child)
             predecessor = current
             current = None
             expected += 1
