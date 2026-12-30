@@ -553,7 +553,7 @@ class NodeState(Enum):
     DEAD = "dead"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Node:
     """A single point in the plant's body, in the plant's own coordinate space.
 
@@ -579,7 +579,7 @@ class Node:
     axis_angle: float = UPRIGHT_ANGLE
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LifeStats:
     """What a plant has accumulated over its life — the ground of its milestones.
 
@@ -601,7 +601,7 @@ class LifeStats:
     bloom_intensity: float = 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class Structure:
     """A plant body: its nodes as a tree, its ``seed``, age, lineage and milestones.
 
@@ -632,7 +632,7 @@ class Structure:
     active_tips: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Epiphyte:
     """A tiny second organism riding on one of its host's old limbs.
 

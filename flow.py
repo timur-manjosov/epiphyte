@@ -9,6 +9,7 @@ import struct
 import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
@@ -50,8 +51,46 @@ _TAGS = {state: state.value.encode("ascii") for state in structure.NodeState}
 _HANDOFF = 512
 
 
+def _check_record(plant: structure.Structure) -> None:
+    """Only retain results for closed, frozen records containing built-in values.
+
+    Storage owns graph validation. This smaller check also covers snapshots
+    supplied directly to the renderer. A frozen dataclass alone does not
+    freeze a list or a mutable subclass hidden inside it.
+    """
+    stats = plant.stats
+    guest = plant.epiphyte
+    if (
+        type(plant) is not structure.Structure
+        or type(plant.nodes) is not tuple
+        or type(plant.active_tips) is not tuple
+        or type(stats) is not structure.LifeStats
+        or type(stats.in_bloom) is not bool
+        or type(stats.bloom_intensity) not in (int, float)
+        or (
+            guest is not None
+            and (type(guest) is not structure.Epiphyte or type(guest.host_node_id) is not int)
+        )
+        or (plant.parent_seed is not None and type(plant.parent_seed) is not int)
+        or any(
+            type(x) is not int
+            for x in (
+                plant.seed,
+                plant.step_count,
+                plant.generation,
+                plant.lineage_blooms,
+                stats.healthy_steps,
+                stats.bloom_steps,
+                stats.bloom_count,
+            )
+        )
+    ):
+        raise ValueError("Expected an immutable body")
+
+
 def _body(plant: structure.Structure) -> bytes:
     """Stream complete model fields, without another copy of a multi-MB JSON tree."""
+    _check_record(plant)
     passenger = plant.epiphyte
     header = (
         plant.seed,
@@ -65,7 +104,23 @@ def _body(plant: structure.Structure) -> bytes:
     )
     checksum = hashlib.sha256(digest(header))
     pack = _NODE.pack
+    node, tip = structure.Node, structure.NodeState.TIP
+    tips = iter(plant.active_tips)
     for n in plant.nodes:
+        if (
+            type(n) is not node
+            or type(n.id) is not int
+            or (n.parent_id is not None and type(n.parent_id) is not int)
+            or type(n.birth_step) is not int
+            or type(n.order) is not int
+            or type(n.state) is not structure.NodeState
+        ):
+            raise ValueError("Expected an immutable node")
+        # This derived index is deliberately absent from the wire digest.
+        if n.state is tip:
+            owner = next(tips, None)
+            if type(owner) is not int or owner != n.id:
+                raise ValueError("Inconsistent active tips")
         # These small updates hold the GIL. Give the loop a turn even
         # when several different old bodies are being read together.
         if n.id and n.id % _HANDOFF == 0:
@@ -92,37 +147,58 @@ def _body(plant: structure.Structure) -> bytes:
             )
         else:
             # Preserve exact integer-valued legacy coordinates, even outside binary64 precision.
+            if any(type(x) not in (int, float) for x in (n.x, n.y, n.angle, n.axis_angle)):
+                raise ValueError("Expected immutable coordinates")
             checksum.update(
                 b"J"
                 + digest(
                     (n.id, n.parent_id, n.x, n.y, n.angle, n.axis_angle, n.birth_step, n.order, n.state.value)
                 )
             )
+    if any(True for _ in tips):
+        raise ValueError("Inconsistent active tips")
     if passenger:
         checksum.update(_body(passenger.structure))
     return checksum.digest()
 
 
 _hashing: dict[int, Future[bytes]] = {}
+_digests: OrderedDict[int, tuple[weakref.ReferenceType[structure.Structure], bytes]] = OrderedDict()
 _body_lock = threading.Lock()
 
 
 def _shared_body(plant: structure.Structure) -> bytes:
     """Share one in-progress traversal of the same frozen body across workers.
 
-    The owner retains the object until removal, so its id cannot be reused.
-    No identity or result is cached here. Each caller still builds a full
-    semantic key with its own water, wind, spread and room phase.
+    The owner holds the object through publication. For bodies of at least
+    one streaming block, retain only a weak witness and the 32-byte result.
+    Never hash the graph as a Python key, trust an address alone or keep
+    the owner's Future (which could carry a failure and traceback).
     """
-    work: Future[bytes] = Future()
+    address = id(plant)
+    guest = plant.epiphyte
+    substantial = len(plant.nodes) + (len(guest.structure.nodes) if guest else 0) >= _HANDOFF
     with _body_lock:
-        first = _hashing.setdefault(id(plant), work)
-    if first is not work:
+        cached = _digests.get(address)
+        if cached is not None and cached[0]() is plant:
+            _digests.move_to_end(address)
+            return cached[1]
+        first = _hashing.get(address)
+        if first is None:
+            work: Future[bytes] = Future()
+            _hashing[address] = work
+    if first is not None:
         return first.result()
     # Read inline on the owning worker, outside the lock. No other job or
     # permit is needed to finish this traversal, including its passenger.
     try:
         result = _body(plant)
+        if substantial:
+            with _body_lock:
+                _digests[address] = weakref.ref(plant), result
+                _digests.move_to_end(address)
+                while len(_digests) > MAX_CACHE:
+                    _digests.popitem(last=False)
     except BaseException as error:
         work.set_exception(error)
         raise
@@ -131,7 +207,7 @@ def _shared_body(plant: structure.Structure) -> bytes:
         return result
     finally:
         with _body_lock:
-            del _hashing[id(plant)]
+            del _hashing[address]
 
 
 def fingerprint(
