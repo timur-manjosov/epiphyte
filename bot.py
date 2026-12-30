@@ -1481,11 +1481,10 @@ class EpiphyteClient(discord.Client):
     def _note_dropped_write(self, guild_id: int) -> None:
         """Log, once per guild, that a write arrived after the database was closed.
 
-        Only possible during shutdown: a handler still in flight, or a tick that
-        outlived :data:`SHUTDOWN_TICK_GRACE_SECONDS`. The write stays in memory,
-        which the process is about to discard, so the disk keeps the guild's
-        last committed state, exactly as after a crash at that moment. That
-        loss is now logged instead of silent.
+        A handler may still be in flight, or a tick may have outlived
+        :data:`SHUTDOWN_TICK_GRACE_SECONDS`. The guild keeps its last commit.
+        A prepared tick without a connection must also leave the published
+        clock, organism and annual history at that commit.
         """
         if guild_id in self._dropped_writes:
             return
@@ -2058,6 +2057,10 @@ class EpiphyteClient(discord.Client):
             if guild_storage is not None:
                 async with self._guild_db_lock(guild_id):
                     cancelled = await _finish_write(lambda: guild_storage.rebirth(reborn, now))
+            elif self._shut_down or target is not None:
+                # The observed life still belongs to the last committed
+                # generation. In particular do not clear its annual history.
+                return
             watered = self._states[guild_id]
             if watered is not latest:
                 # The only writer that can replace this guild's state while the
@@ -2144,6 +2147,10 @@ class EpiphyteClient(discord.Client):
                             opening = store.save_tick(state, year, moisture_value, wood_lost, before, now)
 
                         cancelled = await _finish_write(write)
+            elif self._shut_down or target is not None:
+                # The observation clock, its body and its year are one
+                # commit. A detached connection cannot advance any of them.
+                return None
             watered = self._states[guild]
             if watered is not latest:
                 state = replace(state, moisture=watered.moisture, last_update=watered.last_update)
