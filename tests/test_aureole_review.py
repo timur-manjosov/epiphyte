@@ -137,15 +137,19 @@ def test_gallery_tracks_unedited_pixels_phase_sources_and_ancestry(monkeypatch, 
     key = flow.fingerprint(life.plant, 0.75, 0.51, (), False, 3)
     book.frame("sleep", jade.Case(jade.start(1), 0.0, "Dormant"), phase=1)
     book.frame("study", item, method="vellum")
+    book.frame("undertow", item, method="undertow")
     book.finish()
     with (output / "manifest.csv").open() as source:
-        grown, seed, study = csv.DictReader(source)
+        grown, seed, study, alternative = csv.DictReader(source)
     assert grown["renderer"] == "aureole/2" and grown["phase"] == "3"
     assert grown["fingerprint"] == key.hex() and grown["origin"] == "simulation"
     assert grown["png_sha256"] == hashlib.sha256(data).hexdigest()
     assert grown["halo_sha256"] and not seed["halo_sha256"] and not study["halo_sha256"]
     assert seed["renderer"] == "firstlight/2" and not seed["phase"]
-    assert study["renderer"] == "study/vellum-1" and not study["fingerprint"]
+    assert study["renderer"] == "study/vellum-2" and not study["fingerprint"]
+    assert alternative["renderer"] == "study/undertow-2" and not alternative["fingerprint"]
+    assert len({row["body_digest"] for row in (grown, study, alternative)}) == 1
+    assert len({row["png_sha256"] for row in (grown, study, alternative)}) == 3
     with (output / "diagnostics.csv").open() as source:
         (row,) = csv.DictReader(source)
     assert row["file"] == grown["file"] and int(row["direct_peak"]) > 0

@@ -89,7 +89,9 @@ class Book(jade.Gallery):
             png = exposure.png if exposure else flow.paint(p, m, voice, (), wind, phase)
         else:
             assert method in VARIANTS and not s.is_germ(p) and phase == 0
-            version, stamp = f"study/{method}-1", b""
+            # These alternative rooms also receive Lucent's new leaf plate.
+            # Neither one is a display mode or has a delivery receipt.
+            version, stamp = f"study/{method}-2", b""
             with study(method):
                 png = flow.paint(p, m, voice, (), wind, phase)
         assert before == flow._body(p)
