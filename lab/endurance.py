@@ -132,6 +132,7 @@ async def painters(large: s.Structure, small: s.Structure, count: int) -> Report
                 row = await _block(client, tracker, small if i % 2 else large, 0.7 + i / 1024, clock)
                 await resources.drain()
                 resources.idle(client)
+                row["handoff"] = await tracker.handoff()
                 row.update(retained=tracker.living(), resources=resources.sample(client))
                 tracker.require_release()
                 blocks.append(row)

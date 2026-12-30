@@ -43,6 +43,7 @@ def test_one_complete_window_observes_and_releases_workers(monkeypatch):
         assert loop.run_in_executor == submit
         await resources.drain()
         assert tracker.observations["future"] == 2 and tracker.observations["closure"] >= 1
+        await tracker.handoff()
         tracker.require_release()
         report = resources.sample(client)
         assert report["cached_bytes"] == 3 and report["cache"] == 1
@@ -72,3 +73,22 @@ def test_one_complete_window_observes_and_releases_workers(monkeypatch):
     assert gc.get_threshold() == policy and gc.isenabled() == original
     gc.collect()
     assert ref() is None
+
+
+def test_done_callback_may_precede_disposal_but_a_true_owner_still_fails():
+    async def once():
+        tracker = resources.Witnesses()
+        holder = [s.germinate(42)]
+        tracker.add("body", holder[0])
+        tracker.add("twice", holder[0])
+        with pytest.raises(TimeoutError):
+            await tracker.handoff(timeout=0)
+        with pytest.raises(ValueError):
+            tracker.require_release()
+        asyncio.get_running_loop().call_soon(holder.clear)
+        assert await tracker.handoff() == {"body": 1, "twice": 1}
+        assert tracker.living() == {"body": 0, "twice": 0}
+        tracker.require_release()
+        assert await tracker.handoff() == {}
+
+    asyncio.run(once())

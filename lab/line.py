@@ -114,6 +114,7 @@ async def follow(count: int, initial: s.Structure | None = None) -> Report:
     start = initial or s.germinate(42)
     clock, book = transport.Clock(), _Pair()
     readings: list[Report] = []
+    handoffs = []
     samples = []
     tracker = resources.Witnesses()
     with offline.work() as root:
@@ -126,6 +127,9 @@ async def follow(count: int, initial: s.Structure | None = None) -> Report:
                     row = await _hour(client, clock, book, tracker, index)
                 await resources.drain()
                 resources.idle(client)
+                pending = await tracker.handoff()
+                if any(pending.values()):
+                    handoffs.append(dict(hour=index, pending=pending))
                 tracker.require_release()
                 readings.append(row)
                 if row["changed"] or index % 24 == 0:
@@ -146,6 +150,7 @@ async def follow(count: int, initial: s.Structure | None = None) -> Report:
         readings=readings,
         samples=samples,
         watched=dict(tracker.observations),
+        handoffs=handoffs,
         dry_uploads=book.dry_uploads,
         calls=dict(book.calls),
         **result,

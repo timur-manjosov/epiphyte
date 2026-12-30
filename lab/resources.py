@@ -60,6 +60,36 @@ class Witnesses:
             counts[key] += int(ref() is not None)
         return dict(counts)
 
+    async def handoff(self, timeout: float = 5) -> dict[str, int]:
+        """Record and await any last releases after a block has drained.
+
+        A worker signals its future *before* dropping the work item and
+        its arguments. The loop can therefore finish the join first. Use
+        the actual weakref notifications across threads, with a hard stop
+        for any surviving owner. No collection or scheduling guess.
+        """
+        initial = self.living()
+        if not any(initial.values()):
+            return initial
+        loop = asyncio.get_running_loop()
+        signals: list[asyncio.Event] = []
+        watches = []
+
+        def watch(obj: object) -> weakref.ReferenceType[object]:
+            released = asyncio.Event()
+            signals.append(released)
+            return weakref.ref(obj, lambda _: loop.call_soon_threadsafe(released.set))
+
+        for _, ref in self._watched:
+            obj = ref()
+            if obj is not None:
+                watches.append(watch(obj))
+            del obj
+        async with asyncio.timeout(timeout):
+            for signal in signals:
+                await signal.wait()
+        return initial
+
     def require_release(self) -> None:
         """Clear a block only after every watched object has gone away."""
         if any(self.living().values()):
