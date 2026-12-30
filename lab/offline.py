@@ -58,6 +58,35 @@ def isolate() -> None:
     sys.addaudithook(_offline)
 
 
+def replay() -> None:
+    """Guard the exact environment of a child testing Python's startup hash seed.
+
+    Isolated mode ignores PYTHONHASHSEED. These children instead require
+    -P -s -B, a clean environment and the same network guard. The public
+    entry point itself still requires -I -B.
+    """
+    flags = sys.flags
+    if (
+        not flags.safe_path
+        or not flags.no_user_site
+        or flags.ignore_environment
+        or not (flags.dont_write_bytecode and __debug__)
+    ):
+        raise RuntimeError("Replay requires -P -s -B and normal assertions")
+    root = Path.cwd()
+    wanted = environment(root)
+    if (
+        not root.name.startswith("lucent-")
+        or os.environ.keys() != wanted.keys() | {"PYTHONHASHSEED"}
+        or any(os.environ[k] != v for k, v in wanted.items() if k != "TZ")
+        or os.environ["TZ"] not in ("UTC", "GMT+11")
+        or not os.environ["PYTHONHASHSEED"].isdecimal()
+        or not 1 <= int(os.environ["PYTHONHASHSEED"]) < 2**32
+    ):
+        raise RuntimeError("Unexpected environment for a local replay")
+    sys.addaudithook(_offline)
+
+
 def check_imports(tree: Path, modules: Sequence[str]) -> None:
     """Confirm module origins after selecting a trusted checkout in a fresh process."""
     expected = tree.resolve()
