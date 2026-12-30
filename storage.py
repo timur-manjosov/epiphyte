@@ -385,11 +385,15 @@ class Storage:
         self._connection.create_function("cw_writer", 1, lambda guild: int(guild not in self._blocked))
 
     def fork(self, path: str) -> Storage:
-        # A commissioned connection shares the startup verdict, never a SQLite handle.
+        """Share the startup verdict with a new, independently owned connection."""
         child = Storage(path)
-        if self.key:
-            child._authorize(self.key, self._blocked)
-            child._verified = self._verified
+        try:
+            if self.key:
+                child._authorize(self.key, self._blocked)
+                child._verified = self._verified
+        except BaseException:
+            child.close()
+            raise
         return child
 
     def commission(self, key: bytes, *, fresh_only: bool = False) -> None:

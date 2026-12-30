@@ -1333,7 +1333,12 @@ class EpiphyteClient(discord.Client):
         worker thread.
         """
         self._storage_path = None
-        for guild_id in list(self._guild_storages):
+        # A cold fork already owns its guild lock but has no entry in
+        # _guild_storages yet. Wait for it to return and close its handle
+        # before checkpointing. Detachment precludes another cold open.
+        guilds = dict.fromkeys(self._guild_storages)
+        guilds.update(dict.fromkeys(g for g, lock in self._db_locks.items() if lock.locked()))
+        for guild_id in guilds:
             async with self._guild_db_lock(guild_id):
                 # Taken under the lock, so a second, overlapping call (setup_hook
                 # closing what it opened while close() does the same) finds the
@@ -1544,7 +1549,7 @@ class EpiphyteClient(discord.Client):
             opened: list[storage.Storage] = []
             cancelled = await _finish_write(lambda: opened.append(root.fork(path)))
             if self._storage_path is None:
-                opened[0].close()
+                self._close_connection(opened[0])
             else:
                 self._guild_storages[guild] = opened[0]
             if cancelled:
@@ -2258,12 +2263,19 @@ class EpiphyteClient(discord.Client):
         and a plant's own state was already durably stored before this ever
         runs.
         """
-        if self._storage is not None:
-            async with self._db_lock:
+        async with self._db_lock:
+            shared = self._storage
+            if shared is None or self._shut_down:
+                return
+
+            def reclaim() -> None:
                 try:
-                    await asyncio.to_thread(self._storage.vacuum)
+                    shared.vacuum()
                 except sqlite3.OperationalError:
-                    _log.exception("VACUUM skipped after reseed; will retry on the next one.")
+                    _log.exception("VACUUM skipped after reseed. Will retry on the next one.")
+
+            if await _finish_write(reclaim):
+                raise asyncio.CancelledError
 
     def _accepted(
         self,
