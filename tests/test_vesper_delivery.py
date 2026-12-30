@@ -141,8 +141,9 @@ def test_commit_one_edit_and_an_independent_current_still(tmp_path, monkeypatch,
             actual = bot._animate
             captured = []
 
-            def observe(reading, edge):
+            def observe(reading, edge, check):
                 assert edge == kind
+                assert check == client._openings[1].guard.checkpoint
                 assert threading.get_ident() != on_loop
                 assert not any(
                     lock.locked()
@@ -155,7 +156,7 @@ def test_commit_one_edit_and_an_independent_current_still(tmp_path, monkeypatch,
                 )
                 assert client._openings[1].moment.stage is vesper.Stage.RENDERING
                 captured.append(reading)
-                return actual(reading, edge)
+                return actual(reading, edge, check)
 
             async def submit(**kwargs):
                 assert client._openings[1].moment.stage is vesper.Stage.PUBLISHING

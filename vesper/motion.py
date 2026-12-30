@@ -8,6 +8,7 @@ their water images. The only operation at a new time is raster composition.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageFilter
@@ -75,14 +76,16 @@ def _distal(blade: Blade, at: Origin, vein: Image.Image) -> Image.Image:
 class Plate(composition.Plate):
     """Trace nectar alone, or split the green signal into wood, base and apex."""
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: str, check: Callable[[], None] = vesper.no_deadline) -> None:
         super().__init__((SIZE[0] * SAMPLE, SIZE[1] * SAMPLE))
+        self._check = check
         self.flower = kind == "flowering"
         self.signal = Image.new("L" if self.flower else "RGB", self.surface.size)
         self._started = False
 
     def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
         """Unselected organs, bare material and scars can all obstruct the view."""
+        self._check()
         super().deposit(patch, at, source)
         if self._started:
             box = (*at, at[0] + patch.width, at[1] + patch.height)
@@ -93,6 +96,7 @@ class Plate(composition.Plate):
         if source is None or self.flower != (role == "flower"):
             self.deposit(patch, at, source)
             return
+        self._check()
         super().deposit(patch, at, source)
         self._started = True
         if self.flower:
@@ -163,26 +167,38 @@ def _scatter(signal: Image.Image, frame: scene.Frame) -> tuple[Image.Image, Imag
 
 
 def prepare(
-    plant: Structure, moisture: float, voice: float, wind: bool, phase: int, kind: str
+    plant: Structure,
+    moisture: float,
+    voice: float,
+    wind: bool,
+    phase: int,
+    kind: str,
+    check: Callable[[], None] = vesper.no_deadline,
 ) -> Exposure | None:
     """Expose a frozen poststate. An empty or entirely hidden opening stays still."""
     check_phase(phase)
     if not vesper.visible(kind, plant, moisture):
         return None
     genome = genome_from_seed(plant.seed)
-    plate = Plate(kind)
+    check()
+    plate = Plate(kind, check)
     dye = render.bloom_dye(genome, moisture)
     placement = scene.expose(plate, plant, moisture, genome, voice, wind, dye)
+    check()
     signal = plate.signal.reduce(SAMPLE)
     if not signal.getbbox():
         return None
     subject = scene.focus(plate, placement)
     del plate
+    check()
     room = portrait.background(placement, plant.seed, phase)
-    return _responses(subject, room, signal, plant.seed)
+    check()
+    return _responses(subject, room, signal, plant.seed, check)
 
 
-def _responses(subject: scene.Subject, room: Image.Image, signal: Image.Image, seed: int) -> Exposure:
+def _responses(
+    subject: scene.Subject, room: Image.Image, signal: Image.Image, seed: int, check: Callable[[], None]
+) -> Exposure:
     mirror = water.mirror(subject, seed)
     # Placement and reflection commute only when their rectangles are
     # disjoint. At the waterline even one row can transmit a changed pool.
@@ -191,6 +207,7 @@ def _responses(subject: scene.Subject, room: Image.Image, signal: Image.Image, s
         subject.place(room)
 
     def show(diffuse: Image.Image) -> Image.Image:
+        check()
         back = room.copy()
         mirror.reflect(diffuse).paint(back)
         if overlap:
@@ -205,5 +222,6 @@ def _responses(subject: scene.Subject, room: Image.Image, signal: Image.Image, s
         lit = ImageChops.screen(subject.diffuse, extra)
         return ImageChops.subtract(show(lit), rest)
 
+    check()
     heart, fold, edge = _scatter(signal, subject.frame)
     return Exposure(rest, increment(heart), increment(fold), increment(edge))

@@ -17,6 +17,7 @@ from jadeweave import leaves
 VERSION = "vesper/animation/1"
 LIFETIME = 90.0  # seconds from the observed boundary, no later than commit
 DISPLAY = 20.0  # seconds from a positive edit response
+WORK_SECONDS = 3.0  # elapsed time from admission, including executor wait
 # Render admission only. Leave room for a large concurrent still and
 # bound the tip checks even on an unusually dense crown (see VESPER.md).
 MAX_NODES = 16_000
@@ -24,6 +25,10 @@ MAX_TIPS = 32
 # A single opening can repeat the synchronous root reading seven times.
 # Limit only these extra scans. Never truncate an ordinary reading.
 MAX_RECHECK_ROWS = 2_048
+
+
+def no_deadline() -> None:
+    """Keep offline optical work deterministic and independent of a clock."""
 
 
 def affordable(plant: structure.Structure) -> bool:

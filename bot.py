@@ -556,13 +556,17 @@ class _Opening(NamedTuple):
         )
 
 
-def _animate(reading: _Drawing, kind: str) -> _Opening | None:
+def _animate(reading: _Drawing, kind: str, check: Callable[[], None] = vesper.no_deadline) -> _Opening | None:
     """Make the complete replacement from one immutable reading on a render worker."""
     if reading.rings:
         return None
-    data = media.animate(reading.plant, reading.water, reading.voice, reading.wind, reading.phase, kind)
+    check()
+    data = media.animate(
+        reading.plant, reading.water, reading.voice, reading.wind, reading.phase, kind, check
+    )
     if not data:
         return None
+    check()
     static, embed, description = _describe(reading)
     embed.set_image(url=f"attachment://{media.FILENAME}")
     return _Opening(
@@ -2909,7 +2913,11 @@ class EpiphyteClient(discord.Client):
         if not moment.fresh(time.monotonic()):
             return False
         self._openings[guild] = _Window(
-            moment, previous.confirmed, flow.AnimationGuard((moment.start, moment.deadline), time.monotonic)
+            moment,
+            previous.confirmed,
+            flow.AnimationGuard(
+                (moment.start, moment.deadline), time.monotonic, work_seconds=vesper.WORK_SECONDS
+            ),
         )
         self._arm_return()
         return True
@@ -3014,7 +3022,9 @@ class EpiphyteClient(discord.Client):
         reading = self._still_current(window)
         if reading is None:
             return False
-        clip = await self._cache.try_animation(partial(_animate, reading, m.event.kind), guard=window.guard)
+        clip = await self._cache.try_animation(
+            partial(_animate, reading, m.event.kind, window.guard.checkpoint), guard=window.guard
+        )
         del reading
         if clip is None or not m.fresh(time.monotonic()):
             return False

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import struct
 import sys
 import threading
@@ -247,16 +248,46 @@ def paint(
     return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind, phase).getvalue()
 
 
+class _Withdrawn(Exception):
+    """A cooperative worker exit, not an encoder failure."""
+
+
 class AnimationGuard:
     """Withdraw work on the loop, including a job still waiting for a thread."""
 
     def __init__(
-        self, interval: tuple[float, float] | None = None, clock: Callable[[], float] = time.monotonic
+        self,
+        interval: tuple[float, float] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        work_seconds: float | None = None,
+        work_clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        if work_seconds is not None and (
+            type(work_seconds) not in (int, float) or not math.isfinite(work_seconds) or work_seconds <= 0
+        ):
+            raise ValueError("Invalid animation budget")
         self._interval = interval
         self._clock = clock
+        self._work_clock = work_clock
+        self._seconds = work_seconds
+        self._start: float | None = None
         self._blocked = threading.Event()
         self.notice: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    def admit(self) -> bool:
+        """Start the one-shot local budget before submitting to the executor."""
+        if self._start is not None or not self.allows_start():
+            return False
+        self._start = self._work_clock()
+        return True
+
+    def remaining(self) -> float | None:
+        """Include executor wait. A clock reversal cannot extend permission."""
+        if self._seconds is None or self._start is None:
+            return None
+        elapsed = self._work_clock() - self._start
+        return self._seconds - elapsed if 0 <= elapsed < self._seconds else 0.0
 
     def stop(self) -> None:
         """Withdraw permission and wake the waiter on the owning event loop."""
@@ -269,7 +300,12 @@ class AnimationGuard:
         # A thread can start before the loop gets to dispatch the expiry timer.
         # Read only the original interval, the clock and the thread-safe flag.
         current = self._interval is None or self._interval[0] <= self._clock() < self._interval[1]
-        return current and not self._blocked.is_set()
+        return current and not self._blocked.is_set() and self.remaining() != 0
+
+    def checkpoint(self) -> None:
+        """Between finite phases stop work if time or permission ran out."""
+        if not self.allows_start():
+            raise _Withdrawn
 
 
 class RenderCache:
@@ -379,7 +415,7 @@ class RenderCache:
         if not self.can_animate():
             return None
         gate = guard or AnimationGuard()
-        if not gate.allows_start():
+        if not gate.admit():
             return None
         # Both acquires complete synchronously on the owning loop. The other
         # renderer stays available, including after cancellation of the viewer.
@@ -389,7 +425,13 @@ class RenderCache:
         self.peak = max(self.peak, 1)
 
         def begin() -> _Result | None:
-            return fn() if gate.allows_start() else None
+            try:
+                gate.checkpoint()
+                result = fn()
+                gate.checkpoint()
+                return result
+            except _Withdrawn:
+                return None
 
         def release() -> None:
             self._animation = None
@@ -412,8 +454,13 @@ class RenderCache:
         try:
             # wait() never cancels its inputs. Supersession frees the delivery
             # worker immediately, even while the old CPU job winds down.
-            await asyncio.wait((job, gate.notice), return_when=asyncio.FIRST_COMPLETED)
-            return None if gate.notice.done() else job.result()
+            done, _ = await asyncio.wait(
+                (job, gate.notice), timeout=gate.remaining(), return_when=asyncio.FIRST_COMPLETED
+            )
+            if job not in done or gate.notice.done() or not gate.allows_start():
+                gate.stop()
+                return None
+            return job.result()
         except asyncio.CancelledError:
             gate.stop()
             raise
