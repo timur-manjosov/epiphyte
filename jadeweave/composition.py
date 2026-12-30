@@ -108,6 +108,9 @@ class Canvas:
 
     def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
         """Use exactly the same material alpha for both visibility decisions."""
+        self._blend(patch, at, source)
+
+    def _blend(self, patch: Image.Image, at: Origin, source: Image.Image | None) -> None:
         self.surface.paste(patch, at, patch)
         if source is None:
             x, y = at
@@ -143,6 +146,13 @@ class Transfer:
         return ImageChops.add(lit, ImageChops.multiply(room, ImageChops.invert(extinction)))
 
 
+# Splitting a small patch costs more than three uninterrupted blends.
+# Above this area use disjoint horizontal strips, especially for the
+# long diagonals of wood. All distances are in working pixels.
+_SPLIT_AREA = 18_000
+_BAND = 52
+
+
 class Plate(Canvas):
     """Isolate a single exposure into premultiplied material, light and coverage."""
 
@@ -150,9 +160,25 @@ class Plate(Canvas):
         super().__init__(Image.new("RGB", size))
         self.coverage = Image.new("L", size)
 
-    def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
-        """Apply the patch alpha once to each of the three independent planes."""
-        super().deposit(patch, at, source)
+    def _blend(self, patch: Image.Image, at: Origin, source: Image.Image | None) -> None:
+        # Observers still see one whole organ and its unassociated light.
+        # Only the pointwise operations below can skip transparent samples.
+        w, h = patch.size
+        if w * h < _SPLIT_AREA or min(w, h) <= 66:
+            self._planes(patch, at, source)
+            return
+        alpha = patch.getchannel("A")
+        for row in range(0, h, _BAND):
+            box = alpha.crop((0, row, w, min(h, row + _BAND))).getbbox()
+            if box:
+                x, y, u, v = box
+                strip = x, y + row, u, v + row
+                at_strip = at[0] + x, at[1] + y + row
+                light = source.crop(strip) if source is not None else None
+                self._planes(patch.crop(strip), at_strip, light)
+
+    def _planes(self, patch: Image.Image, at: Origin, source: Image.Image | None) -> None:
+        super()._blend(patch, at, source)
         x, y = at
         self.coverage.paste(255, (x, y, x + patch.width, y + patch.height), patch)
 
