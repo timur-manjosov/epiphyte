@@ -100,6 +100,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Literal, NamedTuple, TypeVar
@@ -271,7 +272,8 @@ PLANT_COMMAND_COOLDOWN_SECONDS = 5.0
 #   <= 5.5 s  the gateway task has returned, or is cancelled (its own deadline
 #             has passed by then, so it is not waited for)
 #   <= 6.0 s  the process has exited, even if a worker thread (a render) is still
-#             busy: see main(). The database is closed by then, so no write is cut.
+#             busy. If a database owner has stalled instead, exit 1. SQLite
+#             recovers from the last commit on the next open.
 #
 # No other call on the shutdown path blocks the loop on a lock: closing a guild
 # connection never checkpoints (the shared connection is still open), and closing
@@ -945,20 +947,25 @@ class PlantSnapshotView(discord.ui.View):
         await interaction.response.edit_message(embed=self.embed, view=self)
 
 
+def _submit(work: Callable[[], _Reading]) -> asyncio.Future[_Reading]:
+    """Keep actual completion out of the all-tasks cancellation sweep."""
+    return asyncio.get_running_loop().run_in_executor(None, copy_context().run, work)
+
+
 async def _finish_write(write: Callable[[], None]) -> bool:
     """Hold the caller's lock through a worker commit, even if its waiter is cancelled.
 
     Return pending cancellation so the caller can publish the successful
     commit and then propagate cancellation. A failed write always raises.
     """
-    task = asyncio.create_task(asyncio.to_thread(write))
+    job = _submit(write)
     cancelled = False
-    while not task.done():
+    while not job.done():
         try:
-            await asyncio.shield(task)
+            await asyncio.shield(job)
         except asyncio.CancelledError:
             cancelled = True
-    task.result()
+    job.result()
     return cancelled
 
 
@@ -1120,6 +1127,7 @@ class EpiphyteClient(discord.Client):
         #: Set by :func:`_serve` when something other than the expected fallout
         #: of closing the session was raised after the shutdown signal.
         self._error_after_signal = False
+        self._teardown_timed_out = False
 
     async def setup_hook(self) -> None:
         """Open the database, load states, sync commands, and start the tick.
@@ -1279,6 +1287,8 @@ class EpiphyteClient(discord.Client):
             return "the final WAL checkpoint failed"
         if self._error_after_signal:
             return "an unexpected error was raised after the shutdown signal"
+        if self._teardown_timed_out:
+            return "the event loop did not finish shutting down"
         return None
 
     def shutdown_time_left(self, deadline: float) -> float:
@@ -1355,7 +1365,13 @@ class EpiphyteClient(discord.Client):
 
     def _database_is_closed(self) -> bool:
         """Whether every connection is closed, each without error."""
-        return self._storage is None and not self._guild_storages and not self._close_failed
+        # A startup worker can own an unpublished connection.
+        return (
+            self._storage is None
+            and not self._db_lock.locked()
+            and not self._guild_storages
+            and not self._close_failed
+        )
 
     def _close_connection(self, connection: storage.Storage) -> None:
         """Close one connection; log and remember it if SQLite refuses.
@@ -2707,15 +2723,19 @@ class EpiphyteClient(discord.Client):
     async def _read_portrait(self, read: Callable[[], _Reading]) -> _Reading:
         """Bound private reads until the worker finishes, even if the viewer leaves."""
         await self._descriptions.acquire()
-        task = asyncio.create_task(asyncio.to_thread(read))
+        try:
+            job = _submit(read)
+        except BaseException:
+            self._descriptions.release()
+            raise
 
-        def finished(worker: asyncio.Task[_Reading]) -> None:
+        def finished(worker: asyncio.Future[_Reading]) -> None:
             self._descriptions.release()
             if not worker.cancelled():
                 worker.exception()  # A cancelled viewer no longer awaits the result.
 
-        task.add_done_callback(finished)
-        return await asyncio.shield(task)
+        job.add_done_callback(finished)
+        return await asyncio.shield(job)
 
     def _drawing(self, state: storage.GuildState, now: float) -> _Drawing:
         """Take one synchronous reading after defer or public reconciliation."""
@@ -3771,10 +3791,17 @@ async def _serve(token: str) -> None:
         await client.close()
         # A closed client's connect loop returns by itself; never let a stuck
         # one hold the process past Docker's grace period.
-        try:
-            await asyncio.wait_for(serving, client.shutdown_time_left(SHUTDOWN_GATEWAY_SECONDS))
-        except TimeoutError:
+        # wait_for also waits for cancellation to finish. A setup_hook
+        # owning a database write may still be waiting on a real thread.
+        returned, _ = await asyncio.wait(
+            {serving}, timeout=client.shutdown_time_left(SHUTDOWN_GATEWAY_SECONDS)
+        )
+        if not returned:
+            serving.cancel()
             _log.warning("Gateway task did not stop after close; cancelled it.")
+            return
+        try:
+            await serving
         except Exception as error:  # noqa: BLE001 — classified, logged and turned into exit 1
             # A signal during startup (login, setup_hook's command sync) closes
             # the HTTP session under a call still in flight, which then fails.
@@ -3789,6 +3816,14 @@ async def _serve(token: str) -> None:
     finally:
         stopping.cancel()
         await client.close()  # no-op after the first call
+
+
+async def _finish_loop(pending: list[asyncio.Task]) -> None:
+    """Drain cancelled owners and generators while the shutdown budget allows."""
+    if pending:
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        _log_teardown_failures(pending, results)
+    await asyncio.get_running_loop().shutdown_asyncgens()
 
 
 def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
@@ -3810,10 +3845,14 @@ def _run_event_loop(token: str, executor: ThreadPoolExecutor) -> None:
             pending = list(asyncio.all_tasks(loop))
             for task in pending:
                 task.cancel()
-            if pending:
-                results = loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-                _log_teardown_failures(pending, results)
-            loop.run_until_complete(loop.shutdown_asyncgens())
+            drain = loop.create_task(_finish_loop(pending))
+            remaining = client.shutdown_time_left(SHUTDOWN_BUDGET_SECONDS)
+            done, _ = loop.run_until_complete(asyncio.wait({drain}, timeout=remaining))
+            if done:
+                drain.result()
+            else:
+                client._teardown_timed_out = True
+                _log.error("Shutdown budget exhausted while draining background work.")
         finally:
             if client._shutdown_started is not None:
                 _ignore_further_signals(loop)
