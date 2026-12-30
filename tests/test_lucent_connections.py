@@ -130,3 +130,71 @@ def test_cancelled_reclamation_holds_the_shared_handle_until_vacuum_ends(tmp_pat
         assert not client._db_lock.locked() and client.shutdown_failure() is None
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("stage", ["wal", "schema"])
+def test_failed_storage_construction_closes_its_actual_handle(tmp_path, monkeypatch, stage):
+    """The constructor can fail before the caller can enter a closing context."""
+    seen = []
+    connect = sqlite3.connect
+
+    class Interrupted(sqlite3.Connection):
+        def execute(self, query, *args):
+            if (stage == "wal" and query.startswith("PRAGMA journal")) or (
+                stage == "schema" and "CREATE TABLE IF NOT EXISTS plant_state" in query
+            ):
+                seen.append(self)
+                raise sqlite3.OperationalError("startup interrupted")
+            return super().execute(query, *args)
+
+    def interrupted(*args, **kwargs):
+        return connect(*args, **kwargs, factory=Interrupted)
+
+    path = str(tmp_path / "cold.db")
+    with monkeypatch.context() as mock:
+        mock.setattr(storage.sqlite3, "connect", interrupted)
+        with pytest.raises(sqlite3.OperationalError, match="startup interrupted"):
+            storage.Storage(path)
+    assert len(seen) == 1
+    try:
+        with pytest.raises(sqlite3.ProgrammingError):
+            seen[0].execute("SELECT 1")
+    finally:
+        seen[0].close()
+    with closing(storage.Storage(path)) as reopened:
+        assert reopened.load_all() == {}
+
+
+@pytest.mark.parametrize("stage", ["receipts", "contributions", "load_all_yearly_rings"])
+def test_startup_publishes_neither_half_a_life_nor_a_handle_if_a_late_read_fails(
+    tmp_path, monkeypatch, stage
+):
+    import bot
+
+    path = _commissioned("current_01ac108.sql", tmp_path)
+    seen = []
+    client = bot.EpiphyteClient()
+
+    def failure(store):
+        seen.append(store._connection)
+        raise sqlite3.OperationalError("cannot read the final table")
+
+    with monkeypatch.context() as mock:
+        mock.setattr(storage.Storage, stage, failure)
+        with pytest.raises(sqlite3.OperationalError, match="cannot read"):
+            client._open_storage(path)
+    assert len(seen) == 1
+    try:
+        if client._key is not None:
+            pytest.fail("A failed read published the activation")
+        assert client._storage is None and client._storage_path is None
+        assert not client._states and not client._yearly and not client._receipts
+        assert not client._windows and not client._reaction_windows and not client._voice_windows
+        with pytest.raises(sqlite3.ProgrammingError):
+            seen[0].execute("SELECT 1")
+    finally:
+        seen[0].close()
+    client._open_storage(path)
+    assert client.state(1001)
+    asyncio.run(client.close())
+    assert client.shutdown_failure() is None

@@ -241,18 +241,24 @@ class Storage:
     """Thin wrapper around a SQLite connection holding the guild states."""
 
     def __init__(self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False) -> None:
-        # bot.py dispatches every write through asyncio.to_thread, off the event
-        # loop's own thread, serialized by its own lock — check_same_thread=False
-        # lets that worker thread touch the connection at all.
+        # The bot serializes each connection with its own lock, dispatching
+        # writes off the event loop to a worker that may vary between calls.
         self._blocked: set[int] = set()
         self._verified: dict[int, body_json.Record] = {}
         self.key: bytes | None = None
         self._connection = sqlite3.connect(
             backup.read_only_uri(path) if readonly else path, uri=readonly, check_same_thread=False
         )
-        self._connection.row_factory = sqlite3.Row
-        if readonly:
-            return
+        try:
+            self._connection.row_factory = sqlite3.Row
+            if not readonly:
+                self._prepare()
+        except BaseException:
+            # The caller does not have a Storage to close yet.
+            self._connection.close()
+            raise
+
+    def _prepare(self) -> None:
         # WAL: readers and a writer no longer block each other, and an ordinary
         # commit appends to the log instead of always syncing the whole file —
         # the standard choice for a long-running process with frequent writes.

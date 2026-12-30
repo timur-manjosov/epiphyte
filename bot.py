@@ -1201,28 +1201,42 @@ class EpiphyteClient(discord.Client):
         store = storage.Storage(path)
         try:
             states, quarantined = store.start(key)
-            self._key = key
-            self._receipts = store.receipts()
+            receipts = store.receipts()
+            windows: dict[str, dict[tuple[int, Person], WateringWindow]] = {
+                "water": {},
+                "reaction": {},
+                "voice": {},
+            }
             for guild, domain, person, start, count in store.contributions():
-                self._accounts(domain)[0][guild, person] = WateringWindow(start, count)
+                windows[domain][guild, person] = WateringWindow(start, count)
+            authors = store.load_all_author_presence()
+            days = store.load_all_daily_activity()
+            reactions = store.load_all_reactor_presence()
+            threads = store.load_all_thread_activity()
+            voices = store.load_all_voice_presence()
+            yearly = store.load_all_yearly_rings()
         except BaseException:
             store.close()
             raise
-        self._storage_path = path
-        self._storage = store
+        # Publish only once every required read has succeeded. setup_hook
+        # holds the shared database lock until this worker returns.
+        self._key = key
+        self._receipts = receipts
+        self._windows = windows["water"]
+        self._reaction_windows = windows["reaction"]
+        self._voice_windows = windows["voice"]
+        self._author_presence, self._daily_activity = authors, days
+        self._reactor_presence, self._thread_activity = reactions, threads
+        self._voice_presence, self._yearly = voices, yearly
         self._states, self._quarantined = states, quarantined
+        self._storage = store
+        self._storage_path = path
         for guild_id, failure in self._quarantined.items():
             _log.error(
                 "Stored plant for guild %s could not be loaded (%s); quarantined, row left untouched.",
                 guild_id,
                 failure,
             )
-        self._author_presence = self._storage.load_all_author_presence()
-        self._daily_activity = self._storage.load_all_daily_activity()
-        self._reactor_presence = self._storage.load_all_reactor_presence()
-        self._thread_activity = self._storage.load_all_thread_activity()
-        self._voice_presence = self._storage.load_all_voice_presence()
-        self._yearly = self._storage.load_all_yearly_rings()
 
     async def close(self) -> None:
         """Shut down cleanly, closing the database before the Discord connection.
