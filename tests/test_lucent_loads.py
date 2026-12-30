@@ -50,22 +50,26 @@ def test_complete_work_through_the_last_local_answer(scenario, misses, private):
 
 
 def test_a_late_job_owns_its_slot_and_counts_as_a_withdrawal(monkeypatch):
-    import time
-
     import vesper
 
+    now = 0.0
+    gate = flow.AnimationGuard
+    checkpoints = []
+
     def late(reading, kind, check):
-        time.sleep(0.25)
+        nonlocal now
+        checkpoints.append(now)
+        now = vesper.WORK_SECONDS
         check()
         raise AssertionError("A late render continued")
 
-    monkeypatch.setattr(vesper, "WORK_SECONDS", 0.1)
+    monkeypatch.setattr(flow, "AnimationGuard", lambda **kw: gate(**kw, work_clock=lambda: now))
     monkeypatch.setattr(bot, "_animate", late)
     motion = (_small(), bot._Drawing(_small(), 0.7, 0.0, (), False, 0), "first_growth")
     result = asyncio.run(loads.run(loads.CASES["opening"], motion[0], 0.7, True, motion[1:]))
     assert result["answers"] == 8 and result["misses"] == 1
     assert result["animation"]["result"] == "withdrawn"
-    assert result["animation"]["worker_ms"] >= 250
+    assert checkpoints == [0] and result["animation"]["worker_ms"] > 0
     assert result["wall_ms"] >= result["animation"]["worker_ms"]
 
 
