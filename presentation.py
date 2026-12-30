@@ -386,7 +386,7 @@ def _age_days(step_count: int, seconds_per_step: float) -> int:
     return int(step_count * seconds_per_step // _DAY_SECONDS)
 
 
-def duration(count: int, unit: Literal["second", "hour", "day", "year"]) -> str:
+def duration(count: int, unit: Literal["second", "hour", "day", "year", "observed step"]) -> str:
     """Inflect whole units consistently across both panels and the help pages."""
     return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
 

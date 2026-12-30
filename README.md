@@ -270,14 +270,12 @@ the gold at the edge do not count as years. Many thin bands can merge
 to the eye. The written count still includes them all. A successor starts
 its own record.
 
-**A little wind.** While somebody in the server is typing, the crown leans a few
-pixels — a minute and a half after the last keystroke it stands still again. It
-is the smallest thing in the project and deliberately the least significant: it
-measures nothing, stores nothing, and is gone from memory on restart. Two people
-typing stir exactly as much air as one. Nothing is redrawn for it either — it
-only appears in a picture that was already being drawn, so it is something you
-catch rather than something you are shown. It is weather over the plant, not
-part of it.
+**A little wind.** For a minute and a half after the last eligible typing
+signal from Discord, the crown can lean a few pixels. The bot remembers
+only the time of that signal in the server. A disconnect or restart
+clears it. Two people typing stir exactly as much air as one. The wind
+triggers no redraw of its own. You can catch it in a portrait that was
+due anyway.
 
 ## Quickstart
 

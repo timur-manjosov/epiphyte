@@ -713,6 +713,8 @@ def build_help_pages() -> list[discord.Embed]:
     tick_phrase = "once an hour" if tick_hours == 1 else f"once every {tick_hours} hours"
     wither_days = round(3 * moisture.DEFAULT_HALF_LIFE_SECONDS / (24 * 60 * 60))
     wither_phrase = presentation.duration(wither_days, "day")
+    display = presentation.duration(RING_DISPLAY_TICKS, "observed step")
+    recorded = presentation.duration(structure.RING_MIN_TICKS, "observed step")
     window_hours = round(moisture.WATERING_WINDOW_SECONDS / 3600)
     window_phrase = "a day" if window_hours == 24 else presentation.duration(window_hours, "hour")
     wind_seconds = round(structure.WIND_LINGER_SECONDS)
@@ -725,14 +727,14 @@ def build_help_pages() -> list[discord.Embed]:
         description=(
             "One server. One plant. One measure of how alive the place is, "
             "accumulating for as long as the server lasts.\n\n"
-            "Messages from people in channels I can observe water it. Silence dries it out — "
-            f"about {wither_phrase} of real quiet takes it from thriving down to "
-            f"withered. It grows on its own roughly {tick_phrase}, but only while it "
+            "The plant takes in water when I see people post messages. "
+            f"From full moisture, about {wither_phrase} of real quiet can leave it "
+            "withered. Only observed time counts. Its clock pauses when I lose sight of "
+            f"the server. It grows on its own roughly {tick_phrase}, but only while it "
             "has the moisture to afford the step, so a large plant is the record of "
             "weeks of genuine life rather than of one loud evening.\n\n"
-            "What has grown, stays grown. The plant is not a readout of this "
-            "afternoon; it is the shape its whole history has left behind, and no "
-            "two servers end up with the same one.\n\n"
+            "Each new branch keeps its place. Even a dead branch leaves a scar, "
+            "so a picture taken this afternoon can still show last month's weather.\n\n"
             "None of it is a score. There is no leaderboard, nothing to configure, "
             "and nothing that rewards trying to work at it. The plant is simply "
             "honest, which is occasionally uncomfortable and entirely the point."
@@ -743,13 +745,12 @@ def build_help_pages() -> list[discord.Embed]:
     signals = discord.Embed(
         title="What It Reads",
         description=(
-            "The plant is not a moisture gauge with leaves on it. Six readings of "
-            "this server's life shape six different parts of its body, and not one "
-            "of them can be manufactured by a single person working at it alone.\n\n"
+            "One message can bring a little water. Six readings taken over time "
+            "shape the plant.\n\n"
             "**Messages** water it, with steeply diminishing returns per person: "
             f"within {window_phrase}, each further message from the same person is "
-            "worth half of the one before it. Ten people saying one thing each is "
-            "worth far more than one person saying ten.\n"
+            "worth half of the one before it. One message each from ten people "
+            "brings more water than ten messages from one person.\n"
             "**How many different people** speak decides how broadly the crown "
             "branches. A room with one voice in it grows narrow.\n"
             "**How evenly** activity falls across the weeks decides how symmetrical "
@@ -807,15 +808,15 @@ def build_help_pages() -> list[discord.Embed]:
             "enough takes all of it, and a successor germinates in its place carrying "
             "a mutated version of the same genome — recognisably related, and not the "
             "same individual.\n\n"
-            "At the start of a new year, the first 24 observed steps can show "
-            "a cross-section of its trunk instead of itself: one ring per completed "
-            "year, read from the middle outward. Wide and dark where the server was "
-            "alive, thin and pale where it was quiet, grey where a drought cost it "
-            "wood. It comes around by itself, like everything else here.\n\n"
-            "And when somebody is typing right now, the air moves a little — for "
-            f"{wind_phrase} after the last keystroke, and then it stands still again. "
-            "That one means nothing at all: it is weather rather than a measurement, "
-            "stored nowhere and gone on the next restart."
+            f"For up to {display} at the turn of a UTC year, "
+            "the picture can show a section through the trunk. Read it from the "
+            "centre out. Each ring represents an earlier year with at least "
+            f"{recorded}. Higher average moisture "
+            "gives a year a wider share of the wood and a darker shade. Silver marks "
+            "a year when the plant lost wood to drought.\n\n"
+            "A portrait can catch a hint of wind for "
+            f"{wind_phrase} after the last typing signal I receive. "
+            "I keep just the time of that signal in memory. A disconnect clears it."
         ),
         color=HELP_EMBED_COLOR,
     )
@@ -823,10 +824,10 @@ def build_help_pages() -> list[discord.Embed]:
     persistence = discord.Embed(
         title="Persistence & Permanence",
         description=(
-            "A server's plant lasts as long as the server does. Removing the bot and "
-            "inviting it back later resets **nothing**: the state does not live in "
-            "the bot's membership, so the plant picks up exactly where it left off — "
-            "with its biological clock paused while I was away.\n\n"
+            "Removing the bot leaves the saved plant in place. If you invite me back, "
+            "its biological clock resumes from the last recorded observation. "
+            "While I am away, recent activity records still expire. A partial interval "
+            "of shared voice time can be lost.\n\n"
             "There is deliberately no delete command and no reset command. Adding one "
             "would turn kicking and re-adding the bot into a way to erase a bad "
             "month, and a record you can erase is not a record.\n\n"

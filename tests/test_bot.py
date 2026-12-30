@@ -1276,8 +1276,9 @@ def test_help_states_how_long_the_wind_actually_lingers() -> None:
     assert structure.WIND_LINGER_SECONDS == 90, (
         "the wind linger changed; /help still calls it a minute and a half"
     )
-    assert "for a minute and a half after the last keystroke" in _help_text()
+    assert "for a minute and a half after the last typing signal I receive" in _help_text()
     assert structure.wind_is_stirring(seconds_since_typing=89) is True
+    assert structure.wind_is_stirring(seconds_since_typing=90) is True
     assert structure.wind_is_stirring(seconds_since_typing=91) is False
 
 
