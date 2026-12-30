@@ -842,7 +842,7 @@ def annual_alt(rings: tuple[structure.Ring, ...]) -> str:
         marks += " The other ring is jade." if count - scars == 1 else " The other rings are jade."
     marks += " Higher average vitality gives a wider ring and a darker shade of its colour."
     if count > 40:
-        marks += "Very narrow bands may blend together."
+        marks += " Very narrow bands may blend together."
     return f"{opening} {bands} {marks}"
 
 

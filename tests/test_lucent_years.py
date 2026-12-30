@@ -76,6 +76,16 @@ def test_no_annual_text_describes_an_empty_record():
         presentation.annual_alt(())
 
 
+def test_long_section_warning_is_a_separate_sentence():
+    rings = tuple(s.Ring(i, 0.4, i % 2 == 0) for i in range(1, 9999))
+    for count in (40, 41, len(rings)):
+        text = presentation.annual_alt(rings[:count])
+        assert text.endswith(".") and len(text) <= presentation.ALT_TEXT_LIMIT
+        sentences = text[:-1].split(". ")
+        assert all("." not in sentence for sentence in sentences)
+        assert ("Very narrow bands may blend together" in sentences) is (count > 40)
+
+
 def test_the_scar_field_never_overruns_even_for_centuries_of_nonconsecutive_years():
     p = s.grow(s.germinate(42), s.genome_from_seed(42), 1.0, 25)
     rings = tuple(s.Ring(i, 0.4, i % 2 == 0) for i in range(1, 9999))
