@@ -1893,6 +1893,9 @@ class EpiphyteClient(discord.Client):
         if guild not in self._states:
             return
         epoch = self._epochs.get(guild)
+        # Sample both coordinates at receipt. A local queue can outlast
+        # the skew tolerance even when the system clocks agree perfectly.
+        boundary = observation.Boundary(now, time.monotonic())
         async with self._serial(guild):
             if (
                 self._shut_down
@@ -1900,7 +1903,6 @@ class EpiphyteClient(discord.Client):
                 or (self._key and guild not in self._boundaries)
             ):
                 return
-            boundary = observation.Boundary(now, time.monotonic())
             target = await self._project(guild, boundary, receiving=True)
             if self._key and (target is None or self._epochs.get(guild) is not epoch):
                 return
@@ -2526,8 +2528,7 @@ class EpiphyteClient(discord.Client):
                 return None
         return target
 
-    async def _checkpoint_observation(self, guild: int, now: float) -> bool:
-        end = observation.Boundary(now, time.monotonic())
+    async def _checkpoint_observation(self, guild: int, end: observation.Boundary) -> bool:
         target = await self._project(guild, end)
         if target is None:
             return False
@@ -2550,6 +2551,7 @@ class EpiphyteClient(discord.Client):
             await self._step(guild_id, now, None)
             return
         epoch = self._epochs.get(guild_id)
+        end = observation.Boundary(now, time.monotonic())
         async with self._serial(guild_id):
             if self._shut_down:
                 return
@@ -2558,7 +2560,7 @@ class EpiphyteClient(discord.Client):
             # captured before queueing, cannot anchor a resumed session.
             if self._epochs.get(guild_id) is not epoch:
                 return
-            if await self._checkpoint_observation(guild_id, now):
+            if await self._checkpoint_observation(guild_id, end):
                 for channel in list(self._voice_sessions.get(guild_id, {})):
                     await self._settle_voice_channel(guild_id, channel, now)
 
@@ -2692,12 +2694,15 @@ class EpiphyteClient(discord.Client):
         if was == channel:
             return
         epoch = self._epochs.get(guild)
+        # Leaving an audible room stops earning shared seconds at receipt,
+        # even if a writer ahead of this event is still committing.
+        now = time.time()
+        boundary = observation.Boundary(now, time.monotonic()) if self._key else None
         async with self._serial(guild):
             if self._epochs.get(guild) is not epoch or self._shut_down:
                 return
-            now = time.time()
             try:
-                if self._key and not await self._checkpoint_observation(guild, now):
+                if boundary is not None and not await self._checkpoint_observation(guild, boundary):
                     return
             except BaseException:
                 self._voice_sessions.pop(guild, None)
