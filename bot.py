@@ -2549,10 +2549,15 @@ class EpiphyteClient(discord.Client):
         if self._states[guild_id].clock is None:
             await self._step(guild_id, now, None)
             return
+        epoch = self._epochs.get(guild_id)
         async with self._serial(guild_id):
             if self._shut_down:
                 return
             await self._expire(guild_id, now)
+            # UTC retention can run while offline. The pulse's wall time,
+            # captured before queueing, cannot anchor a resumed session.
+            if self._epochs.get(guild_id) is not epoch:
+                return
             if await self._checkpoint_observation(guild_id, now):
                 for channel in list(self._voice_sessions.get(guild_id, {})):
                     await self._settle_voice_channel(guild_id, channel, now)
