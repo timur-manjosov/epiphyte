@@ -142,10 +142,11 @@ def scenario(tag: str) -> Case:
 
 
 def reset() -> None:
-    """Empty the current sky and both constant material tables, separate from RenderCache."""
+    """Empty all derived tables and sampling schedules, separate from RenderCache."""
     atmosphere._sky.cache_clear()
     material._sky.cache_clear()
     foliage._relief.cache_clear()
+    foliage._rows.cache_clear()
 
 
 def rss(pid: int) -> int:
