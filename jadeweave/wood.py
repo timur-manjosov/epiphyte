@@ -6,7 +6,7 @@ import math
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from jadeweave.anatomy import Arm, Layer, Section, radius, sections
+from jadeweave.anatomy import STRAIGHT, Arm, Layer, Section, radius, sections
 from jadeweave.composition import Canvas, Ink, radiance
 from jadeweave.material import SAMPLE, mix, pigment, ramp, tint
 from structure import NodeState
@@ -243,6 +243,40 @@ def _paint(
     image.organ("wood", patch, (left, top), source)
 
 
+def _samples(arm: Arm) -> Arm:
+    """Keep the original run intact. Pair only unresolved straight chords for ink."""
+    ids, layer = arm.ids, arm.layer
+    if len(ids) < 5:
+        return arm
+    x, y = layer.x, layer.y
+    protect = layer.body.protected
+    # Never skip two consecutive samples or shift parity when one chord
+    # changes. Retain the first and last edges and neighbours of all
+    # junctions, material boundaries and the epiphyte attachment.
+    kept: list[int] = []
+    start = 0
+    for j in range(2, len(ids) - 2, 2):
+        a, b, c = ids[j - 1], ids[j], ids[j + 1]
+        if protect[a] or protect[b] or protect[c]:
+            continue
+        dx, dy = x[c] - x[a], y[c] - y[a]
+        length2 = dx * dx + dy * dy
+        if not length2 or math.hypot(dx, dy) >= STRAIGHT:
+            continue
+        # b must land in the middle half, less than 1/32 projected
+        # pixel from ac. Neither old chord nor ac can become a cubic.
+        u, v = x[b] - x[a], y[b] - y[a]
+        along = u * dx + v * dy
+        area = u * dy - v * dx
+        if length2 * 0.25 < along < length2 * 0.75 and area * area < length2 / 1024:
+            kept.extend(ids[start:j])
+            start = j + 1
+    if not start:
+        return arm
+    kept.extend(ids[start:])
+    return Arm(layer, tuple(kept), arm.depth, arm.dead)
+
+
 def paint_arm(
     image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink, *, medium: Profile = _BARK
 ) -> None:
@@ -260,7 +294,7 @@ def paint_arm(
     lateral = first.order != nodes[arm.ids[1]].order
     _paint(
         image,
-        sections(arm),
+        sections(arm if medium is _BARK else _samples(arm)),
         light,
         phase,
         _SILVER if arm.dead else dye,
