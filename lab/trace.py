@@ -29,6 +29,7 @@ class Phase(IntEnum):
     SNAPSHOT = auto()
     KEY = auto()
     LITERATURE = auto()
+    INSTRUMENT = auto()
     ALT = auto()
     MEDIA = auto()
     REPLY = auto()
@@ -116,6 +117,11 @@ class Timeline:
         self._size = self.dropped = 0
         self._start = time.perf_counter_ns()
         self._cpu = time.process_time_ns()
+
+    @property
+    def ordinal(self) -> int:
+        """Current synthetic operation, including at the point of submission."""
+        return self._group.get()
 
     @contextmanager
     def bind(self, ordinal: int) -> Iterator[None]:
