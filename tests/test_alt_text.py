@@ -77,7 +77,8 @@ def test_the_cross_section_is_described_with_its_ring_count() -> None:
     rings = (structure.Ring(2025, 0.7, False), structure.Ring(2026, 0.2, True))
     text = presentation.alt_text(_grown(10), 0.5, rings)
     assert text.startswith("A cross-section")
-    assert "2 growth rings" in text and "one of them grey from drought" in text
+    assert "2 growth rings" in text and "One silver ring marks wood lost to drought." in text
+    assert "The other ring is jade." in text
 
 
 def test_the_living_message_attaches_the_alt_text(monkeypatch) -> None:

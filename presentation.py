@@ -503,15 +503,13 @@ def _rings_field(rings: tuple[structure.Ring, ...]) -> Field:
 
 
 def _scar_rings_field(rings: tuple[structure.Ring, ...]) -> Field:
-    """Which of those years cost the plant wood — named, since a ring has a date.
-
-    The one instrument in this module that says something the picture cannot: a
-    grey band is legible as *a* bad year, but not as *which*. Reads the same
-    ``scarred`` flag :func:`structure.rings` sets from the Phase 7 dieback, so
-    this can never disagree with the picture beside it.
-    """
+    """Name recorded years with wood loss, respecting the 1,024-character field limit."""
     scarred = [ring.year for ring in rings if ring.scarred]
-    return Field("Scar rings", " · ".join(str(year) for year in scarred) if scarred else "none")
+    dates = " · ".join(map(str, scarred))
+    if len(dates) > 1024:
+        # No range implying continuous loss across a gap in the observations.
+        dates = f"{len(scarred)} years · first {scarred[0]} · latest {scarred[-1]}"
+    return Field("Scar rings", dates or "none")
 
 
 def _fields(
@@ -619,7 +617,7 @@ def compose(
     and that exception is deliberate rather than overlooked. The cross-section is
     not the plant's face but a reading of its record, and the record is unreadable
     without it: the plant is forbidden from naming its own years out loud (see the
-    persona bible), so a grey band is legible as *a* bad year and never as *which*.
+    persona bible), so a silver band signals wood loss without giving its date.
     The moisture riding along at the end of that row is Phase 19's own decision,
     made for the same reason it is being kept — the retrospective outranks the
     weather for one day a year, and the moisture reading is what stops that from
@@ -819,6 +817,35 @@ _ALT_CONDITION: dict[voice.Mood, str] = {
 }
 
 
+def annual_alt(rings: tuple[structure.Ring, ...]) -> str:
+    """Describe a non-empty historical record, allowing gaps in the calendar."""
+    if not rings:
+        raise ValueError("A cross-section needs at least one recorded year")
+    count = len(rings)
+    scars = sum(ring.scarred for ring in rings)
+    opening = "A cross-section of the trunk with a bright centre and a gold rim."
+    if count == 1:
+        band = (
+            "One silver growth ring marks a recorded year of wood loss to drought."
+            if scars
+            else "One jade growth ring represents a recorded year."
+        )
+        return f"{opening} {band} A darker shade indicates higher average vitality."
+    bands = f"Its {count} growth rings represent recorded years, the oldest nearest the centre."
+    if not scars:
+        marks = "All the rings are jade."
+    elif scars == 1:
+        marks = "One silver ring marks wood lost to drought."
+    else:
+        marks = f"{scars} silver rings mark years of wood loss to drought."
+    if 0 < scars < count:
+        marks += " The other ring is jade." if count - scars == 1 else " The other rings are jade."
+    marks += " Higher average vitality gives a wider ring and a darker shade of its colour."
+    if count > 40:
+        marks += "Very narrow bands may blend together."
+    return f"{opening} {bands} {marks}"
+
+
 def alt_text(
     plant: structure.Structure,
     moisture_value: float,
@@ -843,12 +870,7 @@ def alt_text(
         At most :data:`ALT_TEXT_LIMIT` characters.
     """
     if rings:
-        scarred = sum(1 for ring in rings if ring.scarred)
-        count = "one growth ring" if len(rings) == 1 else f"{len(rings)} growth rings"
-        text = f"A cross-section of the plant's trunk showing {count}, one for each finished year"
-        if scarred:
-            text += ", " + ("one of them" if scarred == 1 else f"{scarred} of them") + " grey from drought"
-        return (text + ".")[:ALT_TEXT_LIMIT]
+        return annual_alt(rings)
 
     if structure.is_germ(plant):
         dry = moisture.stage(moisture_value) in (moisture.Stage.WITHERED, moisture.Stage.DRY)

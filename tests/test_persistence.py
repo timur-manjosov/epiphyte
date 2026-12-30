@@ -324,7 +324,7 @@ def test_rendered_pixels_are_pinned() -> None:
     rendered = {
         "moist": render.render_legacy(plant, 0.8, genome),
         "dry_roots_wind": render.render_legacy(plant, 0.1, genome, 1.0, True),
-        "rings": render.render_rings(rings, seed),
+        "rings": render.render_rings_legacy(rings, seed),
     }
     assert {name: _pixel_digest(png) for name, png in rendered.items()} == _RENDER_DIGESTS
 

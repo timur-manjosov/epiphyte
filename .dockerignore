@@ -4,6 +4,7 @@
 !aureole/__init__.py
 !aureole/atmosphere.py
 !aureole/halo.py
+!aureole/heartwood.py
 !aureole/portrait.py
 !aureole/scene.py
 !aureole/water.py

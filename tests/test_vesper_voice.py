@@ -496,6 +496,7 @@ def test_annual_retrospective_and_new_seed_note_agree_on_who_keeps_the_memory():
     yearly = presentation.compose(p, 1.0, 3600, rings)
     assert yearly.event is presentation.LifeEvent.RINGS
     history, extras = yearly.body.split("\n\n")
-    assert history == voice.ring_passage(seed, 1) and "I keep no memory" in history
+    assert history == voice.ring_passage(seed, 1)
+    assert history == "A fine thread of light runs along the outer edge of my wood."
     assert "🌰" in extras and ordinary.body.endswith(extras)
     assert "I remember" not in extras

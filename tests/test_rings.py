@@ -483,15 +483,17 @@ def test_an_intense_year_renders_darker_than_a_quiet_one():
     assert _luminance(lush) < _luminance(quiet), f"{lush} should be darker than {quiet}"
 
 
-def test_a_drought_year_is_drawn_in_the_same_grey_as_the_branches_it_killed():
+def test_archived_drought_year_is_drawn_in_the_same_grey_as_the_branches_it_killed():
     """One event, one colour: a scar ring is ``render.DEAD_WOOD``, exactly what
     the dead branches of that same drought are drawn in on the ordinary
     picture."""
-    image = Image.open(render.render_rings(rings([_year(2026, 0.02, wood_lost=40)], 2027), seed=3)).convert(
-        "RGB"
-    )
+    record = rings([_year(2026, 0.02, wood_lost=40)], 2027)
+    image = Image.open(render.render_rings_legacy(record, seed=3)).convert("RGB")
     assert render.RING_SCAR is render.DEAD_WOOD
     assert _band_color(image, 0.5) == render.DEAD_WOOD
+    with Image.open(render.render_rings(record, seed=3)) as current:
+        red, green, blue = _band_color(current, 0.5)
+        assert red < green < blue
 
 
 def test_every_year_on_record_actually_appears_in_the_wood():

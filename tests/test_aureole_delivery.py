@@ -70,7 +70,8 @@ def test_projection_keys_are_complete_and_neither_archive_inherits_the_calendar(
             with pytest.raises(ValueError):
                 operation(*args, invalid)
     seed = flow.digest((flow.VERSION, "firstlight/2", P.seed, 0.77))
-    rings = flow.digest((flow.VERSION, "rings/1", P.seed, [astuple(r) for r in RINGS]))
+    rings = flow.digest((flow.VERSION, "rings/2", P.seed, [astuple(r) for r in RINGS]))
+    assert rings != flow.digest((flow.VERSION, "rings/1", P.seed, [astuple(r) for r in RINGS]))
 
     def forbid(*args):
         raise AssertionError("Misdirected grown painter")

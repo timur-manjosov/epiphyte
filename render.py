@@ -75,7 +75,7 @@ from PIL import Image, ImageDraw
 
 import aureole
 import firstlight
-from aureole import portrait
+from aureole import heartwood, portrait
 from structure import (
     Genome,
     NodeState,
@@ -206,16 +206,10 @@ _WIND_MAX_SWAY = 4.0 * SUPERSAMPLE
 #: uses, and the same thing a real breeze does to a tree.
 _WIND_FALLOFF = 2.0
 
-# --- The cross-section (a second picture, not a second plant) -----------------
+# --- The historical rings/1 cross-section ------------------------------------
 #
-# Everything above draws the plant as it stands right now. The cross-section
-# below draws the opposite: the finished years behind it, one ring each, read
-# from pith to bark. It shares this module's palette and nothing else — no
-# projection, no pipe model, no vitality modulation — because it is not a view
-# of the body at all, it is a view of the record. It is drawn square rather than
-# in the plant's own 480x600 frame: a disc in a portrait frame is mostly empty
-# soil, and the different shape is itself an honest signal that this is not the
-# usual picture.
+# The Nord palette, shape and sampling constants below reproduce the archive.
+# Both editions read finished years outward from the pith in a square frame.
 
 #: Side of the cross-section image in pixels. Square, and the same width as the
 #: plant's frame, so the living message's column does not jump when it appears.
@@ -269,7 +263,7 @@ def _parch(color: Color, vitality: float) -> Color:
     return _lerp_color(color, PARCHED, dryness * PARCH_STRENGTH)
 
 
-RINGS = "rings/1"
+RINGS = "rings/2"
 FIRSTLIGHT = "firstlight/2"
 
 
@@ -739,6 +733,15 @@ def _draw_structure(
 # never modulates the plant's own picture the way moisture and root spread do.
 
 
+def render_rings(rings: tuple[Ring, ...], seed: int) -> io.BytesIO:
+    """Return a rewound rings/2 PNG of recorded years, oldest at the pith.
+
+    The seed sets the outline and grain. The record alone sets band
+    order, width, colour and scars. An empty record has no annual view.
+    """
+    return portrait.encode(heartwood.picture(rings, seed))
+
+
 def _ring_color(ring: Ring) -> Color:
     """The colour one finished year is drawn in.
 
@@ -780,8 +783,8 @@ def _ring_outline(
     return points
 
 
-def render_rings(rings: tuple[Ring, ...], seed: int) -> io.BytesIO:
-    """Render a trunk's cross-section to a PNG and return it as a ``BytesIO``.
+def render_rings_legacy(rings: tuple[Ring, ...], seed: int) -> io.BytesIO:
+    """Reproduce the original rings/1 PNG for a historical comparison.
 
     ``rings`` are the finished years, oldest first, exactly as
     :func:`structure.rings` returns them; ``seed`` is the plant's own, which

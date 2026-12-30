@@ -28,8 +28,8 @@ new size class, blooms or begins again.
 Two categories sit deliberately outside :class:`VoiceState`: the germination
 greeting, spoken once before there is any lived state to read, and the ring
 lines, spoken on the one day a year the plant's finished years are shown instead
-of the plant. Both have separate explicit keys. Only the greeting uses
-the inherited voice. Keeping the year count separate keeps a
+of the plant. Both have separate explicit keys within the inherited
+voice. Keeping the year count separate keeps a
 once-a-year retrospective from re-rolling every other line the plant speaks (see
 :data:`_RING_TITLES`).
 
@@ -49,6 +49,7 @@ import snapshot
 import structure
 
 VERSION = "vesper-voice/1"
+ANNUAL_VERSION = "ring-voice/2"
 
 
 class Motif(IntEnum):
@@ -703,31 +704,47 @@ _GERMINATION: tuple[str, ...] = (
 #: the cross-section opens and again on the day it closes, so a once-a-year
 #: retrospective would read as the plant changing its mind about everything else
 #: too. Selected from the seed and the number of years instead, which changes
-#: exactly once a year and cannot move while the record is on show.
+#: only when another observed year qualifies for the record.
 #:
 #: The count is what the choice is *keyed* on; no line may ever state it. A plant
 #: does not count its own years, and the persona forbids numbers in speech — the
 #: instrument field beside these words is where a reader gets the figure.
 _RING_TITLES: tuple[str, ...] = (
-    "🌳 What the years look like from inside",
-    "🌳 My record, not my face",
-    "🌳 The grain, laid bare",
-    "🌳 Read me the other way",
-    "🌳 Every year I have held",
-    "🌳 The inside of the account",
-    "🌳 What is written in the wood",
-    "🌳 Counted from the middle outward",
+    # Form
+    "🌳 Beneath my bark",
+    "🌳 The way my grain runs",
+    "🌳 From pith to rim",
+    "🌳 A view through the wood",
+    # Time
+    "🌳 Where a year settles",
+    "🌳 The shape of time",
+    "🌳 What the year leaves behind",
+    "🌳 The past in my keeping",
 )
 
+# Even a single pale ring with no scar must be enough for every line.
 _RINGS: tuple[str, ...] = (
-    "This is not what I look like. This is what I have been. Each line was a year, and none of them can be edited now.",
-    "Look at the middle and work outward. That is the order it happened in, and the order it will always be read in.",
-    "Wide where I was well, thin where I was not. I did not choose which was which — you did, slowly, without meaning to.",
-    "The grey lines are the years that cost me. They sit in the wood the same as the good ones, and they do not fade.",
-    "A year cannot be argued with once it is wood. Every one of these is finished.",
-    "I keep no memory of any of it. The wood does that for me, and it does not flatter anyone.",
-    "What was done to me is in here, ring by ring, in the order it was done. Nothing about it is a summary.",
-    "Some of these are thick. Some are barely a line. Both took exactly as long as the other.",
+    # Light
+    "Light finds a path through my grain.",
+    "A year shows through in the light.",
+    "Even my centre catches the light.",
+    "The light reaches into my wood and picks out the curve of a year.",
+    "I have a fleck of light at the very heart of me.",
+    "A fine thread of light runs along the outer edge of my wood.",
+    # Water
+    "My grain has the curve of water.",
+    "A year has settled like silt.",
+    "I have the shape of a ripple.",
+    "The grain spreads from my centre like a ripple across still water.",
+    "I wear the shape a pool takes just after a drop has fallen.",
+    "A year lies in my wood as a reflection lies in deep water.",
+    # Quiet
+    "I hold a year very still.",
+    "The grain turns quietly around my heart.",
+    "Time falls silent here.",
+    "There is a hush in the wood where a year has come to rest.",
+    "I keep a little of the past in the quiet of my grain.",
+    "How still it is inside the curve of a year.",
 )
 
 #: The status lines the bot wears, as ``(activity kind, text)``. Kept here with
@@ -866,15 +883,18 @@ def _ring_pick(pool: tuple[str, ...], seed: int, rings: int, category: str) -> s
     on show nor disturb anything the plant says on the other days of the year —
     see :data:`_RING_TITLES`.
     """
-    digest = hashlib.blake2b(f"{seed}|{category}|{rings}".encode(), digest_size=8).digest()
+    key = f"{ANNUAL_VERSION}|{seed}|{category}|{rings}"
+    digest = hashlib.blake2b(key.encode(), digest_size=8).digest()
     return pool[int.from_bytes(digest, "big") % len(pool)]
 
 
 def ring_title(seed: int, rings: int) -> str:
     """Return the heading over a plant's cross-section."""
-    return _ring_pick(_RING_TITLES, seed, rings, "ring-title")
+    titles = _family(_RING_TITLES, signature(seed), "title")
+    return _ring_pick(titles, seed, rings, "ring-title")
 
 
 def ring_passage(seed: int, rings: int) -> str:
     """Return what a plant says while its finished years are on show."""
-    return _ring_pick(_RINGS, seed, rings, "rings")
+    passages = _family(_RINGS, signature(seed), "mood")
+    return _ring_pick(passages, seed, rings, "rings")
