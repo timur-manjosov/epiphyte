@@ -12,7 +12,9 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
+from contextvars import copy_context
 from dataclasses import astuple
+from functools import partial
 from typing import TypeVar
 
 import PIL
@@ -191,18 +193,42 @@ class AnimationGuard:
 
 
 class RenderCache:
+    """Share one admitted computation per key, even when its readers leave."""
+
     def __init__(self) -> None:
         self.entries: OrderedDict[bytes, tuple[float, bytes]] = OrderedDict()
         self.pending: dict[bytes, asyncio.Task[bytes]] = {}
+        self._submitted: dict[bytes, asyncio.Future[bytes]] = {}
         self.capacity = asyncio.Semaphore(PENDING)
         self.workers = asyncio.Semaphore(RENDERS)
         self._animation: AnimationGuard | None = None
         self.hits = self.misses = self.shared = self.size = self.peak = 0
-        self.closed = False
+        self._closed = threading.Event()
 
-    def _finished(self, task: asyncio.Task[bytes]) -> None:
+    @property
+    def closed(self) -> bool:
+        """A thread can see withdrawal immediately before entering the painter."""
+        return self._closed.is_set()
+
+    def _retire(self, key: bytes, job: asyncio.Future[bytes] | None) -> None:
+        if job is not None:
+            if not job.cancelled():
+                job.exception()  # a late failure after stop()
+            self.workers.release()
+        del self.pending[key]
+        self.capacity.release()
+
+    def _finished(self, key: bytes, task: asyncio.Task[bytes]) -> None:
         if not task.cancelled():
             task.exception()  # the last viewer might already have gone away
+        # A task cancelled before its first turn never executes a finally.
+        # After submission even a cancelled task still owns both permits
+        # until the executor returns. Never cancel that future from here.
+        job = self._submitted.pop(key, None)
+        if job is not None and not job.done():
+            job.add_done_callback(partial(self._retire, key))
+        else:
+            self._retire(key, job)
 
     async def get(self, key: bytes, fn: Callable[[], bytes]) -> bytes:
         while not self.closed:
@@ -224,23 +250,30 @@ class RenderCache:
             task = asyncio.create_task(self._render(key, fn))
             self.pending[key] = task
             self.peak = max(self.peak, len(self.pending) + self.animating)
-            task.add_done_callback(self._finished)
+            task.add_done_callback(partial(self._finished, key))
             return await asyncio.shield(task)
         raise asyncio.CancelledError
 
     async def _render(self, key: bytes, fn: Callable[[], bytes]) -> bytes:
+        def begin() -> bytes:
+            if self.closed:
+                raise asyncio.CancelledError
+            return fn()
+
+        await self.workers.acquire()
         try:
-            async with self.workers:
-                png = await asyncio.to_thread(fn)
-            if not self.closed and len(png) <= min(MAX_ENTRY, MAX_BYTES) and MAX_CACHE:
-                self.entries[key] = time.monotonic(), png
-                self.size += len(png)
-                while len(self.entries) > MAX_CACHE or self.size > MAX_BYTES:
-                    self.size -= len(self.entries.popitem(last=False)[1][1])
-            return png
-        finally:
-            self.pending.pop(key, None)
-            self.capacity.release()
+            job = asyncio.get_running_loop().run_in_executor(None, copy_context().run, begin)
+        except BaseException:
+            self.workers.release()
+            raise
+        self._submitted[key] = job
+        png = await asyncio.shield(job)
+        if not self.closed and len(png) <= min(MAX_ENTRY, MAX_BYTES) and MAX_CACHE:
+            self.entries[key] = time.monotonic(), png
+            self.size += len(png)
+            while len(self.entries) > MAX_CACHE or self.size > MAX_BYTES:
+                self.size -= len(self.entries.popitem(last=False)[1][1])
+        return png
 
     @property
     def animating(self) -> bool:
@@ -300,7 +333,8 @@ class RenderCache:
             raise
 
     def stop(self) -> None:
-        self.closed = True
+        """Close admission and release viewers without miscounting live work."""
+        self._closed.set()
         if self._animation is not None:
             self._animation.stop()
         self.size = 0
