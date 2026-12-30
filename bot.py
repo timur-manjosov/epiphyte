@@ -844,7 +844,53 @@ def build_help_pages() -> list[discord.Embed]:
     return pages
 
 
-class HelpView(discord.ui.View):
+class _PageView(discord.ui.View):
+    """Keep edits ordered within one private reply, independently of other viewers."""
+
+    def __init__(self, pages: tuple[discord.Embed, ...], author_id: int, timeout: float) -> None:
+        super().__init__(timeout=timeout)
+        self._pages = pages
+        self._author_id = author_id
+        self._index = 0
+        self._editing = asyncio.Lock()
+        self._retired = False
+        self.message: discord.Message | None = None
+
+    def _update_buttons(self) -> None:
+        """Reflect the local page in this view's controls."""
+        raise NotImplementedError
+
+    async def _turn(self, interaction: discord.Interaction, index: int) -> None:
+        # A second component event can arrive before Discord has applied
+        # the first edit. Acknowledge it without queuing an obsolete turn.
+        if self._editing.locked() or self._retired or self.is_finished() or not 0 <= index < len(self._pages):
+            await interaction.response.defer()
+            return
+        async with self._editing:
+            previous = self._index
+            self._index = index
+            self._update_buttons()
+            try:
+                await interaction.response.edit_message(embed=self._pages[index], view=self)
+            except BaseException:
+                # The local cursor must not assume an unconfirmed edit.
+                self._index = previous
+                self._update_buttons()
+                raise
+
+    async def on_timeout(self) -> None:
+        """Disable controls after any edit already in flight, never before it."""
+        self._retired = True
+        async with self._editing:
+            for item in self.children:
+                if isinstance(item, discord.ui.Button):
+                    item.disabled = True
+            if self.message is not None:
+                with contextlib.suppress(discord.HTTPException):
+                    await self.message.edit(view=self)
+
+
+class HelpView(_PageView):
     """Previous/Next pagination for /help, usable only by the person who ran it.
 
     Buttons are disabled in place once the view times out, instead of being left
@@ -852,11 +898,7 @@ class HelpView(discord.ui.View):
     """
 
     def __init__(self, pages: list[discord.Embed], author_id: int) -> None:
-        super().__init__(timeout=VIEW_TIMEOUT_SECONDS)
-        self._pages = pages
-        self._author_id = author_id
-        self._index = 0
-        self.message: discord.Message | None = None
+        super().__init__(tuple(pages), author_id, VIEW_TIMEOUT_SECONDS)
         self._update_buttons()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -873,27 +915,15 @@ class HelpView(discord.ui.View):
         self.previous_page.disabled = self._index == 0
         self.next_page.disabled = self._index == len(self._pages) - 1
 
-    async def on_timeout(self) -> None:
-        """Grey out both buttons on the original message once the view expires."""
-        self.previous_page.disabled = True
-        self.next_page.disabled = True
-        if self.message is not None:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)
-
     @discord.ui.button(label="◀ Previous", style=discord.ButtonStyle.secondary)
     async def previous_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         """Step back one page."""
-        self._index -= 1
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self._pages[self._index], view=self)
+        await self._turn(interaction, self._index - 1)
 
     @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
     async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         """Step forward one page."""
-        self._index += 1
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self._pages[self._index], view=self)
+        await self._turn(interaction, self._index + 1)
 
 
 #: Button label while the plant is on show — what pressing it will reveal.
@@ -902,7 +932,7 @@ READINGS_LABEL = "Readings"
 PLANT_LABEL = "The plant"
 
 
-class PlantSnapshotView(discord.ui.View):
+class PlantSnapshotView(_PageView):
     """The one button in the project: turn ``/plant``'s reply over and back.
 
     Both faces are composed once, up front, from a single reading of the guild's
@@ -923,12 +953,9 @@ class PlantSnapshotView(discord.ui.View):
     """
 
     def __init__(self, plant_embed: discord.Embed, readings_embed: discord.Embed, author_id: int) -> None:
-        super().__init__(timeout=PLANT_VIEW_TIMEOUT_SECONDS)
         self._faces = (plant_embed, readings_embed)
-        self._showing_readings = False
-        self._author_id = author_id
-        self.message: discord.Message | None = None
-        self._update_button()
+        super().__init__(self._faces, author_id, PLANT_VIEW_TIMEOUT_SECONDS)
+        self._update_buttons()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """Only the person who ran ``/plant`` may turn this snapshot over."""
@@ -942,18 +969,11 @@ class PlantSnapshotView(discord.ui.View):
     @property
     def embed(self) -> discord.Embed:
         """Whichever face is currently on show."""
-        return self._faces[1 if self._showing_readings else 0]
+        return self._faces[self._index]
 
-    def _update_button(self) -> None:
+    def _update_buttons(self) -> None:
         """Label the button with what it will show, never with what is already shown."""
-        self.toggle.label = PLANT_LABEL if self._showing_readings else READINGS_LABEL
-
-    async def on_timeout(self) -> None:
-        """Grey the button out on the original reply instead of leaving it dead-but-clickable."""
-        self.toggle.disabled = True
-        if self.message is not None:
-            with contextlib.suppress(discord.HTTPException):
-                await self.message.edit(view=self)
+        self.toggle.label = PLANT_LABEL if self._index else READINGS_LABEL
 
     @discord.ui.button(label=READINGS_LABEL, style=discord.ButtonStyle.secondary)
     async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -964,9 +984,7 @@ class PlantSnapshotView(discord.ui.View):
         over costs no render and no upload — one of them just puts it in the
         thumbnail slot instead of the image slot.
         """
-        self._showing_readings = not self._showing_readings
-        self._update_button()
-        await interaction.response.edit_message(embed=self.embed, view=self)
+        await self._turn(interaction, 1 - self._index)
 
 
 def _submit(work: Callable[[], _Reading]) -> asyncio.Future[_Reading]:
