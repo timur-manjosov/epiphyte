@@ -3,11 +3,20 @@ services:
     build: .
     container_name: epiphyte
     restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 10s
     env_file: .env
+    environment:
+      EPIPHYTE_REQUIRE_EXISTING: "1"
+      EPIPHYTE_KEY_FILE: /run/secrets/epiphyte_key
     secrets:
       - epiphyte_key
     volumes:
-      - ./data:/app/data
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
     logging:
       driver: json-file
       options:
@@ -16,4 +25,4 @@ services:
 
 secrets:
   epiphyte_key:
-    file: ./secrets/epiphyte.key
+    file: ${EPIPHYTE_KEY_SOURCE:-./secrets/epiphyte.key}
