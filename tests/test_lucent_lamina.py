@@ -4,7 +4,7 @@ import math
 from dataclasses import replace
 
 import pytest
-from PIL import ImageChops
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 import aureole
 import flow
@@ -104,3 +104,30 @@ def test_extra_padding_and_unrelated_surface_reuse_do_not_change_any_output(monk
         other = _paint(b)
         for k in ("coverage", "surface", "visible"):
             assert not ImageChops.difference(getattr(a, k), getattr(other, k)).getbbox(), k
+
+
+def test_a_deep_fold_is_not_a_hole_in_the_membrane():
+    # One blade from the standard young portrait with a dark proximal recess.
+    blade = Blade(
+        (202.10018195813944, 213.06614351047443),
+        -0.1201966359266491,
+        71.39704574093744,
+        0.24052577136652037,
+        0.7807874015748032,
+        -0.004424133347972099,
+        -0.36632533859345423,
+        -0.3075600416285355,
+        1,
+        -0.13228471446181392,
+        -1.504763569713103,
+    )
+    tile = lamina._tile(blade)
+    sheet = Image.new("L", tile.size)
+    ImageDraw.Draw(sheet).polygon(tile.shade + tile.sun[::-1], 255)
+    support = sheet.filter(ImageFilter.BoxBlur(lamina._blur(tile.length * blade.breadth)))
+    interior = support.point([0] * 255 + [255])
+    assert interior.histogram()[255] > 4_000
+    field = lamina._shade(tile, blade)
+    lamina._threads(field, tile, blade, 0.7)
+    assert not field.histogram(mask=interior)[0]
+    assert field.getpixel((0, 0)) == 0

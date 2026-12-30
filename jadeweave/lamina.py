@@ -47,7 +47,12 @@ def _relief() -> Image.Image:
             for spot, crest, p, q in columns
         ]
         values.extend([x if x < 255 else 255 for x in row])
-    return Image.frombytes("L", (_W, _H), bytes(values))
+    # At full coverage the darkest band is 118. Subtracting up to
+    # 255 - 115 (both waves at their minima) could punch a hole in it.
+    # Lift the shadows with a horizontal tangent at 115 and join the
+    # unmodified curve at 180 with unit slope. The minimum becomes 148.
+    knee = [round(v + max(0, 180 - v) ** 2 / 130) for v in range(256)]
+    return Image.frombytes("L", (_W, _H), bytes(values)).point(knee)
 
 
 @dataclass(frozen=True, slots=True)
