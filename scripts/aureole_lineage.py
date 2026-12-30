@@ -24,6 +24,7 @@ from jadeweave import SIZE
 _PARENTS = (44, 1, 0, 36, 39, 35, 2, 38, 12)
 _TRAITS = tuple(field.name for field in fields(halo.Signature))
 _GENES = tuple(field.name for field in fields(s.Genome))
+# Fixed 1.5 comparison jig for the foil alone. No body or water is painted.
 _STANDARD = scene.Frame(17, 2, (240, 240), 176, 240, 508)
 
 

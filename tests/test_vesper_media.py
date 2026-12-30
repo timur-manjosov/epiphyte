@@ -18,6 +18,7 @@ import flow
 import history
 import structure as s
 import vesper
+from aureole import scene
 from jadeweave import leaves
 from vesper import media, motion
 
@@ -76,7 +77,7 @@ def test_local_decoder_plays_a_registered_once_only_sequence(bloom):
         error = ImageChops.difference(raw[i], before)
         assert max(ImageStat.Stat(error).rms) < 4
         assert max(b for _, b in error.getextrema()) < 55
-    assert _changed(photos[0], photos[6]).crop((0, 508, 480, 600)).getbbox()
+    assert _changed(photos[0], photos[6]).crop((0, scene.WATER_Y, 480, 600)).getbbox()
 
 
 def test_only_palette_samples_need_the_whole_frame_and_thresholds_stay_globally_registered():
@@ -163,16 +164,17 @@ def test_at_most_one_attempt_and_no_attachment_on_hidden_unchanging_or_invalid_r
 
 
 @pytest.mark.parametrize(
-    ("seed", "initial", "steps", "water", "breadth", "depth", "voice", "phase", "hidden"),
+    ("seed", "initial", "steps", "water", "breadth", "depth", "voice", "phase", "count"),
     [
-        (0x00FF_FFF8_001F_C07F, 0.12, 3, 0.88, 0.45, 1.0, 0.0, 1, True),
-        (0x00FF_FC00_001F_FF80, 0.08, 37, 1.0, 0.72, 0.45, 0.5, 2, False),
+        (0x00FF_FFF8_001F_C07F, 0.12, 3, 0.88, 0.45, 1.0, 0.0, 1, 0),
+        (0x00FF_FC00_001F_FF80, 0.08, 37, 1.0, 0.72, 0.855, 0.5, 2, 8),
+        (0x00FF_FC00_001F_FF80, 0.08, 37, 1.0, 0.72, 0.45, 0.5, 2, 12),
     ],
 )
 def test_one_real_cup_can_be_hidden_or_leave_too_few_changes(
-    seed, initial, steps, water, breadth, depth, voice, phase, hidden
+    seed, initial, steps, water, breadth, depth, voice, phase, count
 ):
-    """Two low-warmth openings found at the corners of the genetic space."""
+    """Keep both old openings. The second just reaches the threshold at 19/20."""
     genome = s.genome_from_seed(seed)
     drivers = breadth, 0.45, 0.0, depth
     sprout = s.grow(s.germinate(seed), genome, initial, steps, *drivers)
@@ -183,12 +185,20 @@ def test_one_real_cup_can_be_hidden_or_leave_too_few_changes(
     assert sum(leaves.flower(after, water, tip) for tip in after.active_tips) == 1
 
     exposure = motion.prepare(after, water, voice, False, phase, "flowering")
-    if hidden:
+    if not count:
         assert exposure is None
     else:
         assert exposure is not None
         frames, delays = media._changes(media._indexed(exposure))
-        assert 1 < len(frames) < 12 and sum(delays) == 3600
+        assert 1 < len(frames) == count and sum(delays) == 3600
+        if count == 12:
+            data = media.animate(after, water, voice, False, phase, "flowering")
+            assert data
+            with Image.open(BytesIO(data)) as gif:
+                assert gif.n_frames == 12
+                assert tuple(frame.info["duration"] for frame in ImageSequence.Iterator(gif)) == tuple(delays)
+            return
+        assert len(frames) < 12
     with patch.object(media, "_write", side_effect=AssertionError("Unnecessary GIF")):
         assert media.animate(after, water, voice, False, phase, "flowering") is None
 

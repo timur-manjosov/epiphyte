@@ -104,7 +104,7 @@ class Exposure:
         material = water._project(whole.material, f.box, f)
         direct = water._project(whole.lit, f.box, f)
         field = body.diffuse.crop((0, 0, SIZE[0], f.water_y))
-        scatter = field.resize((SIZE[0], round(f.water_y * 3 / 17)), Image.Resampling.BILINEAR)
+        scatter = field.resize((SIZE[0], round(f.water_y * 3 / f.cell)), Image.Resampling.BILINEAR)
         spill = Image.new("RGB", material.size)
         spill.paste(scatter.transpose(Image.Transpose.FLIP_TOP_BOTTOM).point(lambda i: round(i * 0.4)))
         light = ImageChops.subtract(ImageChops.screen(direct, spill), material)

@@ -11,7 +11,7 @@ import flow
 import structure as s
 import voice
 from aureole import halo
-from jadeweave import leaves
+from jadeweave import leaves, roots, wood
 from lab import genetics
 
 
@@ -44,6 +44,9 @@ def test_actual_growth_and_reserve_at_three_chunk_boundaries(seed):
     assert crown["roots"] == 14 and crown["sections"] >= 2
     assert row["signature"]["clearance"] > 0.014
     assert row["optics"]["wet"] == row["optics"]["dry"]
+    assert 0 < row["optics"]["twigs"] <= crown["sections"]
+    assert row["optics"]["root_limit"] < 550
+    assert len(row["optics"]["root_sha256"]) == 64
     if seed == 2**63 - 1:
         assert row["history"][0]["nodes"] == 218 and crown["blades"] == 160
         assert row["optics"]["checked"] == 160
@@ -64,6 +67,28 @@ def test_collapsed_orbit_lost_blade_and_bad_codec_are_all_detected(monkeypatch):
         m.setattr(s, "deserialize", lambda fields: s.germinate(seed))
         with pytest.raises(ValueError, match=r"chunk|codec"):
             genetics.examine(seed)
+
+
+def test_missing_optical_anchors_and_flooded_root_tips_are_detected(monkeypatch):
+    from dataclasses import replace
+
+    seed = 0x5A5A_1234_ABCD_0F0F
+    with monkeypatch.context() as m:
+        m.setattr(wood, "_samples", lambda arm: replace(arm, ids=arm.ids[1:]))
+        with pytest.raises(ValueError, match="anchor"):
+            genetics.examine(seed)
+    original = roots.fibres
+
+    def flood(layer, spread, limit=None):
+        if limit is None or not spread:
+            return original(layer, spread)
+        paths = original(layer, spread, limit)
+        paths[1] = replace(paths[1], path=(*paths[1].path[:-1], (100, 550)))
+        return paths
+
+    monkeypatch.setattr(roots, "fibres", flood)
+    with pytest.raises(ValueError, match="aerial"):
+        genetics.examine(seed)
 
 
 def test_all_nine_real_mutations_are_separate_from_one_at_a_time_edits(monkeypatch):

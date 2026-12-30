@@ -182,6 +182,38 @@ def _tile(blade: leaves.Blade) -> int:
     return rows
 
 
+def _twigs(arm: anatomy.Arm) -> int:
+    """Audit the sampling path separately from all intrinsic sections."""
+    from jadeweave import wood
+
+    sampled = arm if aureole.VERSION == "aureole/1" else wood._samples(arm)
+    original, ink = arm.ids, sampled.ids
+    kept = set(ink)
+    if (
+        ink[:2] != original[:2]
+        or ink[-2:] != original[-2:]
+        or tuple(i for i in original if i in kept) != ink
+        or sampled.dead != arm.dead
+        or sampled.layer is not arm.layer
+        or sampled.depth != arm.depth
+    ):
+        raise ValueError("Missing or altered optical anchor")
+    for j, i in enumerate(original):
+        if i not in kept:
+            left, right = original[j - 1], original[j + 1]
+            if j % 2 or any(arm.layer.body.protected[k] for k in (left, i, right)):
+                raise ValueError("Sampled over a protected optical anchor")
+            x, y = arm.layer.at(left)
+            a, b = arm.layer.at(right)
+            u, v = arm.layer.at(i)
+            chord = math.hypot(a - x, b - y)
+            area = abs((u - x) * (b - y) - (v - y) * (a - x))
+            along = (u - x) * (a - x) + (v - y) * (b - y)
+            if not (0 < chord < 1.5 and 32 * area < chord and 0.25 < along / chord**2 < 0.75):
+                raise ValueError("Unresolved error on a shortened chord")
+    return len(ink)
+
+
 def _geometry(p: s.Structure) -> tuple[Report, Report]:
     g = s.genome_from_seed(p.seed)
     bodies = anatomy.analyse(p, g)
@@ -195,12 +227,13 @@ def _geometry(p: s.Structure) -> tuple[Report, Report]:
     slots = set()
     retained = {0}
     samples = []
-    sections = 0
+    twigs = sections = 0
     digest = hashlib.sha256()
     for mark in marks:
         shape = mark.shape
         digest.update(repr((mark.key(), mark.depth)).encode())
         if isinstance(shape, anatomy.Arm):
+            twigs += _twigs(shape)
             retained.update(shape.ids)
             for cut in anatomy.sections(shape):
                 sections += 1
@@ -229,17 +262,35 @@ def _geometry(p: s.Structure) -> tuple[Report, Report]:
     if roots.fibres(wet, 0.0) or len(fibres) != 14:
         raise ValueError("Wrong voice response")
     for path in fibres:
-        for x, y in path.path:
-            u, v = frame.point((x, y))
-            if not (0 < x < SIZE[0] and 0 < y < SIZE[1] and 0 < u < SIZE[0] and 0 < v < frame.water_y):
-                raise ValueError("Misplaced aerial root")
+        if any(not (0 < x < SIZE[0] and 0 < y < SIZE[1]) for x, y in path.path):
+            raise ValueError("Misplaced intrinsic aerial root")
         digest.update(repr(path).encode())
+    # Keep the original fan in the inherited geometry control, including
+    # in the isolated 1.6 process. Audit what this camera actually paints.
+    limit = float(SIZE[1])
+    visible = fibres
+    if aureole.VERSION != "aureole/1":
+        limit = frame.root_limit
+        visible = roots.fibres(wet, 1.0, limit)
+        if roots.fibres(wet, 0.0, limit) or len(visible) != len(fibres):
+            raise ValueError("Missing or extra aerial roots")
+    for side, stem in zip(visible[::2], visible[1::2], strict=True):
+        if stem.path[0] != wet.at(0) or side.path[0] not in stem.path:
+            raise ValueError("Detached aerial root")
+        for fibre in (side, stem):
+            for point in fibre.path:
+                u, v = frame.point(point)
+                if not (0 < point[1] <= limit and 0 < u < SIZE[0] and 0 < v < frame.water_y):
+                    raise ValueError("Misplaced aerial root")
     intrinsic = dict(sha256=digest.hexdigest(), sections=sections, blades=len(slots), roots=len(fibres))
     optics = dict(
         wet=asdict(frame),
         dry=asdict(scene.frame(dry.envelope)),
         checked=sum(k > 0 for k in samples),
         rows=[min(samples, default=0), max(samples, default=0)],
+        twigs=twigs,
+        root_limit=limit,
+        root_sha256=hashlib.sha256(repr(visible).encode()).hexdigest(),
     )
     return intrinsic, optics
 

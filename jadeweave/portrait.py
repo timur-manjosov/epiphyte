@@ -90,12 +90,13 @@ def expose(
     bloom: Colour,
     leaf: LeafPainter | None = None,
     bough: wood.Profile | None = None,
+    root_limit: float = roots.FULL,
 ) -> None:
     """Keep 1.4's neutral exposure replayable with its own intrinsic sampler."""
     paint = foliage.paint_leaf if leaf is None else leaf
     limb = wood.paint_arm if bough is None else partial(wood.paint_arm, medium=bough)
     inks = [composition.pigments(light.field(layer.body, water, share_worker)) for layer in layers]
-    roots.paint(image, layers[0], spread, inks[0].field)
+    roots.paint(image, layers[0], spread, inks[0].field, root_limit)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
     dyes: dict[bool, list[bytes]] = {}
     for mark in marks:

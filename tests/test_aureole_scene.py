@@ -206,10 +206,10 @@ def test_scatter_bounds_the_two_filters_without_losing_a_single_edge_sample(monk
         reference = ImageChops.screen(near, far)
         reference.paste((0, 0, 0), (0, 0, *reference.size), composition._WINDOW)
         seen.clear()
-        for size in (SIZE, (408, 510)):
+        for size in (SIZE, (408, 510), (456, 570)):
             expected = reference.resize(size, Image.Resampling.BILINEAR)
             assert composition.scatter(plate, size) == expected
-        assert len(seen) == 4 and max(seen) < small.width * small.height // 10
+        assert len(seen) == 6 and max(seen) < small.width * small.height // 10
     seen.clear()
     assert not composition.scatter(Image.new("RGB", plate.size)).getbbox()
     assert not seen

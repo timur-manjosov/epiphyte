@@ -17,7 +17,7 @@ from structure import Genome, Structure
 # of scene pixels. A changing damage rectangle never shifts the sample grid.
 _CELL = 20
 _COLS, _ROWS = SIZE[0] // _CELL, SIZE[1] // _CELL
-WATER_Y = 508
+WATER_Y = 518
 
 # On the large concurrent portrait the first two Python traversals
 # compete with arriving slash commands. Above sixteen 1,024-node blocks
@@ -48,6 +48,11 @@ class Frame:
         """Map Jadeweave coordinates into this room, in final pixels."""
         return self.box[0] + xy[0] * self.cell / _CELL, self.top + xy[1] * self.cell / _CELL
 
+    @property
+    def root_limit(self) -> float:
+        """One output pixel of clearance, transformed back to Jadeweave units."""
+        return (self.water_y - 1 - self.top) * _CELL / self.cell
+
     def crop(self, bounds: Box) -> tuple[Box, Box]:
         """Match a padded working rectangle to its exact destination."""
         # Two black samples on the 2 x 10 reflection grid. With only one,
@@ -75,9 +80,9 @@ def frame(envelope: Envelope) -> Frame:
     dx, dy = envelope.base[0] - anatomy.CENTRE[0], envelope.base[1] - anatomy.CENTRE[1]
     # The halo follows the full crown. The reflecting pool follows the foot
     # more closely. Neither tracks the current extent of the aerial fibres.
-    centre = (240 + 0.045 * dx, 238 + 0.038 * dy)
+    centre = (240 + 0.045 * dx, 251 + 0.014 * dy)
     radius = 151 + 0.061 * (envelope.width + envelope.height) / 2
-    return Frame(17, 2, centre, radius, 240 + 0.76 * dx, WATER_Y)
+    return Frame(19, 0, centre, radius, 240 + 0.76 * dx, WATER_Y)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,8 +142,11 @@ def expose(
     pause = portrait.share_worker
     layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
-    portrait.expose(plate, layers, marks, water, spread, bloom, lamina.paint_leaf, wood.BOUGH)
-    return frame(layers[0].envelope)
+    placement = frame(layers[0].envelope)
+    portrait.expose(
+        plate, layers, marks, water, spread, bloom, lamina.paint_leaf, wood.BOUGH, placement.root_limit
+    )
+    return placement
 
 
 def capture(
