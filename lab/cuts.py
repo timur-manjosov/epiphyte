@@ -6,7 +6,6 @@ import asyncio
 import json
 import subprocess
 import sys
-from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
@@ -147,6 +146,22 @@ def _stop(root: Path, point: str) -> Report:
     return witness
 
 
+def _checkpoint(path: Path, key: bytes) -> storage.CheckpointResult:
+    seen = []
+    actual = storage.Storage.checkpoint
+
+    def observe(store: storage.Storage, timeout: float) -> storage.CheckpointResult:
+        seen.append(actual(store, timeout))
+        return seen[-1]
+
+    with patch.object(storage.Storage, "checkpoint", observe):
+        if clearwater.checkpoint(path, key) != (3, 0):
+            raise ValueError("Unexpected checkpoint coverage")
+    if seen != [storage.CheckpointResult(False, 0, 0)]:
+        raise ValueError("Checkpoint is still incomplete")
+    return seen[0]
+
+
 def rehearse(source: Path, point: str) -> Report:
     """Run one interruption and guarded, isolated retry. No caller path is written."""
     if point not in cut.POINTS:
@@ -198,10 +213,7 @@ def rehearse(source: Path, point: str) -> Report:
             raise ValueError("Wrong retry backup")
         # A verify-only retry cannot guarantee truncation. Require a real
         # stopped checkpoint after all readers have left the rehearsal.
-        with closing(storage.Storage(str(path))) as store:
-            checkpoint = store.checkpoint(2)
-            if checkpoint.busy or checkpoint.log_frames or checkpoint.checkpointed_frames:
-                raise ValueError("Checkpoint is still incomplete")
+        checkpoint = _checkpoint(path, key)
         action = "verify-and-checkpoint" if at_exit["commissioned"] else "fresh-target"
         if point in cut.ADVANCING:
             action = "observe-last-second" if point in cut.PENDING else "no-replay"
