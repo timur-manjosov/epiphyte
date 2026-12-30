@@ -18,6 +18,7 @@ import bot
 import flow
 import identity
 import storage
+import structure
 
 
 async def _cancel_others():
@@ -80,6 +81,47 @@ def test_reader_submission_failure_is_recoverable():
             assert await client._read_portrait(lambda: 22) == 22
         finally:
             await client.close()
+
+    asyncio.run(run())
+
+
+def test_stopping_preparation_retires_the_worker_before_releasing_the_hour(tmp_path, monkeypatch):
+    async def run():
+        async with window(tmp_path, monkeypatch, release=None) as (client, clock, dest, path):
+            loop = asyncio.get_running_loop()
+            started, release = asyncio.Event(), threading.Event()
+            grow = structure.grow
+            before = client.state(1)
+
+            def working(*args):
+                result = grow(*args)
+                loop.call_soon_threadsafe(started.set)
+                assert release.wait(10)
+                return result
+
+            with monkeypatch.context() as watch:
+                watch.setattr(structure, "grow", working)
+                task = asyncio.create_task(client.advance_life(1, clock.wall))
+                try:
+                    await asyncio.wait_for(started.wait(), 4)
+                    await _cancel_others()
+                    assert client._timelines[1].locked() and not task.done()
+                    assert not client._guild_db_lock(1).locked()
+                    assert client.state(1) is before
+                finally:
+                    release.set()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+            assert not client._timelines[1].locked()
+            dest.edit.assert_not_awaited()
+            with closing(storage.Storage(str(path))) as opened:
+                states, bad = opened.start(identity.read_key())
+                assert states[1] == before and not bad
+                assert opened.load_all_yearly_rings() == client._yearly
+            await client.advance_life(1, clock.wall)
+            await drained(client)
+            assert client.state(1).clock.ticks == 1
+            assert client._storage.load_all()[1] == client.state(1)
 
     asyncio.run(run())
 

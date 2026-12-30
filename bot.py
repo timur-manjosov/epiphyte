@@ -991,21 +991,30 @@ async def _limited_read(permits: asyncio.Semaphore, read: Callable[[], _Reading]
     return await asyncio.shield(job)
 
 
-async def _finish_write(write: Callable[[], None]) -> bool:
-    """Hold the caller's lock through a worker commit, even if its waiter is cancelled.
-
-    Return pending cancellation so the caller can publish the successful
-    commit and then propagate cancellation. A failed write always raises.
-    """
-    job = _submit(write)
+async def _finish_owned(work: Callable[[], _Reading]) -> tuple[_Reading, bool]:
+    """Keep the caller's lock through actual completion, even on repeated cancellation."""
+    job = _submit(work)
     cancelled = False
     while not job.done():
         try:
             await asyncio.shield(job)
         except asyncio.CancelledError:
             cancelled = True
-    job.result()
+    return job.result(), cancelled
+
+
+async def _finish_write(write: Callable[[], None]) -> bool:
+    """Return pending cancellation so a successful commit can be published first."""
+    _, cancelled = await _finish_owned(write)
     return cancelled
+
+
+async def _prepare_step(work: Callable[[], _Reading]) -> _Reading:
+    """A cancelled calculation still owns its timeline, but cannot start a write."""
+    result, cancelled = await _finish_owned(work)
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 @dataclass(slots=True)
@@ -2619,7 +2628,7 @@ class EpiphyteClient(discord.Client):
         body = state.structure
         # A verified live tip rules out death. Without one, checking the
         # whole skeleton can take an entire interaction scheduling budget.
-        if not body.active_tips and await asyncio.to_thread(structure.is_dead, body):
+        if not body.active_tips and await _prepare_step(lambda: structure.is_dead(body)):
             dead_ticks = state.dead_ticks + 1
             if dead_ticks >= DEAD_PHASE_TICKS:
                 await self._store_rebirth(
@@ -2647,7 +2656,7 @@ class EpiphyteClient(discord.Client):
             loss = structure.dead_node_count(grown) - structure.dead_node_count(body)
             return grown, loss
 
-        grown, wood_lost = await asyncio.to_thread(advance)
+        grown, wood_lost = await _prepare_step(advance)
         # Growth and the annual record use the same observed sample.
         return await self._store_tick(guild_id, state.structure, grown, now, current, wood_lost, target)
 
