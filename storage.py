@@ -226,12 +226,14 @@ def decode_structure(text: str) -> structure.Structure:
     return body
 
 
-def check_activation(path: str, key: bytes) -> None:
-    """Refuse an old live file before normal schema setup can change it."""
+def check_activation(path: str, key: bytes, *, require_existing: bool = False) -> None:
+    """Refuse an old live file, or a missing installation on an automatic restart."""
     if not Path(path).is_file():
+        if require_existing:
+            raise history.HistoryError("Expected the existing Clearwater database")
         return
     with closing(sqlite3.connect(backup.read_only_uri(path), uri=True)) as db:
-        if ledger.exists(db):
+        if require_existing or ledger.exists(db):
             ledger.authenticate(db, key)
         elif db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
             raise history.HistoryError("Offline baseline and Clearwater migration required")
@@ -240,17 +242,29 @@ def check_activation(path: str, key: bytes) -> None:
 class Storage:
     """Thin wrapper around a SQLite connection holding the guild states."""
 
-    def __init__(self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False) -> None:
+    def __init__(
+        self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False, existing_key: bytes | None = None
+    ) -> None:
         # The bot serializes each connection with its own lock, dispatching
         # writes off the event loop to a worker that may vary between calls.
         self._blocked: set[int] = set()
         self._verified: dict[int, body_json.Record] = {}
         self.key: bytes | None = None
+        # A previous read-only check cannot protect a later open on a
+        # displaced mount. Open without CREATE and authenticate on this
+        # handle before enabling WAL or preparing any schema.
+        target = path
+        if readonly:
+            target = backup.read_only_uri(path)
+        elif existing_key is not None:
+            target = Path(path).resolve().as_uri() + "?mode=rw"
         self._connection = sqlite3.connect(
-            backup.read_only_uri(path) if readonly else path, uri=readonly, check_same_thread=False
+            target, uri=readonly or existing_key is not None, check_same_thread=False
         )
         try:
             self._connection.row_factory = sqlite3.Row
+            if existing_key is not None:
+                ledger.authenticate(self._connection, existing_key)
             if not readonly:
                 self._prepare()
         except BaseException:
@@ -392,7 +406,7 @@ class Storage:
 
     def fork(self, path: str) -> Storage:
         """Share the startup verdict with a new, independently owned connection."""
-        child = Storage(path)
+        child = Storage(path, existing_key=self.key)
         try:
             if self.key:
                 child._authorize(self.key, self._blocked)

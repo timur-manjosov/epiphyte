@@ -219,7 +219,13 @@ async def session(
     """Open one existing test database, resume observation and close all handles."""
     if not path.is_file() or not key.is_file():
         raise ValueError("Missing laboratory input")
-    settings = {identity.KEY_ENV: str(key), bot.GIF_ENV: "1" if motion else "0"}
+    # The Vesper control ignores the new installation check. Both sides
+    # have a real commissioned store before any client may start.
+    settings = {
+        identity.KEY_ENV: str(key),
+        bot.GIF_ENV: "1" if motion else "0",
+        "EPIPHYTE_REQUIRE_EXISTING": "1",
+    }
     with patch.dict(os.environ, settings), patch.object(bot, "time", clock):
         client = bot.EpiphyteClient()
         with (

@@ -136,6 +136,8 @@ TOKEN_ENV = "EPIPHYTE_TOKEN"
 GUILD_ENV = "EPIPHYTE_GUILD_ID"
 #: Process-wide release after client review. Only the exact value "1" enables GIFs.
 GIF_ENV = "EPIPHYTE_VESPER_GIF"
+#: Container restarts require a separately commissioned installation.
+EXISTING_ENV = "EPIPHYTE_REQUIRE_EXISTING"
 
 #: Observed seconds per biological step, shared by the timeline and panels.
 TICK_INTERVAL_SECONDS = observation.STEP
@@ -1212,8 +1214,11 @@ class EpiphyteClient(discord.Client):
         logged once here, by guild id and failure kind only.
         """
         key = identity.read_key()
-        storage.check_activation(path, key)
-        store = storage.Storage(path)
+        if _require_existing():
+            store = storage.Storage(path, existing_key=key)
+        else:
+            storage.check_activation(path, key)
+            store = storage.Storage(path)
         try:
             states, quarantined = store.start(key)
             receipts = store.receipts()
@@ -3800,6 +3805,13 @@ async def help_command(interaction: discord.Interaction) -> None:
         _log.exception("Failed to send the /help embed for guild %s.", guild_id)
 
 
+def _require_existing() -> bool:
+    value = os.getenv(EXISTING_ENV, "0")
+    if value not in ("0", "1"):
+        raise ValueError(f"{EXISTING_ENV} must be 0 or 1")
+    return value == "1"
+
+
 def _private_errors(record: logging.LogRecord) -> bool:
     """Keep exception kinds in service logs without raw REST responses or event details."""
     if record.exc_info:
@@ -4036,6 +4048,8 @@ def main() -> None:
         raise SystemExit(
             f"Environment variable {TOKEN_ENV} is not set. The bot cannot start without a token."
         )
+    if _require_existing():
+        storage.check_activation(storage.DEFAULT_DB_PATH, identity.read_key(), require_existing=True)
     _configure_logging()
     executor = ThreadPoolExecutor(thread_name_prefix=WORKER_THREAD_PREFIX)
     try:
