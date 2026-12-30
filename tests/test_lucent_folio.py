@@ -123,3 +123,67 @@ def test_refuse_an_unpaired_or_stale_lab_before_making_a_sheet():
             prints.require(record, "lifecycle", "current")
     with pytest.raises(ValueError):
         prints.require(manifest, "lifecycle", "stale")
+
+
+def test_animation_sheet_respects_coalesced_gif_holds(tmp_path):
+    import lucent_plates as plates
+    from PIL import Image
+
+    # A merged hold can cross a sample instant. Indexing the frames by
+    # expected sample number would skip the still-displayed first colour.
+    dest = tmp_path / "quiet.gif"
+    first, second = [Image.new("RGB", (4, 5), tone) for tone in ("black", "white")]
+    first.save(dest, format="GIF", save_all=True, duration=[1210, 2390], append_images=[second])
+    rows = plates.playback(dest, (0, 1209, 1210, 3599))
+    assert [r.getpixel((0, 0))[0] for r in rows] == [0, 0, 255, 255]
+    with pytest.raises(ValueError):
+        plates.playback(dest, (3600,))
+
+
+def test_review_image_checks_provenance_after_initial_validation(tmp_path):
+    import lucent_plates as plates
+    from PIL import Image
+
+    path = tmp_path / "trial.png"
+    target = Image.new("RGB", (480, 600), "white")
+    target.save(path)
+    details = specimens.inspect(path.read_bytes(), False, False)
+    assert plates.verified(path, details["rgb"]) == target
+    Image.new("RGB", (480, 600), "black").save(path)
+    with pytest.raises(ValueError):
+        plates.verified(path, details["rgb"])
+
+
+def test_compact_manifest_binds_file_types_and_does_not_depend_on_a_git_id(tmp_path):
+    import lucent_review as review
+
+    folder = tmp_path / "work"
+    folder.mkdir()
+    (folder / "reading.md").write_text("one")
+    edition = dict(commit="a", sources="actual", clean=True)
+    spec = dict(edition=edition, samples={"first": {"inputs": {}, "words": {"alt": "A shoot."}}})
+    one = review.index(folder, {"candidate": spec}, {})
+    assert set(one["files"]) == {"reading.md"}
+    assert one["files"]["reading.md"]["bytes"] == 3
+    assert one["editions"]["candidate"]["sources"] == "actual"
+    edition.update(commit="different")
+    assert one == review.index(folder, {"candidate": spec}, {})
+    (folder / "reading.md").write_text("two")
+    assert one != review.index(folder, {"candidate": spec}, {})
+    (folder / "extra.md").symlink_to("reading.md")
+    with pytest.raises(ValueError):
+        review.index(folder, {"candidate": spec}, {})
+
+
+def test_refuse_release_outputs_inside_a_checkout_or_a_previous_result(tmp_path):
+    import lucent_review as review
+
+    trees = {"candidate": tmp_path / "src"}
+    trees["candidate"].mkdir()
+    first = tmp_path / "study"
+    assert review.destination(first, trees) == first
+    with pytest.raises(ValueError):
+        review.destination(trees["candidate"] / "inside", trees)
+    first.mkdir()
+    with pytest.raises(ValueError):
+        review.destination(first, trees)
