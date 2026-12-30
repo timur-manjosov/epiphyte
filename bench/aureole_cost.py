@@ -335,15 +335,19 @@ def run() -> None:
                     "projection",
                     "optical_graph",
                     "marks_and_sort",
-                    "tile_pixels",
-                    "mesh_pixels",
-                    "affine_pixels",
+                    "blade_geometry",
+                    "sections",
+                    "membrane",
                     "leaf_radiance",
                     "wood_radiance",
-                    "visible_paste",
+                    "occlusion",
+                    "visibility_deposits",
                 ):
                     assert previous.get(stage) == now.get(stage), (tag, stage)
                 assert previous["occlusion"] == previous["visible_paste"] == now["coverage"]
+                assert previous["tile_pixels"] == previous["blended_pixels"]
+                assert now["blended_pixels"] <= now["tile_pixels"]
+                assert now["surface_paste"] == now["visible_paste"] >= now["visibility_deposits"]
             rows.append(dict(tag=tag, jobs=jobs, **group))
     print(
         json.dumps(

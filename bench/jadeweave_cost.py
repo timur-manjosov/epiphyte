@@ -311,6 +311,7 @@ def _stages(case: Case, mode: str, expected: bytes) -> dict[str, float]:
         ]
     else:
         boundaries += [
+            (room_portrait, "encode", "png"),
             (anatomy, "analyse", "analysis"),
             (anatomy, "project", "projection_and_setup"),
             (portrait, "arrange", "assembly_and_depth_sort"),

@@ -44,7 +44,9 @@ def test_timing_probes_replay_the_production_painter_and_count_one_body(monkeypa
     ):
         assert calls[stage] == 1
         assert row["stages"][stage]["n"] == 2
-    assert calls["coverage"] == calls["occlusion"] == calls["visible_paste"] > 1
+    assert calls["coverage"] == calls["occlusion"] == calls["visibility_deposits"] == 6
+    assert calls["surface_paste"] == calls["visible_paste"] > calls["visibility_deposits"]
+    assert 0 < calls["blended_pixels"] < calls["tile_pixels"]
     assert calls["vein_sources"] == calls["leaf_radiance"] == 5
     assert calls["wood_radiance"] == 1
     case, voice = aureole_cost.fixture("first")
