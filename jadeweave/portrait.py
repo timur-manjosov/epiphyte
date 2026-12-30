@@ -61,10 +61,12 @@ def arrange(layers: list[Layer], water: float, pause: anatomy.Checkpoint = None)
                 anchor = arm.depth
         if plant.epiphyte:
             anchor += 0.26
+        count = leaves.count(body.genome, water) if plant.active_tips else 0
         for node in plant.active_tips:
             depth = depths[node]
-            for k in range(leaves.count(body.genome, water)):
-                blade = leaves.blade(layer, node, k, water, depth)
+            pose = leaves.posture(layer, node) if count else None
+            for k in range(count):
+                blade = leaves.blade(layer, node, k, water, depth, pose)
                 marks.append(Mark(layer, node, k, blade.depth + 0.18, blade))
             if not body.passenger:
                 top = Crown(leaves.flower(plant, water, node), leaves.fruit(plant, node))

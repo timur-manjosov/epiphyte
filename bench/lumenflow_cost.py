@@ -310,6 +310,8 @@ def profile(
         from aureole import portrait as room_portrait
 
         boundaries.append((room_portrait, "encode", "png"))
+    if hasattr(leaves, "posture"):
+        boundaries.append((leaves, "posture", "fan_posture"))
     total: defaultdict[str, float] = defaultdict(float)
     stack = ["setup"]
     calls: Counter[str] = Counter()

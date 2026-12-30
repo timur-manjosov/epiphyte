@@ -85,22 +85,39 @@ FAN = (
 )
 
 
-def blade(layer: Layer, node: int, slot: int, water: float, depth: float) -> Blade:
+@dataclass(frozen=True, slots=True)
+class Pose:
+    """The four shared parameters of one fan on one projected tip."""
+
+    lean: float
+    spread: float
+    yaw: float
+    reach: float
+
+
+def posture(layer: Layer, node: int) -> Pose:
+    """Read the three tip-local draws in their original order, independent of leaf count."""
+    body = layer.body
+    pose = body.stream("pose", node)
+    lean = math.radians(math.remainder(90 - body.plant.nodes[node].angle, 360)) * 0.79
+    spread = (1 + (body.genome.branch_angle - 38) / 81) * pose.uniform(0.74, 1.09)
+    return Pose(max(-0.94, min(0.94, lean)), spread, pose.uniform(-0.14, 0.14), pose.uniform(0.86, 1.0))
+
+
+def blade(layer: Layer, node: int, slot: int, water: float, depth: float, pose: Pose | None = None) -> Blade:
     """Open one genetically shaped sheet on a real tip, with local variation."""
     body = layer.body
     g = body.genome
-    n = body.plant.nodes[node]
     local = body.stream(f"blade:{slot}", node)
-    pose = body.stream("pose", node)
+    if pose is None:
+        pose = posture(layer, node)
     azimuth, reach, relief = FAN[slot]
     # One attitude per fan. Opening and curl inherit the same two alleles
     # as the seed's lean and hook, even on an entirely different skeleton.
-    lean = math.radians(math.remainder(90 - n.angle, 360)) * 0.79
-    spread = (1 + (g.branch_angle - 38) / 81) * pose.uniform(0.74, 1.09)
-    angle = max(-0.94, min(0.94, lean)) + azimuth * spread + pose.uniform(-0.14, 0.14)
+    angle = pose.lean + azimuth * pose.spread + pose.yaw
     angle = max(-1.96, min(1.96, angle + local.uniform(-0.089, 0.089)))
     side = 1 if azimuth > 0 else -1
-    length = layer.length * reach * pose.uniform(0.86, 1.0) * local.uniform(0.87, 1.0) * (0.55 + 0.45 * water)
+    length = layer.length * reach * pose.reach * local.uniform(0.87, 1.0) * (0.55 + 0.45 * water)
     return Blade(
         layer.at(node),
         angle,

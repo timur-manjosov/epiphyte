@@ -317,6 +317,7 @@ def _stages(case: Case, mode: str, expected: bytes) -> dict[str, float]:
             (portrait, "arrange", "assembly_and_depth_sort"),
             (anatomy, "branches", "runs"),
             (wood, "sections", "branch_geometry"),
+            (leaves, "posture", "fan_posture"),
             (leaves, "blade", "leaf_geometry"),
             (portrait, "expose", "composition"),
             (scene, "focus", "composition"),
