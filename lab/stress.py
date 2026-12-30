@@ -27,6 +27,7 @@ CASES = (
     "private",
     "large",
     "day",
+    "eviction",
 )
 
 
@@ -128,6 +129,22 @@ def _experiment(case: str) -> Report:
         if not len(four.plant.nodes) > 131_072 > len(three.plant.nodes) > len(large.p.nodes):
             raise ValueError("Unexpected limit case")
         return _readings(asyncio.run(endurance.painters(four.plant, three.plant, 4)))
+    if case == "eviction":
+        # Reopen the current edition without a projection change. A cold
+        # process must also be able to skip work after an upgrade. The
+        # actual cross-process upgrade lives in bench/lucent_service.py.
+        with offline.work() as root:
+            samples = population()
+            prime = asyncio.run(batches.transition(root, "before", samples))
+            reopen = asyncio.run(batches.transition(root, "after", samples))
+            if prime["renders"] != 16 or reopen["actions"] != ["keep"] * 16 or reopen["renders"]:
+                raise ValueError("Unexpected work on cold restart")
+            return dict(
+                evidence=dict(
+                    rows=prime["rows"], start=prime["calls"], reopen=reopen["calls"], saved=reopen["saved"]
+                ),
+                observations=dict(initial_ms=prime["ms"], reopen_ms=reopen["ms"]),
+            )
     if case == "day":
         with offline.work() as root:
             day = asyncio.run(batches.observed(root, population(), 12))

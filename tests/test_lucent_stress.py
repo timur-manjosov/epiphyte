@@ -34,9 +34,15 @@ def test_closed_whitelist_for_scientific_evidence():
 
 
 def test_a_large_route_count_and_a_known_controlled_failure_are_in_the_matrix():
-    assert {"population-64", "population-256", "private", "owners", "succession", "events"} <= set(
-        stress.CASES
-    )
+    assert {
+        "population-64",
+        "population-256",
+        "private",
+        "owners",
+        "succession",
+        "events",
+        "eviction",
+    } <= set(stress.CASES)
     assert len(set(stress.CASES)) == len(stress.CASES)
     with pytest.raises(ValueError):
         stress.run("256000")
