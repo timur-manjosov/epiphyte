@@ -127,3 +127,26 @@ def summarise(tag: str, task: str, blocks: Sequence[Report]) -> dict[str, Compar
         limits = LIMITS.get(tag, ()) if key in ("wall_ms", "cpu_ms", "warm_ms") and task == "series" else ()
         result[key] = compare(pairs, limits)
     return result
+
+
+def service(before: Report, after: Report, hours: int) -> None:
+    """Reject missing observations, altered drivers or a speedup from dropping work."""
+    for name in ("inputs", "final", "nodes", "portraits", "samples", "events", "years"):
+        if before.get(name) != after.get(name):
+            raise ValueError(f"Different {name} across stages")
+    for row in (before, after):
+        # The two fully dry seeds never change appearance. The other
+        # fourteen lives have a new image after each of these hours.
+        if (
+            row["saved"] != 48
+            or row["animations"] != 0
+            or len(row["inputs"]) != 16
+            or len(row["final"]) != 16
+            or len(row["portraits"]) != hours + 1
+            or row["calls"]["uploads"] != 14 * hours
+            or row["calls"]["edits"] != 14 * hours
+            or row["renders"] != 14 * hours
+            or len(row["biology_ms"]) != hours
+            or len(row["through_delivery_ms"]) != hours
+        ):
+            raise ValueError("Incomplete observation comparison")
