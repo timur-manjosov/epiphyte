@@ -19,14 +19,14 @@ select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
 # Flat layout: the top-level modules and the test helpers imported across tests.
 known-first-party = [
     "jadeweave", "ledger", "clearwater", "flow", "identity", "observation", "backup", "baseline", "bot", "firstlight", "history", "moisture", "presentation", "render", "storage", "structure", "voice",
-    "aureole", "vesper", "build_fixtures", "test_persistence",
+    "aureole", "vesper", "lab", "build_fixtures", "test_persistence",
 ]
 
 [tool.mypy]
 python_version = "3.11"
 # Include every runtime module and every offline program. The command-line
 # scripts use flat imports, unlike the tests' namespace-package imports.
-files = ["*.py", "aureole", "jadeweave", "vesper", "bench", "scripts"]
+files = ["*.py", "aureole", "jadeweave", "vesper", "bench", "scripts", "lab"]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
