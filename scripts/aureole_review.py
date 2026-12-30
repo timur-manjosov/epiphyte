@@ -115,23 +115,23 @@ def comparisons(book: Book, rows: list[Case], old: Life) -> None:
         3 * 498 - 18,
         4 * 410 + 14,
     )
-    for i, heading in enumerate(
-        ("1.4    /    original", "1.5    /    neutral control", "Absolute error x64")
-    ):
+    for i, heading in enumerate(("1.7    /    direct", "1.7    /    separated", "Absolute error x64")):
         label(controls, PAD + i * 498, HEAD, heading, 21, GOLD)
     crops = {3: (133, 87), 8: (120, 67), 11: (135, 287), 12: (121, 186)}
     for i, (case, v) in enumerate(examples, 1):
         n = len(case.life.plant.nodes)
         note = f"{n:,} nodes    /    m {case.amount:.2f}    /    v {v:.2f}"
         a, b, neutral = lineage.pair(book, f"pair-{i:02}", case, v)
-        for tag, shot in zip(("1.4", "1.5"), (a, b), strict=True):
+        for tag, shot in zip(("1.4", "1.7"), (a, b), strict=True):
             frames.append(Frame(shot.image, f"{tag}    {case.subject}", note))
         if i in crops:
             assert neutral is not None
             x, y = crops[i]
             row = HEAD + 44 + 410 * list(crops).index(i)
-            delta = ImageChops.difference(a.image, neutral)
-            for col, image in enumerate((a.image, neutral, _boost(delta, 64))):
+            direct = audit.unseparated(case.life.plant, case.amount, v, False)
+            assert audit.digest(direct) == book.neutral[-1]["unseparated_sha256"]
+            delta = ImageChops.difference(direct, neutral)
+            for col, image in enumerate((direct, neutral, _boost(delta, 64))):
                 crop = image.crop((x, y, x + 240, y + 170))
                 controls.paste(crop.resize((480, 340), Image.Resampling.NEAREST), (PAD + col * 498, row))
             label(controls, PAD, row + 355, f"{i:02}    {case.subject}    /    ({x}, {y})", 19, JADE, 480)

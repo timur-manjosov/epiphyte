@@ -11,9 +11,18 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 import firstlight
 import flow
+import render
 from aureole import atmosphere, halo, scene, water
 from jadeweave import SIZE, composition, material
-from structure import Structure
+from structure import Structure, genome_from_seed
+
+
+def unseparated(plant: Structure, m: float, voice: float, wind: bool) -> Image.Image:
+    """Paint the current material directly on the neutral 1.4 background."""
+    genome = genome_from_seed(plant.seed)
+    canvas = composition.Canvas(material.backdrop())
+    scene.expose(canvas, plant, m, genome, voice, wind, render.bloom_dye(genome, m))
+    return canvas.finish()
 
 
 def peak(plane: Image.Image) -> int:

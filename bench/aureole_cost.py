@@ -75,7 +75,7 @@ def profile(tag: str, n: int) -> Report:
 
     # Each painter binds the palette converter at import time.
     common = (
-        (foliage, "radiance", "leaf_radiance"),
+        (getattr(jadeweave, "lamina", foliage), "radiance", "leaf_radiance"),
         (wood, "radiance", "wood_radiance"),
         (Image.Image, "paste", "visible_paste"),
     )
@@ -265,7 +265,7 @@ def series(root: Path, tag: str, n: int) -> Report:
         assert a.row["inputs"] == b.row["inputs"]
         seed = tag in lumen.SEEDS
         assert (a.row["projection"], b.row["projection"]) == (
-            ("firstlight/2", "firstlight/2") if seed else ("lumenflow/1", "aureole/1")
+            ("firstlight/2", "firstlight/2") if seed else ("lumenflow/1", "aureole/2")
         )
         for proc in (a, b):
             proc.send("go")

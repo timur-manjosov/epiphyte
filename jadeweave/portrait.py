@@ -6,6 +6,7 @@ import io
 import math
 import time
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PIL import Image
@@ -16,6 +17,8 @@ from jadeweave.anatomy import Arm, Layer
 from jadeweave.leaves import Blade
 from jadeweave.material import Colour
 from structure import Genome, Structure
+
+LeafPainter = Callable[[composition.Canvas, Blade, list[bytes], composition.Ink, int], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +87,10 @@ def expose(
     water: float,
     spread: float,
     bloom: Colour,
+    leaf: LeafPainter | None = None,
 ) -> None:
-    """Deposit material and source pairs, using the same stable painter key."""
+    """Keep 1.4's neutral exposure replayable with its own intrinsic sampler."""
+    paint = foliage.paint_leaf if leaf is None else leaf
     inks = [composition.pigments(light.field(layer.body, water, share_worker)) for layer in layers]
     roots.paint(image, layers[0], spread, inks[0].field)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
@@ -100,7 +105,7 @@ def expose(
         elif isinstance(shape, Blade):
             if role not in dyes:
                 dyes[role] = foliage.membranes(layer.body.genome.bloom_hue, water, role)
-            foliage.paint_leaf(image, shape, dyes[role], ink, mark.node)
+            paint(image, shape, dyes[role], ink, mark.node)
         elif isinstance(shape, Crown):
             if shape.flower:
                 organs.blossom(image, layer, mark.node, bloom, ink.field.blossom(mark.node))

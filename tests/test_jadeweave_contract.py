@@ -82,7 +82,7 @@ sys.stdout.buffer.write(flow.paint(p,0.83,0.89,(),True))
 def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkeypatch):
     seed = s.germinate(1)
     p = s.grow(seed, s.genome_from_seed(1), 1, 2)
-    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "aureole/1"
+    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "aureole/2"
     assert render.projection(seed, RINGS) == render.projection(p, RINGS) == "rings/1"
     assert flow.paint(seed, 0.81, 1, (), True) == firstlight.portrait(1, 0.81).getvalue()
     assert flow.paint(p, 0.81, 1, RINGS, True) == render.render_rings(RINGS, 1).getvalue()
@@ -92,7 +92,8 @@ def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkey
     nord = flow.digest((flow.VERSION, "nord/1", flow._body(p).hex(), 0.81, s.root_spread(0.0), False))
     current = key(p)
     grown = flow.GROWN_RUNTIME, flow._body(p).hex(), 0.81, s.root_spread(0.0), False
-    assert current == flow.digest((flow.VERSION, "aureole/1", *grown, 0))
+    assert current == flow.digest((flow.VERSION, "aureole/2", *grown, 0))
+    assert current != flow.digest((flow.VERSION, "aureole/1", *grown, 0))
     assert jadeweave.VERSION == "lumenflow/1"
     assert current != flow.digest((flow.VERSION, jadeweave.VERSION, *grown))
     assert current != nord and current != flow.digest((flow.VERSION, "jadeweave/1", *grown))

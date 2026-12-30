@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops
 
-from jadeweave import SIZE, anatomy, composition, material, portrait
+from jadeweave import SIZE, anatomy, composition, lamina, material, portrait
 from jadeweave.anatomy import Envelope, Point
 from jadeweave.composition import Box, Plate, Transfer
 from jadeweave.material import Colour
@@ -123,7 +123,13 @@ def _bodies(plant: Structure, genome: Genome, pause: anatomy.Checkpoint) -> list
 
 
 def expose(
-    plate: Plate, plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
+    plate: composition.Canvas,
+    plant: Structure,
+    moisture: float,
+    genome: Genome,
+    voice: float,
+    wind: bool,
+    bloom: Colour,
 ) -> Frame:
     """Resolve the actual host, passenger and roots onto one working plate."""
     water, spread = portrait.readings(moisture, voice)
@@ -131,7 +137,7 @@ def expose(
     pause = portrait.share_worker
     layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
-    portrait.expose(plate, layers, marks, water, spread, bloom)
+    portrait.expose(plate, layers, marks, water, spread, bloom, lamina.paint_leaf)
     return frame(layers[0].envelope)
 
 

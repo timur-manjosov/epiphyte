@@ -275,6 +275,9 @@ def profile(
     def draw() -> bytes:
         return render.render(case.p, case.water, g, voice, False).getvalue()
 
+    # Each child uses its own renderer. Lucent projects the membranes
+    # directly, earlier checkouts use the two intrinsic panels.
+    membranes = getattr(jadeweave, "lamina", foliage)
     boundaries: list[tuple[Any, str, str]] = [
         (light, "field", "optical_graph"),
         (anatomy, "analyse", "anatomy"),
@@ -286,9 +289,9 @@ def profile(
         (wood, "paint_arm", "wood_and_silver"),
         (wood, "paint_base", "wood_and_silver"),
         (wood, "_vessel", "vessels"),
-        (foliage, "paint_leaf", "membrane"),
-        (foliage, "_threads", "shared_veins"),
-        (foliage, "_transmit", "vein_sources"),
+        (membranes, "paint_leaf", "membrane"),
+        (membranes, "_threads", "shared_veins"),
+        (membranes, "_transmit", "vein_sources"),
         (Image.Image, "transform", "leaf_mesh_and_affine"),
         (roots, "fibres", "root_geometry"),
         (roots, "paint", "root_surface_and_source"),

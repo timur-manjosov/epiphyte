@@ -28,7 +28,7 @@ def sheet(title: str, note: str, width: int, height: int) -> Image.Image:
     pen = ImageDraw.Draw(page)
     pen.line((PAD + 254, 40, PAD + width, 40), "#2c4856", 2)
     pen.line((PAD + 254, 40, PAD + 329, 40), GOLD, 2)
-    label(page, PAD, 32, "E P I P H Y T E     /     AUREOLE    1.5", 16, GOLD, 237)
+    label(page, PAD, 32, "E P I P H Y T E     /     LUCENT    1.7", 16, GOLD, 237)
     label(page, PAD, 67, title, 36, IVORY, width)
     label(page, PAD, 111, note, 19, MUTED, width)
     return page

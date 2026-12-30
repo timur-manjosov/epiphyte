@@ -54,7 +54,7 @@ import render
 import structure as s
 from aureole import atmosphere, scene
 from aureole import portrait as room_portrait
-from jadeweave import anatomy, composition, foliage, leaves, material, organs, portrait, roots, wood
+from jadeweave import anatomy, composition, foliage, lamina, leaves, material, organs, portrait, roots, wood
 
 Report = dict[str, Any]
 Clock = time.perf_counter
@@ -147,6 +147,7 @@ def reset() -> None:
     material._sky.cache_clear()
     foliage._relief.cache_clear()
     foliage._rows.cache_clear()
+    lamina._relief.cache_clear()
 
 
 def rss(pid: int) -> int:
@@ -320,7 +321,7 @@ def _stages(case: Case, mode: str, expected: bytes) -> dict[str, float]:
             (scene, "focus", "composition"),
             (room_portrait, "paint", "composition"),
             (wood, "paint_arm", "wood"),
-            (foliage, "paint_leaf", "crown"),
+            (lamina, "paint_leaf", "crown"),
             (atmosphere, "room", "room"),
             (Image.Image, "resize", "resample"),
         ]

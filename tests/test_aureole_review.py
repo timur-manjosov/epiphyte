@@ -138,7 +138,7 @@ def test_gallery_tracks_unedited_pixels_phase_sources_and_ancestry(monkeypatch, 
     book.finish()
     with (output / "manifest.csv").open() as source:
         grown, seed, study = csv.DictReader(source)
-    assert grown["renderer"] == "aureole/1" and grown["phase"] == "3"
+    assert grown["renderer"] == "aureole/2" and grown["phase"] == "3"
     assert grown["fingerprint"] == key.hex() and grown["origin"] == "simulation"
     assert grown["png_sha256"] == hashlib.sha256(data).hexdigest()
     assert grown["halo_sha256"] and not seed["halo_sha256"] and not study["halo_sha256"]
@@ -241,11 +241,16 @@ def test_neutral_control_compares_ordered_material_and_source_tiles_to_the_old_r
 
     plant = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 2)
     sample = audit.expose(plant, 1, 0, False, 2)
+    with deposits() as earlier:
+        replay(plant, 1)
     with deposits() as witness:
-        previous = replay(plant, 1)
+        original = audit.unseparated(plant, 1, 0, False)
+    assert earlier["patches"] == witness["patches"]
+    assert earlier["tiles_sha256"] != witness["tiles_sha256"]
+    assert earlier["visible_sha256"] != witness["visible_sha256"]
     assert sample.witness == witness and witness["patches"] == 6
     assert witness["visible_sha256"] == audit.digest(sample.plate.visible)
-    with Image.open(previous) as old:
+    with original as old:
         neutral, record = sample.neutral(old)
         assert record["peak_error"] == audit.peak(ImageChops.difference(neutral, old))
         assert record["neutral_sha256"] == audit.digest(neutral)
@@ -274,7 +279,11 @@ def test_comparison_rejects_mismatched_deposits_even_for_correct_final_pixels(mo
     monkeypatch.setattr(review.baseline, "earlier", lambda *_: (bytes(32), old, witness))
     a, _, control = review.lineage.pair(book, "first", case)
     assert control and control.size == a.image.size
-    assert book.frames[-1]["tiles_sha256"] == book.frames[-2]["tiles_sha256"] == witness["tiles_sha256"]
+    with deposits() as current:
+        review.audit.unseparated(case.life.plant, case.amount, 0.0, False)
+    assert book.frames[-2]["tiles_sha256"] == witness["tiles_sha256"]
+    assert book.frames[-1]["tiles_sha256"] == current["tiles_sha256"] != witness["tiles_sha256"]
+    assert book.frames[-1]["patches"] == book.frames[-2]["patches"] == witness["patches"]
     book.save("control.png", control)
     book.finish()
     with (tmp_path / "neutral.csv").open() as source:
