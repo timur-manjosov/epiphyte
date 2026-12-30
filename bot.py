@@ -1783,9 +1783,11 @@ class EpiphyteClient(discord.Client):
                 )
             finally:
                 if self._states[guild_id].channel_id != state.channel_id:
+                    # _route can publish the commit and then re-raise
+                    # cancellation. Retries belong to the previous route.
                     self._discard_opening(guild_id)
-            self._removed.pop(guild_id, None)
-            self._retries.pop(guild_id, None)
+                    self._removed.pop(guild_id, None)
+                    self._retries.pop(guild_id, None)
         if clean_up and state.channel_id and state.message_id:
             try:
                 async with self._slots, asyncio.timeout(30):

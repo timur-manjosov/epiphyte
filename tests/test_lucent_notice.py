@@ -22,13 +22,17 @@ def request(existing):
     return invocation, view.confirm.callback(invocation)
 
 
-@pytest.mark.parametrize("existing", [False, True])
-def test_cancel_after_durable_binding_preserves_publication(tmp_path, monkeypatch, existing):
+@pytest.mark.parametrize(("existing", "retry"), [(False, False), (True, False), (True, True)])
+def test_cancel_after_durable_binding_preserves_publication(tmp_path, monkeypatch, existing, retry):
     async def run():
         async with _fixture(tmp_path, monkeypatch, existing=existing) as (client, endpoint):
             monkeypatch.setattr(bot, "client", client)
             await client._connect(1)
             store = client._guild_storage(1)
+            if retry:
+                # The old, unreachable route has an outstanding backoff.
+                client._backoff(1)
+                assert 1 in client._retries
             method = "route" if existing else "save"
             write = getattr(store, method)
             loop = asyncio.get_running_loop()
@@ -54,6 +58,7 @@ def test_cancel_after_durable_binding_preserves_publication(tmp_path, monkeypatc
             with pytest.raises(asyncio.CancelledError):
                 await task
             await asyncio.wait_for(client._outbox.join(), 5)
+            assert 1 not in client._retries
             endpoint.send.assert_awaited_once()
             assert client.state(1).structure == saved.structure
             _confirmed(client, endpoint.send.await_args.kwargs["file"])
@@ -183,5 +188,32 @@ def test_slow_cleanup_cannot_confirm_a_channel_that_has_already_changed(tmp_path
             assert response.kwargs["ephemeral"] is True
             assert home.mention not in response.args[0]
             assert "changed again" in response.args[0]
+
+    asyncio.run(run())
+
+
+def test_unsaved_route_keeps_the_old_channel_and_its_retry(tmp_path, monkeypatch):
+    async def run():
+        async with _fixture(tmp_path, monkeypatch) as (client, endpoint):
+            monkeypatch.setattr(bot, "client", client)
+            await client._connect(1)
+            store = client._guild_storage(1)
+            client._backoff(1)
+            retry = client._retries[1]
+            old = client.state(1)
+
+            def decline(*args):
+                raise OSError("Unwritten route")
+
+            monkeypatch.setattr(store, "route", decline)
+            invocation, command = request(True)
+            with pytest.raises(OSError, match="Unwritten route"):
+                await command
+            assert client._retries[1] == retry
+            assert client.state(1) == old == client._storage.load_all()[1]
+            invocation.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+            invocation.followup.send.assert_not_awaited()
+            assert not client._outbox.queue
+            endpoint.send.assert_not_awaited()
 
     asyncio.run(run())
