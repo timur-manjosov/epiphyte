@@ -3286,11 +3286,16 @@ class EpiphyteClient(discord.Client):
 
     async def _publish(self, guild: int, reanchor: bool, expected: _Anchor | None = None) -> None:
         epoch = self._epochs.get(guild)
+        # A channel command may finish confirming the durable route after
+        # disconnect. Two missing epochs do not establish a live session.
+        # Ready will reconcile this binding without losing the founder.
+        if self._key and epoch is None:
+            return
         async with self._lane(guild), self._slots:
             state = self._states.get(guild)
             if not state or not state.channel_id or self._shut_down or self._epochs.get(guild) is not epoch:
                 return
-            if expected is not None and (expected != self._anchor(state) or (self._key and epoch is None)):
+            if expected is not None and expected != self._anchor(state):
                 return
             window = self._openings.get(guild)
             if window:

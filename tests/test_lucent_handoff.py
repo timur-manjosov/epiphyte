@@ -8,15 +8,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from test_bot import _make_channel, _make_interaction
 from test_clearwater import Time, client_at, message, visible_guild
 from test_clearwater_flow import channel
 
+import bot
 import flow
 import ledger
 
 
 @asynccontextmanager
-async def _fixture(tmp_path, monkeypatch):
+async def _fixture(tmp_path, monkeypatch, *, existing=True):
     clock = Time()
     client = client_at(tmp_path / "handoff.db", clock, monkeypatch)
     del client.refresh_channel_message
@@ -26,7 +28,8 @@ async def _fixture(tmp_path, monkeypatch):
     client._connection._guilds[1] = visible_guild()
     monkeypatch.setattr(flow, "paint", lambda plant, water, *args: water.hex().encode())
     try:
-        assert await client.germinate_plant(1, 100, clock.wall)
+        if existing:
+            assert await client.germinate_plant(1, 100, clock.wall)
         yield client, endpoint
     finally:
         await client.close()
@@ -41,6 +44,43 @@ def _confirmed(client, attachment):
     assert receipt == client._storage.receipts()[1]
     assert receipt.status == "sent" and receipt.content == hashlib.sha256(expected).digest()
     assert not client._retries and not client._dirty
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_binding_confirmation_crosses_a_disconnect_before_direct_refresh(tmp_path, monkeypatch, existing):
+    async def run():
+        async with _fixture(tmp_path, monkeypatch, existing=existing) as (client, endpoint):
+            monkeypatch.setattr(bot, "client", client)
+            interaction = _make_interaction()
+            home = _make_channel(200)
+            confirmed = []
+
+            async def accepted(*args, **kwargs):
+                assert client.state(1).channel_id == 200 and client.state(1).message_id is None
+                assert client._storage.load_all()[1] == client.state(1)
+                confirmed.append(client.state(1))
+                await client.on_disconnect()
+
+            if existing:
+                interaction.response.send_message.side_effect = accepted
+                await bot.epiphyte_channel.callback(interaction, home)
+            else:
+                view = bot.ConfirmGerminationView(1, home, interaction.user.id)
+                interaction.response.edit_message.side_effect = accepted
+                await view.confirm.callback(interaction)
+            assert len(confirmed) == 1
+            assert 1 not in client._boundaries
+            endpoint.send.assert_not_awaited()
+            assert not client._cache.misses
+            assert client._storage.receipts().get(1) in (None, ledger.Receipt("missing"))
+            await client.on_resumed()
+            await asyncio.wait_for(client._outbox.join(), 5)
+            assert client.state(1).clock == confirmed[0].clock
+            assert client.state(1).structure is confirmed[0].structure
+            endpoint.send.assert_awaited_once()
+            _confirmed(client, endpoint.send.await_args.kwargs["file"])
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("intent", ("creating", "editing"))
