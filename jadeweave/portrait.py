@@ -8,6 +8,7 @@ import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from PIL import Image
 
@@ -88,9 +89,11 @@ def expose(
     spread: float,
     bloom: Colour,
     leaf: LeafPainter | None = None,
+    bough: wood.Profile | None = None,
 ) -> None:
     """Keep 1.4's neutral exposure replayable with its own intrinsic sampler."""
     paint = foliage.paint_leaf if leaf is None else leaf
+    limb = wood.paint_arm if bough is None else partial(wood.paint_arm, medium=bough)
     inks = [composition.pigments(light.field(layer.body, water, share_worker)) for layer in layers]
     roots.paint(image, layers[0], spread, inks[0].field)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
@@ -101,7 +104,7 @@ def expose(
         ink = inks[role]
         shape = mark.shape
         if isinstance(shape, Arm):
-            wood.paint_arm(image, shape, bark[role], spread, ink)
+            limb(image, shape, bark[role], spread, ink)
         elif isinstance(shape, Blade):
             if role not in dyes:
                 dyes[role] = foliage.membranes(layer.body.genome.bloom_hue, water, role)

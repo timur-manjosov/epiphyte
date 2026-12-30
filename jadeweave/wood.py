@@ -13,7 +13,8 @@ from structure import NodeState
 
 # Zero is transparent. There are fewer ridges on a thin twig, independent
 # of its node count. Each knot gives a normal coordinate and reflected tone.
-_BARK = (
+Profile = tuple[tuple[float, int], ...]
+_BARK: Profile = (
     (-1.0, 7),
     (-0.94, 90),
     (-0.85, 172),
@@ -32,6 +33,9 @@ _BARK = (
     (0.83, 129),
     (0.94, 21),
 )
+# Area means of runs [0:1], [1:4], [4:7], [7:10], [10:14],
+# [14:16], [16:17] on the unpleated cross section. Retain both banks.
+BOUGH: Profile = ((-1.0, 7), (-0.94, 163), (-0.68, 141), (-0.24, 116), (0.03, 57), (0.72, 105), (0.94, 21))
 _TWIG = ((-1.0, 17), (-0.81, 162), (-0.43, 113), (0.06, 49), (0.72, 106))
 _DRY = ramp((0, (9, 24, 39)), (71, (52, 83, 78)), (146, (146, 151, 108)), (255, (233, 216, 157)))
 _JADE = ramp(
@@ -139,6 +143,7 @@ def _paint(
     lateral: bool = False,
     dead: bool = False,
     cut: bool = False,
+    medium: Profile = _BARK,
 ) -> None:
     wide = max(q.radius for q in cross)
     reach = 2 if not base else 2 + round(wide * SAMPLE * 1.3)
@@ -190,7 +195,10 @@ def _paint(
     # polygons under the even/odd fill rule, but never erase this lane.
     draw.line([(v[0], v[1]) for v in ridges], round(light * 82), width=SAMPLE * fine)
     last = contour(1.0)[::-1]
-    for u, level in _BARK if wide > 3.2 else _TWIG:
+    # The finest unpleated band is 0.06 radii wide. Below one working
+    # sample, group its neighbours before applying the very same pleat.
+    profile = _BARK if wide >= 1 / (0.06 * SAMPLE) else medium
+    for u, level in profile if wide > 3.2 else _TWIG:
         draw.polygon(contour(u) + last, round(light * level))
     if fine > 1:
         field = field.resize((w, h), Image.Resampling.BICUBIC)
@@ -235,7 +243,9 @@ def _paint(
     image.organ("wood", patch, (left, top), source)
 
 
-def paint_arm(image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink) -> None:
+def paint_arm(
+    image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink, *, medium: Profile = _BARK
+) -> None:
     """Lay a single run into the scene, using existing chronology for patina."""
     layer = arm.layer
     body = layer.body
@@ -260,6 +270,7 @@ def paint_arm(image: Canvas, arm: Arm, dye: bytes, spread: float, ink: Ink) -> N
         lateral,
         arm.dead,
         first.state is NodeState.DEAD and not arm.dead,
+        medium=medium,
     )
 
 

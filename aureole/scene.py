@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageChops
 
-from jadeweave import SIZE, anatomy, composition, lamina, material, portrait
+from jadeweave import SIZE, anatomy, composition, lamina, material, portrait, wood
 from jadeweave.anatomy import Envelope, Point
 from jadeweave.composition import Box, Plate, Transfer
 from jadeweave.material import Colour
@@ -137,7 +137,7 @@ def expose(
     pause = portrait.share_worker
     layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
-    portrait.expose(plate, layers, marks, water, spread, bloom, lamina.paint_leaf)
+    portrait.expose(plate, layers, marks, water, spread, bloom, lamina.paint_leaf, wood.BOUGH)
     return frame(layers[0].envelope)
 
 
