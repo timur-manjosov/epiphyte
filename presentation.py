@@ -58,6 +58,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 import moisture
 import snapshot
@@ -385,11 +386,16 @@ def _age_days(step_count: int, seconds_per_step: float) -> int:
     return int(step_count * seconds_per_step // _DAY_SECONDS)
 
 
+def duration(count: int, unit: Literal["second", "hour", "day", "year"]) -> str:
+    """Inflect whole units consistently across both panels and the help pages."""
+    return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
+
+
 def _age_phrase(days: int, dead: bool) -> str:
     """Say the plant's age, or — once it has died — the length of the life it had."""
     if dead:
-        return f"lived {days} days" if days else "lived less than a day"
-    return f"{days} days" if days else "first day"
+        return "lived " + duration(days, "day") if days else "lived less than a day"
+    return duration(days, "day") if days else "first day"
 
 
 def footer(state: voice.VoiceState, plant: structure.Structure, seconds_per_step: float) -> str:
@@ -441,7 +447,7 @@ def _stage_field(moisture_value: float) -> Field:
 def _age_field(plant: structure.Structure, seconds_per_step: float) -> Field:
     """Age in days rather than in growth steps: a duration a reader already owns."""
     days = _age_days(plant.step_count, seconds_per_step)
-    return Field("Age", f"{days} days" if days else "less than a day")
+    return Field("Age", duration(days, "day") if days else "less than a day")
 
 
 def _dead_wood_field(plant: structure.Structure) -> Field:
@@ -483,7 +489,7 @@ def _epiphyte_field(plant: structure.Structure, seconds_per_step: float) -> Fiel
     if plant.epiphyte is None:
         return Field("Epiphyte", "settling")
     days = _age_days(plant.epiphyte.structure.step_count, seconds_per_step)
-    return Field("Epiphyte", f"{days} days old" if days else "newly settled")
+    return Field("Epiphyte", duration(days, "day") + " old" if days else "newly settled")
 
 
 def _rings_field(rings: tuple[structure.Ring, ...]) -> Field:
@@ -493,8 +499,7 @@ def _rings_field(rings: tuple[structure.Ring, ...]) -> Field:
     bible), which is exactly what an instrument is for: the words say what the
     wood means, this says how much of it there is.
     """
-    count = len(rings)
-    return Field("Rings", "1 year" if count == 1 else f"{count} years")
+    return Field("Rings", duration(len(rings), "year"))
 
 
 def _scar_rings_field(rings: tuple[structure.Ring, ...]) -> Field:

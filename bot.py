@@ -698,10 +698,13 @@ def build_help_pages() -> list[discord.Embed]:
     tick_hours = TICK_INTERVAL_SECONDS // 3600
     tick_phrase = "once an hour" if tick_hours == 1 else f"once every {tick_hours} hours"
     wither_days = round(3 * moisture.DEFAULT_HALF_LIFE_SECONDS / (24 * 60 * 60))
+    wither_phrase = presentation.duration(wither_days, "day")
     window_hours = round(moisture.WATERING_WINDOW_SECONDS / 3600)
-    window_phrase = "a day" if window_hours == 24 else f"{window_hours} hours"
+    window_phrase = "a day" if window_hours == 24 else presentation.duration(window_hours, "hour")
     wind_seconds = round(structure.WIND_LINGER_SECONDS)
-    wind_phrase = "a minute and a half" if wind_seconds == 90 else f"{wind_seconds} seconds"
+    wind_phrase = (
+        "a minute and a half" if wind_seconds == 90 else presentation.duration(wind_seconds, "second")
+    )
 
     overview = discord.Embed(
         title="🌱 Epiphyte",
@@ -709,7 +712,7 @@ def build_help_pages() -> list[discord.Embed]:
             "One server. One plant. One measure of how alive the place is, "
             "accumulating for as long as the server lasts.\n\n"
             "Messages from people in channels I can observe water it. Silence dries it out — "
-            f"about {wither_days} days of real quiet takes it from thriving down to "
+            f"about {wither_phrase} of real quiet takes it from thriving down to "
             f"withered. It grows on its own roughly {tick_phrase}, but only while it "
             "has the moisture to afford the step, so a large plant is the record of "
             "weeks of genuine life rather than of one loud evening.\n\n"
