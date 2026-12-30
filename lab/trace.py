@@ -123,6 +123,10 @@ class Timeline:
         """Current synthetic operation, including at the point of submission."""
         return self._group.get()
 
+    def clock(self) -> tuple[int, int]:
+        """Get wall and process CPU readings on this trace's two axes."""
+        return time.perf_counter_ns() - self._start, time.process_time_ns() - self._cpu
+
     @contextmanager
     def bind(self, ordinal: int) -> Iterator[None]:
         """Associate this operation and its children with a synthetic scenario ordinal."""
