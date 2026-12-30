@@ -19,6 +19,7 @@ import json
 import platform
 import sys
 import time
+import zlib
 from pathlib import Path
 
 from PIL import Image, features
@@ -100,6 +101,7 @@ def experiment(base: Path, task: str, tags: tuple[str, ...], blocks: int, repeat
         platform=platform.platform(),
         pillow=Image.__version__,
         zlib=features.version_codec("zlib"),
+        python_zlib=zlib.ZLIB_RUNTIME_VERSION,
         baseline=control.VESPER,
         projection=aureole.VERSION,
         task=task,

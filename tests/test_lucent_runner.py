@@ -64,3 +64,30 @@ def test_no_application_settings_cross_a_controlled_process(tmp_path, monkeypatc
     assert report["observations"]["settings"]["timezone"] == "UTC"
     assert "not-a-setting" not in json.dumps(report)
     assert {q.name for q in tmp_path.iterdir()} == {k + ".png" for k in report["evidence"]["samples"]}
+
+
+def test_annual_evidence_follows_the_writer_of_its_own_edition(tmp_path):
+    import zlib
+
+    import flow
+    from lab import validation
+
+    report = runner.launch("smoke", tmp_path, False)
+    edition = report["edition"]
+    sample = report["evidence"]["samples"]["annual"]
+    assert edition["annual_runtime"][-1] == edition["python_zlib"] == zlib.ZLIB_RUNTIME_VERSION
+    assert validation._key(edition, sample) == sample["image"]["key"]
+    wrong = dict(edition, annual_runtime=None)
+    with pytest.raises(ValueError, match="annual"):
+        validation._key(wrong, sample)
+    with pytest.raises(ValueError, match="annual codec"):
+        validation._key(dict(edition, python_zlib="wrong"), sample)
+    old = dict(edition, annual="rings/1")
+    old.pop("annual_runtime")
+    sample["image"]["projection"] = "rings/1"
+    seed = sample["inputs"]["seed"]
+    years = [(r["year"], r["vitality"], r["scarred"]) for r in sample["inputs"]["rings"]]
+    assert validation._key(old, sample) == flow.digest((flow.VERSION, "rings/1", seed, years)).hex()
+    sample["image"]["projection"] = "rings/3"
+    with pytest.raises(ValueError, match="annual"):
+        validation._key(dict(edition, annual="rings/3"), sample)

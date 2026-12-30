@@ -10,6 +10,7 @@ import struct
 import sys
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
@@ -19,7 +20,6 @@ from functools import partial
 from typing import TypeVar
 
 import PIL
-from PIL import features
 
 import aureole
 import render
@@ -28,7 +28,10 @@ import structure
 from jadeweave import portrait
 
 VERSION = ("clearwater/1", PIL.__version__, render.WIDTH, render.HEIGHT)
-GROWN_RUNTIME = (sys.implementation.name, tuple(sys.version_info), features.version_codec("zlib"))
+# Both new projections call Python's compressobj. The Pillow wheel can
+# carry a different codec. Keep the two contracts independently versionable.
+GROWN_RUNTIME = (sys.implementation.name, tuple(sys.version_info), zlib.ZLIB_RUNTIME_VERSION)
+RINGS_RUNTIME = GROWN_RUNTIME
 MAX_CACHE = 32
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ENTRY = 1024 * 1024
@@ -226,7 +229,7 @@ def fingerprint(
     """Version each projection separately. A grown body includes both genome seeds."""
     domain = render.projection(plant, rings)
     if domain == render.RINGS:
-        return digest((VERSION, domain, plant.seed, [astuple(r) for r in rings]))
+        return digest((VERSION, domain, RINGS_RUNTIME, plant.seed, [astuple(r) for r in rings]))
     if domain == render.FIRSTLIGHT:
         return digest((VERSION, domain, plant.seed, water))
     aureole.check_phase(phase)

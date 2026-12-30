@@ -34,7 +34,7 @@ def test_annual_receipt_changes_with_the_projection_but_never_with_weather():
     p = s.germinate(SEED)
     assert render.projection(p, record) == "rings/2"
     frozen = [astuple(r) for r in record]
-    key = flow.digest((flow.VERSION, "rings/2", SEED, frozen))
+    key = flow.digest((flow.VERSION, "rings/2", flow.RINGS_RUNTIME, SEED, frozen))
     assert key != flow.digest((flow.VERSION, "rings/1", SEED, frozen))
     assert flow.fingerprint(p, 0.1, 0.2, record, False, 0) == key
     assert flow.fingerprint(p, 1, 1, record, True, 3) == key

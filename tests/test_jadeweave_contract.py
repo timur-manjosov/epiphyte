@@ -88,7 +88,9 @@ def test_portrait_domains_change_independently_and_replace_only_the_revised_rece
     assert flow.paint(p, 0.81, 1, RINGS, True) == render.render_rings(RINGS, 1).getvalue()
     expected_seed = flow.digest((flow.VERSION, "firstlight/2", 1, 0.81))
     assert expected_seed != flow.digest((flow.VERSION, "firstlight/1", 1, 0.81))
-    expected_rings = flow.digest((flow.VERSION, "rings/2", 1, [astuple(r) for r in RINGS]))
+    expected_rings = flow.digest(
+        (flow.VERSION, "rings/2", flow.RINGS_RUNTIME, 1, [astuple(r) for r in RINGS])
+    )
     assert expected_rings != flow.digest((flow.VERSION, "rings/1", 1, [astuple(r) for r in RINGS]))
     nord = flow.digest((flow.VERSION, "nord/1", flow._body(p).hex(), 0.81, s.root_spread(0.0), False))
     current = key(p)

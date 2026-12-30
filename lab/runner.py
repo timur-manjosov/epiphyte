@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import TypeVar
 
@@ -79,6 +80,7 @@ def _edition(root: Path) -> Report:
         implementation=sys.implementation.name,
         pillow=PIL.__version__,
         zlib=features.version_codec("zlib"),
+        python_zlib=zlib.ZLIB_RUNTIME_VERSION,
         sqlite=sqlite3.sqlite_version,
         discord=discord.__version__,
         model={
@@ -90,6 +92,7 @@ def _edition(root: Path) -> Report:
         seed=render.FIRSTLIGHT,
         grown=aureole.VERSION,
         annual=render.RINGS,
+        annual_runtime=list(flow.RINGS_RUNTIME) if hasattr(flow, "RINGS_RUNTIME") else None,
         voice=voice.VERSION,
         annual_voice=getattr(voice, "ANNUAL_VERSION", "ring-voice/1"),
         media=vesper.VERSION,

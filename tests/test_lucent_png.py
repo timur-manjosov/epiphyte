@@ -45,3 +45,48 @@ def test_fixed_predictions_reverse_in_every_channel(size):
 def test_room_writer_refuses_mislabelling_other_formats(mode):
     with pytest.raises(ValueError, match="RGB"):
         portrait.encode(Image.new(mode, (5, 6)))
+
+
+def test_custom_writer_versions_are_local_to_the_two_current_domains(monkeypatch):
+    import sys
+    from dataclasses import astuple
+
+    from PIL import features
+
+    import flow
+    import structure as s
+    from vesper import media
+
+    seed = s.germinate(42)
+    stem = s.grow(seed, s.genome_from_seed(42), 1.0, 1)
+    annual = (s.Ring(2022, 0.64, True),)
+    # PngImagePlugin can report a different zlib from compressobj.
+    codec = sys.implementation.name, tuple(sys.version_info), zlib.ZLIB_RUNTIME_VERSION
+    assert flow.GROWN_RUNTIME == flow.RINGS_RUNTIME == codec
+
+    def keys():
+        closed = flow.fingerprint(seed, 1.0, 0, (), False)
+        open_ = flow.fingerprint(stem, 1.0, 0, (), False)
+        section = flow.fingerprint(stem, 1.0, 0, annual, False)
+        return closed, open_, section, media.fingerprint(open_, "first_growth")
+
+    closed, opened, section, gif = keys()
+    assert closed == flow.digest((flow.VERSION, "firstlight/2", 42, 1.0))
+    assert opened == flow.digest(
+        (flow.VERSION, "aureole/2", codec, flow._body(stem).hex(), 1.0, s.root_spread(0), False, 0)
+    )
+    assert section == flow.digest((flow.VERSION, "rings/2", codec, 42, [astuple(r) for r in annual]))
+    legacy = (*codec[:-1], features.version_codec("zlib"))
+    assert opened != flow.digest(
+        (flow.VERSION, "aureole/1", legacy, flow._body(stem).hex(), 1.0, s.root_spread(0), False, 0)
+    )
+    assert section != flow.digest((flow.VERSION, "rings/1", 42, [astuple(r) for r in annual]))
+    other = (*codec[:-1], codec[-1] + "-different")
+    with monkeypatch.context() as change:
+        change.setattr(flow, "RINGS_RUNTIME", other)
+        a, b, c, d = keys()
+        assert a == closed and b == opened and c != section and d == gif
+    with monkeypatch.context() as change:
+        change.setattr(flow, "GROWN_RUNTIME", other)
+        a, b, c, d = keys()
+        assert a == closed and b != opened and c == section and d != gif

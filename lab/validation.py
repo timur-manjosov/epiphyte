@@ -83,7 +83,15 @@ def _key(edition: Report, sample: Report) -> str:
     if inputs["rings"]:
         domain = edition["annual"]
         years = [[r["year"], r["vitality"], r["scarred"]] for r in inputs["rings"]]
-        key = flow.digest((version, domain, seed, years))
+        if domain == "rings/1":
+            key = flow.digest((version, domain, seed, years))
+        elif domain == "rings/2" and edition.get("annual_runtime"):
+            runtime = edition["annual_runtime"]
+            if runtime[-1] != edition["python_zlib"]:
+                raise ValueError("Wrong annual codec")
+            key = flow.digest((version, domain, runtime, seed, years))
+        else:
+            raise ValueError("Unknown or incomplete annual projection")
     elif p["nodes"] == 1 and p["tips"] == [0]:
         domain = edition["seed"]
         key = flow.digest((version, domain, seed, water))
