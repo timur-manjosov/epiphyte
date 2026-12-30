@@ -536,11 +536,12 @@ class Storage:
             if row[0] not in self._blocked
         ]
 
-    def expire(self, guild: int, now: float) -> None:
+    def expire(self, guild: int, now: float) -> list[tuple[str, bytes]]:
+        """Return the removed window keys only after successful UTC maintenance."""
         self._guard(guild)
         with self._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            ledger.prune(db, guild, now)
+            return ledger.prune(db, guild, now)
 
     def contribute(
         self,

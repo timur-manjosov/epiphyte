@@ -67,6 +67,15 @@ succession clears all three presence tables, active rooms and fragments,
 voice windows and the departed year's live records. Water and reaction caps,
 replay protection, threads and day aggregates cross that boundary.
 
+The pulse cannot drop a contribution window from memory ahead of
+an earlier input waiting for its guild timeline. Under that timeline
+the UTC sweep reads the keys being retired in the same immediate
+transaction as their deletion. Publish those removals only on commit,
+including on cancellation while waiting for the writer. A failed
+sweep leaves both copies intact. Between sweeps the next quote applies
+the same 24-hour boundary as the storage check. A wall clock that
+later moves back cannot restore rows already removed.
+
 Only routing IDs (guild, channel, thread and living message) remain directly
 addressable. The Gateway adapter and short-lived interaction authorization need
 person IDs transiently. The library message cache is disabled. Neither activity
@@ -175,6 +184,12 @@ Disconnect, restart, failed settlement or succession can lose partial evidence.
 A new qualifying callback is needed to establish a room again. The durable
 window tracks only banked credits. Duplicate joins into the same known room
 have no effect. A repeated event lacks a universal Discord transaction ID.
+
+Test a fragment's age at settlement, using the accepted boundary.
+Between settlements the scheduler can discard expired fragments at
+the guild's last published wall time. Its own later timestamp cannot
+invalidate a partial credit before a waiting departure has settled.
+See [the expiry interleavings](../tests/test_lucent_expiry.py).
 
 For a fixed 24-hour window with n prior credits the next amount is
 `0.05 × 0.5ⁿ`. The mathematical sum after k credits is

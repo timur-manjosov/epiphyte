@@ -2097,7 +2097,7 @@ class EpiphyteClient(discord.Client):
         balances = {}
         for person in sorted(session.audible, key=str):
             key = guild_id, person
-            n, left = structure.voice_credits(self._voice_seconds.get(key, 0.0) + earned)
+            n, left = structure.voice_credits(self._fragment(key, now) + earned)
             balances[key] = left
             if n:
                 credits.append(self._quote(guild_id, "voice", person, now, n)[0])
@@ -2347,36 +2347,38 @@ class EpiphyteClient(discord.Client):
         last = self._typing.get(guild_id)
         return structure.wind_is_stirring(None if last is None else now - last)
 
-    def _prune_watering_windows(self, now: float) -> None:
-        """Drop watering windows whose window has fully elapsed.
+    def _fragment(self, key: tuple[int, Person], now: float) -> float:
+        """Only unexpired seconds can complete a later voice credit."""
+        if now - self._fragment_at.get(key, now) >= moisture.WATERING_WINDOW_SECONDS:
+            return 0.0
+        return self._voice_seconds.get(key, 0.0)
 
-        Without this, every (guild, user) pair that has ever watered would stay in
-        memory for the bot's entire uptime — tracking everyone who ever has,
-        instead of just who currently does. Run once per metabolic tick, since it
-        already sweeps on a steady real-time interval.
+    def _prune_watering_windows(self, now: float | None) -> None:
+        """Sweep transient balances without moving any clock past a waiting event.
 
-        Purely a memory sweep, never a behaviour change: an elapsed window is one
-        :func:`moisture.next_watering` would reset on its next use anyway, so
-        dropping it here cannot hand anybody back a fresh full-strength watering
-        they had not already earned by waiting. The voice and reaction windows
-        are swept alongside the message ones for the same reason, together with
-        any sub-credit voice fragment left over from a call that ended long ago.
+        Installed windows follow the actual SQL deletions in _expire. For
+        fragments the scheduler can use the last published guild clock.
+        The check on use is exact even between sweeps. Simulations without
+        a ledger supply a single instant and own the windows themselves.
         """
-        for windows in (self._windows, self._voice_windows, self._reaction_windows):
-            expired = [
-                key
-                for key, window in windows.items()
-                if now - window.window_start >= moisture.WATERING_WINDOW_SECONDS
-            ]
-            for key in expired:
-                del windows[key]
-        for key in [
-            key
-            for key, seconds in self._voice_seconds.items()
-            if seconds <= 0.0 or now - self._fragment_at.get(key, now) >= moisture.WATERING_WINDOW_SECONDS
-        ]:
-            del self._voice_seconds[key]
-            self._fragment_at.pop(key, None)
+        if now is not None and not self._key:
+            for windows in (self._windows, self._voice_windows, self._reaction_windows):
+                for key in [
+                    pair
+                    for pair, window in windows.items()
+                    if now - window.window_start >= moisture.WATERING_WINDOW_SECONDS
+                ]:
+                    del windows[key]
+        for key in list(self._voice_seconds):
+            at = now
+            if at is None:
+                clock = self._states[key[0]].clock
+                if clock is None:
+                    continue
+                at = clock.wall
+            if self._fragment(key, at) <= 0.0:
+                del self._voice_seconds[key]
+                self._fragment_at.pop(key, None)
 
     async def _reclaim_after_reseed(self) -> None:
         """Run VACUUM after a generational reseed, off the event loop.
@@ -2601,8 +2603,15 @@ class EpiphyteClient(discord.Client):
         store = self._guild_storage(guild)
         if store is None:
             return
+        removed: list[tuple[str, bytes]] = []
         async with self._guild_db_lock(guild):
-            cancelled = await _finish_write(lambda: store.expire(guild, now))
+            cancelled = await _finish_write(lambda: removed.extend(store.expire(guild, now)))
+        # A waiting input with an earlier receipt owns the old price.
+        # Forget only what this guild has actually retired, even if the
+        # writer was cancelled during the commit or UTC later recedes.
+        for domain, person in removed:
+            windows, _ = self._accounts(domain)
+            windows.pop((guild, person), None)
         for accounts in (self._author_presence, self._voice_presence, self._reactor_presence):
             entries = accounts.get(guild, {})
             for person in [p for p, (_, last) in entries.items() if last < now - ledger.RETENTION]:
@@ -2772,7 +2781,7 @@ class EpiphyteClient(discord.Client):
             if self._online:
                 for g in self.guilds:
                     self._visibility(g)
-            self._prune_watering_windows(time.time())
+            self._prune_watering_windows(None if self._key else time.time())
             for guild, state in list(self._states.items()):
                 if self._shut_down:
                     return
