@@ -96,17 +96,26 @@ def _remove_stale_temps(directory: Path) -> None:
             print(f"warning: could not remove stale {leftover.name}: {error}", file=sys.stderr)
 
 
+def _require_pages(db: sqlite3.Connection) -> None:
+    # SQLite accepts a zero-byte reservation as a pristine empty database.
+    # A backup of it can even initialise a new header on the destination.
+    # Check the logical source first, including its committed WAL frames.
+    if db.execute("PRAGMA page_count").fetchone()[0] < 1:
+        raise BackupError("No SQLite database pages")
+
+
 def verify(path: str | os.PathLike[str]) -> None:
     """Raise :class:`BackupError` unless ``path`` is an intact SQLite database.
 
-    Opens the file read-only, so verifying a copy never creates sidecar files
-    next to it and never modifies it.
+    A structural check on a nonempty file. A successful result alone
+    proves neither the intended population nor its history or key binding.
     """
     try:
         connection = sqlite3.connect(read_only_uri(path), uri=True)
     except sqlite3.Error as error:
         raise BackupError(f"cannot open {path}: {error}") from error
     try:
+        _require_pages(connection)
         result = connection.execute("PRAGMA integrity_check").fetchall()
     except sqlite3.Error as error:
         raise BackupError(f"cannot check {path}: {error}") from error
@@ -123,6 +132,18 @@ def _fsync_directory(directory: Path) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _check_destination(source: Path, target: Path) -> None:
+    """Keep the replacement separate from both SQLite file families."""
+    origin = source.resolve()
+    suffixes = ("-wal", "-shm", "-journal")
+    if target.resolve() in (origin, *(Path(str(origin) + s) for s in suffixes)) or (
+        target.exists() and target.samefile(origin)
+    ):
+        raise BackupError("Choose a backup outside the source database and its sidecars")
+    if any(os.path.lexists(str(target) + s) for s in suffixes):
+        raise BackupError("Choose a backup name without existing SQLite sidecars")
 
 
 def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path:
@@ -157,6 +178,7 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
     dest_path = Path(dest)
     if not source_path.is_file():
         raise BackupError(f"source {source_path} does not exist")
+    _check_destination(source_path, dest_path)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     _remove_stale_temps(dest_path.parent)
     descriptor, temp_name = tempfile.mkstemp(
@@ -172,6 +194,7 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
                 closing(sqlite3.connect(read_only_uri(source_path), uri=True)) as reader,
                 closing(sqlite3.connect(temp_path)) as writer,
             ):
+                _require_pages(reader)
                 reader.backup(writer)
                 # The copied header still says WAL; a backup file must stand alone.
                 writer.execute("PRAGMA journal_mode=DELETE")
@@ -182,6 +205,7 @@ def backup(source: str | os.PathLike[str], dest: str | os.PathLike[str]) -> Path
         try:
             with open(temp_path, "rb+") as handle:
                 os.fsync(handle.fileno())
+            _check_destination(source_path, dest_path)
             os.replace(temp_path, dest_path)
         except OSError as error:
             raise BackupError(f"could not move the verified copy to {dest_path}: {error}") from error
