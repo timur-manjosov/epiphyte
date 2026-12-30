@@ -110,7 +110,7 @@ def correspondence(name: str, old: Report, exact: Report, detail: Report, final:
         else:
             voices = ("vesper-voice/1", "vesper-voice/1")
         trial = comparison._Trial(name, True, "same", "samples")
-        changes = list(comparison._specimen(trial, old, row, voices))
+        changes = list(comparison._specimen(trial, old, row, voices, current=complete))
         revised = complete or not annual
         if (
             comparison.holds(changes)

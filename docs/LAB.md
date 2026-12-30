@@ -240,8 +240,12 @@ for the separately approved maintenance window.
   A self-contained digest does not authenticate its own origin.
 
 An exact paired contract reads `same`. A scoped version change with
-matching inputs and a changed media key, a confined singular day
-correction or the revised annual words can read `expected`. For
+matching inputs and a changed media key, the singular day correction,
+the amended flower description or the revised annual words can read
+`expected`. A flower requires the historical selection of one or more
+tips. The new sentence names the organ even when the centre is hidden.
+The comparator checks singular or plural and requires the same precise
+correction in the clip. Its introductory sentence cannot change. For
 `ring-voice/1` to `ring-voice/2` the comparison rebuilds the heading,
 first paragraph and alt text from the historical inputs. Death,
 germination and rebirth keep priority over annual speech. The remainder

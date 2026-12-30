@@ -162,7 +162,7 @@ def test_description_tracks_only_visible_organs_and_living_tips():
     assert s.has_seeded(p)
     full = presentation.alt_text(p, 0.72)
     assert all(word in full for word in ("folded", "flower", "seed head"))
-    assert "veins" in full and "glow" in full
+    assert "Fine veins shine" in full and "The plant bears flowers." in full
     assert not any(word in full for word in ("soil", "wind", "root"))
     dry = presentation.alt_text(p, 0)
     assert "leafless" in dry and "seed head" in dry and "flower" not in dry

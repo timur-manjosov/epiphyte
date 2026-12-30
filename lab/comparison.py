@@ -140,14 +140,29 @@ def _words(a: Report, b: Report, inputs: Report, voices: tuple[str, str]) -> str
     return "unexpected"
 
 
-def _specimen(trial: _Trial, a: Report, b: Report, voices: tuple[str, str]) -> Iterator[Difference]:
+def _flower_alt(a: Report, alt: str) -> str:
+    # Only the selected organs justify a change. Keep the rest of the
+    # historical description byte for byte, including any guest.
+    tips = a["biology"].get("flower_tips")
+    if not tips or a["inputs"]["rings"] or a["image"]["projection"] != _GROWN[0]:
+        return alt
+    if len(tips) == 1:
+        return alt.replace("A flower glows at its centre.", "The plant bears one flower.", 1)
+    return alt.replace("The flowers have glowing centres.", "The plant bears flowers.", 1)
+
+
+def _specimen(
+    trial: _Trial, a: Report, b: Report, voices: tuple[str, str], *, current: bool = True
+) -> Iterator[Difference]:
     yield trial.result("inputs", a["inputs"], b["inputs"])
     yield trial.result("biology", a["biology"], b["biology"])
     for key in sorted(set(a["history"]) | set(b["history"])):
         yield trial.result(key, a["history"].get(key), b["history"].get(key), (key, key))
     x, y = a["words"], b["words"]
-    required = bool(a["inputs"]["rings"]) and voices == _RETROSPECTIVE
-    yield trial.result("wording", x, y, voices, _words(x, y, a["inputs"], voices), required=required)
+    alt = _flower_alt(a, x["alt"]) if current else x["alt"]
+    required = alt != x["alt"] or (bool(a["inputs"]["rings"]) and voices == _RETROSPECTIVE)
+    wording = _words(dict(x, alt=alt), y, a["inputs"], voices)
+    yield trial.result("wording", x, y, voices, wording, required=required)
     old, new = a["image"], b["image"]
     versions = old["projection"], new["projection"]
     allowed = _version(versions) if old["key"] != new["key"] else "unexpected"
@@ -157,7 +172,13 @@ def _specimen(trial: _Trial, a: Report, b: Report, voices: tuple[str, str]) -> I
     p, q = a["motion"], b["motion"]
     if p or q:
         versions = (p["version"] if p else "", q["version"] if q else "")
-        if not p or not q or p["key"] == q["key"] or p["alt"] != q["alt"]:
+        if (
+            not p
+            or not q
+            or p["key"] == q["key"]
+            or not p["alt"].endswith(x["alt"])
+            or p["alt"].removesuffix(x["alt"]) + alt != q["alt"]
+        ):
             allowed = "unexpected"
         elif versions[0] != versions[1]:
             allowed = "review"

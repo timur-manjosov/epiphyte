@@ -159,3 +159,39 @@ def test_a_declared_record_upgrade_requires_the_new_description_even_when_unedit
     run = _annual()
     run["candidate"]["samples"]["seed"]["words"] = deepcopy(run["vesper"]["samples"]["seed"]["words"])
     assert matrix(run)["wording"].finding == "unexpected"
+
+
+@pytest.mark.parametrize(
+    ("tips", "original", "actual"),
+    [
+        ([2250], "A flower glows at its centre.", "The plant bears one flower."),
+        ([2, 4], "The flowers have glowing centres.", "The plant bears flowers."),
+    ],
+)
+def test_a_flower_correction_is_narrow_and_carries_through_to_the_clip(tips, original, actual):
+    run = pair()
+    for arm, text, key in zip(run.values(), (original, actual), ("11", "12"), strict=True):
+        sample = arm["samples"]["seed"]
+        sample["biology"]["flower_tips"] = tips
+        sample["words"]["alt"] = "Fine veins. " + text
+        sample["motion"] = dict(
+            file="seed.gif",
+            version="vesper/animation/1",
+            alt="Light briefly highlights the plant in flower. " + sample["words"]["alt"],
+            key=key,
+        )
+    expected = matrix(run)
+    assert expected["wording"].finding == expected["opening"].finding == "expected"
+    stale = deepcopy(run)
+    for record in ("words", "motion"):
+        stale["candidate"]["samples"]["seed"][record]["alt"] = run["vesper"]["samples"]["seed"][record]["alt"]
+    assert matrix(stale)["wording"].finding == matrix(stale)["opening"].finding == "unexpected"
+    wrong = deepcopy(run)
+    wrong["candidate"]["samples"]["seed"]["motion"]["alt"] = "A replay. Fine veins. " + actual
+    assert matrix(wrong)["opening"].finding == "unexpected"
+    wrong = deepcopy(run)
+    for arm in wrong.values():
+        arm["samples"]["seed"]["biology"]["flower_tips"] = []
+    assert matrix(wrong)["wording"].finding == matrix(wrong)["opening"].finding == "unexpected"
+    run["candidate"]["samples"]["seed"]["words"]["alt"] += " Extra light."
+    assert matrix(run)["wording"].finding == "unexpected"

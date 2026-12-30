@@ -904,9 +904,9 @@ def alt_text(
     if state.blooming:
         flowers = sum(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
         if flowers:
-            sentences.append(
-                "A flower glows at its centre." if flowers == 1 else "The flowers have glowing centres."
-            )
+            # A selected cup may lie behind a fan. Only the optional optical
+            # exposure establishes whether its light survives occlusion.
+            sentences.append("The plant bears one flower." if flowers == 1 else "The plant bears flowers.")
     if state.seeded:
         heads = sum(leaves.fruit(plant, i) for i in plant.active_tips)
         if heads:
