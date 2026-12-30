@@ -88,3 +88,45 @@ def test_no_trailing_application_assertions_or_unbounded_gc_callbacks_in_the_mea
                 assert "counters" not in result
 
     asyncio.run(run())
+
+
+def test_extract_only_closed_operations_from_this_window_with_its_actual_public_workers(tmp_path):
+    import structure
+    from lab import receipts, transport
+
+    async def run():
+        clock, book = transport.Clock(), transport.Messages()
+        path, key = receipts.prepare(tmp_path, [(structure.germinate(i), 1.0) for i in range(1, 4)], clock)
+        with windows.record(True) as trace:
+            assert trace
+            async with transport.session(path, key, clock, book) as client:
+                await transport.publish(client)
+                for _ in range(59):
+                    clock.advance(60)
+                    await client.metabolic_tick()
+                clock.advance(60)
+                async with windows.measure(trace) as result:
+                    await client.metabolic_tick()
+                    await client._outbox.join()
+                book.confirm(client)
+
+        windows.finish(trace, result)
+        rows = result["trace"]["rows"]
+        assert rows and result["begin_ns"] <= rows[0].ns <= rows[-1].ns <= result["drained_ns"]
+        counts = result["diagnosis"]["durations_ms"]
+        assert len(counts["TICK"]) == 1
+        assert len(counts["SAVE"]) == len(counts["PUBLISH"]) == len(counts["OUTBOX"]) == 3
+        assert len(counts["DB_WAIT"]) >= 3
+        assert len(counts["MOCK"]) == 3
+        assert len({r.group for r in rows if r.phase == Phase.OUTBOX}) == 3
+        assert all(r.lane for r in rows if r.phase == Phase.SAVE)
+        assert not any(r.lane for r in rows if r.phase == Phase.MOCK)
+        assert sum(r.phase == Phase.WAKE for r in rows) == len(result["wakes_ms"])
+        assert [r.ns - r.due for r in rows if r.phase == Phase.WAKE] == [
+            round(v * 1e6) for v in result["wakes_ms"]
+        ]
+        assert all(r.ns >= result["begin_ns"] for r in rows)
+        with pytest.raises(ValueError):
+            windows.finish(trace, dict(result, wakes_ms=[]))
+
+    asyncio.run(run())

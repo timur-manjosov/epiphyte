@@ -26,6 +26,7 @@ import structure
 from aureole import portrait as room
 from jadeweave import anatomy, portrait
 from lab.trace import Phase, Timeline
+from lab.transport import Messages
 from vesper import media
 
 if TYPE_CHECKING:
@@ -158,6 +159,21 @@ def observe(trace: Timeline) -> Iterator[None]:
     cls = bot.EpiphyteClient
     offer = flow.Outbox.offer
     deliver = cls._deliver
+    visits = itertools.count(30_001)
+    lock_for = cls._guild_db_lock
+    acquire = asyncio.Lock.acquire
+    tracked: set[asyncio.Lock] = set()
+
+    def db_lock(client: bot.EpiphyteClient, guild: int) -> asyncio.Lock:
+        lock = lock_for(client, guild)
+        tracked.add(lock)
+        return lock
+
+    async def lock_wait(lock: asyncio.Lock) -> bool:
+        if lock not in tracked:
+            return await acquire(lock)
+        with trace.span(Phase.DB_WAIT):
+            return await acquire(lock)
 
     def request(box: flow.Outbox, guild: int) -> bool:
         accepted = offer(box, guild)
@@ -166,7 +182,7 @@ def observe(trace: Timeline) -> Iterator[None]:
 
     async def delivery(client: bot.EpiphyteClient, guild: int) -> None:
         trace.point(Phase.QUEUE, len(client._outbox.queue))
-        with trace.span(Phase.OUTBOX, len(client._outbox.active)):
+        with trace.bind(next(visits)), trace.span(Phase.OUTBOX, len(client._outbox.active)):
             await deliver(client, guild)
 
     def sync(owner: object, name: str, phase: Phase) -> None:
@@ -175,6 +191,8 @@ def observe(trace: Timeline) -> Iterator[None]:
     with ExitStack() as hooks:
         _workers(trace, hooks)
         hooks.enter_context(connections(trace))
+        hooks.enter_context(patch.object(cls, "_guild_db_lock", db_lock))
+        hooks.enter_context(patch.object(asyncio.Lock, "acquire", lock_wait))
         hooks.enter_context(patch.object(flow.Outbox, "offer", request))
         hooks.enter_context(patch.object(cls, "_deliver", delivery))
         hooks.enter_context(
@@ -183,6 +201,13 @@ def observe(trace: Timeline) -> Iterator[None]:
         hooks.enter_context(
             patch.object(cls, "metabolic_tick", _waiting(trace, Phase.TICK, cls.metabolic_tick))
         )
+        hooks.enter_context(
+            patch.object(cls, "_store_tick", _waiting(trace, Phase.STORE_TICK, cls._store_tick))
+        )
+        sync(Messages, "wrote", Phase.MOCK)
+        sync(storage.Storage, "save_tick", Phase.SAVE)
+        sync(storage.Storage, "_guard", Phase.GUARD)
+        sync(storage.Storage, "_decode", Phase.DECODE)
         sync(cls, "_drawing", Phase.SNAPSHOT)
         sync(cls, "_fold_year", Phase.PUBLISH)
         sync(structure, "grow", Phase.ADVANCE)

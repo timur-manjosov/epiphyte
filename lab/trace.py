@@ -60,6 +60,12 @@ class Phase(IntEnum):
     SQL_CHECKPOINT = auto()
     BACKUP = auto()
     COLLECTION = auto()
+    SAVE = auto()
+    GUARD = auto()
+    DECODE = auto()
+    DB_WAIT = auto()
+    STORE_TICK = auto()
+    MOCK = auto()
 
 
 class Edge(IntEnum):
@@ -137,7 +143,7 @@ class Timeline:
         finally:
             self._group.reset(token)
 
-    def _record(self, phase: Phase, edge: Edge, value: int = 0, target: int | None = None) -> None:
+    def _record(self, phase: Phase, edge: Edge, value: int = 0, target: int | None = None) -> int:
         if type(phase) is not Phase:
             raise TypeError("Unknown phase")
         _count(value)
@@ -145,7 +151,7 @@ class Timeline:
             data, i = self._data, self._size
             if i == len(data):
                 self.dropped += 1
-                return
+                return 0
             data[i] = time.perf_counter_ns() - self._start
             data[i + 1] = time.process_time_ns() - self._cpu
             data[i + 2] = time.thread_time_ns()
@@ -156,14 +162,15 @@ class Timeline:
             data[i + 7] = value
             data[i + 8] = 0 if target is None else target - self._start
             self._size += _WIDTH
+            return data[i] - data[i + 8]
 
     def point(self, phase: Phase, value: int = 0, *, target: int | None = None) -> None:
         """Mark a count or scheduled event. Target uses perf_counter_ns."""
         self._record(phase, Edge.POINT, value, target)
 
-    def wake(self, target: int) -> None:
-        """Record both the intended and actual loop wakeup on the same axis."""
-        self.point(Phase.WAKE, target=target)
+    def wake(self, target: int) -> int:
+        """Return the recorded difference in ns, without taking a second reading."""
+        return self._record(Phase.WAKE, Edge.POINT, target=target)
 
     @contextmanager
     def span(self, phase: Phase, value: int = 0) -> Iterator[None]:

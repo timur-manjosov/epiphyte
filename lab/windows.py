@@ -79,14 +79,12 @@ async def measure(trace: Timeline | None) -> AsyncIterator[Report]:
         while not end:
             due = time.perf_counter_ns() + _TICK
             await asyncio.sleep(_TICK / 1e9)
-            wake = time.perf_counter_ns()
             if end and due > end:
                 return
+            delay = trace.wake(due) if trace else time.perf_counter_ns() - due
             if len(ticks) == _MAX_WAKES:
                 raise ValueError("Split the workload into shorter windows")
-            ticks.append(max(0.0, (wake - due) / 1e6))
-            if trace:
-                trace.wake(due)
+            ticks.append(max(0.0, delay / 1e6))
 
     with _sample(trace, result):
         task = asyncio.create_task(ticker())
@@ -101,6 +99,8 @@ async def measure(trace: Timeline | None) -> AsyncIterator[Report]:
             if trace:
                 result["end_ns"] = trace.clock()[0]
             await task
+            if trace:
+                result["drained_ns"] = trace.clock()[0]
     result.update(
         wall_ms=(end - start) / 1e6,
         cpu_ms=(used - cpu) / 1e6,
@@ -188,3 +188,16 @@ def correlate(marks: Sequence[Stamp], counters: Sequence[Counters]) -> Report:
             )
         )
     return dict(durations_ms=dict(durations), thread_cpu_ms=dict(cpu), pauses=pauses)
+
+
+def finish(trace: Timeline | None, result: Report) -> None:
+    """Keep the measured window only. Late wakes include deadlines through the last completion."""
+    if not trace:
+        return
+    data = trace.export()
+    data["rows"] = rows = [s for s in data["rows"] if result["begin_ns"] <= s.ns <= result["drained_ns"]]
+    if data["dropped"] or result["wakes_ms"] != [
+        max(0.0, (s.ns - s.due) / 1e6) for s in rows if s.phase == Phase.WAKE
+    ]:
+        raise ValueError("Incomplete diagnostic window")
+    result.update(trace=data, diagnosis=correlate(rows, result["counters"]))
