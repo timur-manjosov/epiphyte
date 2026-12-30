@@ -883,9 +883,31 @@ def _ring_pick(pool: tuple[str, ...], seed: int, rings: int, category: str) -> s
     on show nor disturb anything the plant says on the other days of the year —
     see :data:`_RING_TITLES`.
     """
-    key = f"{ANNUAL_VERSION}|{seed}|{category}|{rings}"
-    digest = hashlib.blake2b(key.encode(), digest_size=8).digest()
-    return pool[int.from_bytes(digest, "big") % len(pool)]
+    # Read a whole family once in each block. A shuffle on its own can
+    # still put the same line either side of a boundary. Reserve the first
+    # line of the next block and, on a collision, exchange the last two of
+    # this block. With at least three lines the first never has to move,
+    # so a read needs no history, look-back or recursive repair.
+    size = len(pool)
+    if size < 3:
+        raise ValueError("An annual family needs at least three different lines")
+    block, offset = divmod(rings - 1, size)
+
+    def draw(number: int) -> int:
+        first_year = number * size + 1
+        key = f"{ANNUAL_VERSION}|{seed}|{category}|{first_year}"
+        digest = hashlib.blake2b(key.encode(), digest_size=8).digest()
+        return int.from_bytes(digest, "big")
+
+    deck = list(pool)
+    order: list[str] = []
+    choice = draw(block)
+    while deck:
+        choice, index = divmod(choice, len(deck))
+        order.append(deck.pop(index))
+    if order[-1] == pool[draw(block + 1) % size]:
+        order[-2], order[-1] = order[-1], order[-2]
+    return order[offset]
 
 
 def ring_title(seed: int, rings: int) -> str:

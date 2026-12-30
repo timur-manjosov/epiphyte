@@ -1,7 +1,9 @@
 """The cross-section speaks once for this record and leaves the rest of Vesper intact."""
 
 import re
-from itertools import product
+from itertools import pairwise, product
+from math import factorial
+from random import Random
 
 import pytest
 
@@ -41,6 +43,25 @@ def test_the_annual_choice_has_its_own_edition_and_inherits_all_three_traits(mon
     for families, pool in ((lines, voice._RINGS), (headings, voice._RING_TITLES)):
         assert set(pool) == set().union(*families.values())
         assert sum(len(set(family)) for family in families.values()) == len(pool)
+
+
+@pytest.mark.parametrize(("pick", "size", "families"), ((voice.ring_title, 4, 2), (voice.ring_passage, 3, 6)))
+def test_annual_lines_range_over_the_whole_family_without_echoes(pick, size, families):
+    orders = set()
+    rng = Random(170)
+    for _ in range(160):
+        seed = rng.getrandbits(63)
+        readings = [pick(seed, n) for n in range(1, 97)]
+        assert all(left != right for left, right in pairwise(readings))
+        family = set(readings)
+        assert len(family) == size
+        for start in range(0, len(readings), size):
+            block = readings[start : start + size]
+            assert set(block) == family
+            orders.add(tuple(block))
+        # A late record can be read in isolation even after a restart.
+        assert [pick(seed, n) for n in range(96, 0, -1)] == readings[::-1]
+    assert len(orders) == families * factorial(size)
 
 
 def test_annual_version_does_not_change_biography_or_live_lines(monkeypatch):
