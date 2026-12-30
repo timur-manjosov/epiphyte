@@ -487,6 +487,10 @@ class Outbox:
         self.peak = 0
         self.closed = False
 
+    def withdraw(self, guild: int) -> None:
+        """Drop a queued request. Active calls still own their delivery slots."""
+        self.queue.pop(guild, None)
+
     def offer(self, guild: int) -> bool:
         if self.closed:
             return False

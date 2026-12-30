@@ -2331,6 +2331,8 @@ class EpiphyteClient(discord.Client):
 
     def _pause(self, guild: int) -> None:
         self._discard_opening(guild)
+        self._outbox.withdraw(guild)
+        self._dirty.pop(guild, None)
         self._epochs.pop(guild, None)
         self._boundaries.pop(guild, None)
         self._voice_sessions.pop(guild, None)
@@ -2443,8 +2445,12 @@ class EpiphyteClient(discord.Client):
                 raise
             finally:
                 self._accepted(guild, start, end, target)
-                if self._states[guild].clock == target:
-                    self._after_step(guild, end, opening, previous)
+                if self._states[guild].clock == target and guild in self._boundaries:
+                    # A reconnect could already have reconciled the predecessor
+                    # while the last observed hour was still being committed.
+                    # Refresh its successor, without replaying an old opening.
+                    fresh = opening if self._epochs.get(guild) is epoch else None
+                    self._after_step(guild, end, fresh, previous)
             if self._boundaries.get(guild) is not end:
                 return None
         return target
@@ -3196,9 +3202,10 @@ class EpiphyteClient(discord.Client):
         await self._publish(guild_id, True)
 
     async def _publish(self, guild: int, reanchor: bool) -> None:
+        epoch = self._epochs.get(guild)
         async with self._lane(guild), self._slots:
             state = self._states.get(guild)
-            if not state or not state.channel_id or self._shut_down:
+            if not state or not state.channel_id or self._shut_down or self._epochs.get(guild) is not epoch:
                 return
             window = self._openings.get(guild)
             if window:
@@ -3216,6 +3223,8 @@ class EpiphyteClient(discord.Client):
             complete = False
             try:
                 channel = await self._text_channel(state.channel_id)
+                if self._shut_down or self._epochs.get(guild) is not epoch:
+                    return
                 if channel is None:
                     await self._failed(state, unreachable=True)
                     return
@@ -3237,7 +3246,8 @@ class EpiphyteClient(discord.Client):
                 if not complete:
                     if verify:
                         self._verify.add(guild)
-                    if window:  # A failed reanchor also consumed the return timer.
+                    if window and self._epochs.get(guild) is epoch:
+                        # A failed reanchor also consumed the return timer.
                         self._request(guild)
 
     async def _find_post(self, channel: discord.TextChannel) -> int | None:
@@ -3252,9 +3262,47 @@ class EpiphyteClient(discord.Client):
         ]
         return found[0] if len(found) == 1 else None
 
+    def _superseded(self, state: storage.GuildState, epoch: object | None, verify: bool) -> bool:
+        """Check after preparation and again after persisting intent.
+
+        A new observation session reconciles independently. A change to the
+        durable body or water sample needs a fresh reading in this session.
+        Once Discord owns the call only the lane can order the next edit.
+        """
+        guild = state.guild_id
+        if self._shut_down or self._epochs.get(guild) is not epoch:
+            return True
+        latest = self._states[guild]
+        if (
+            latest.structure is not state.structure
+            or latest.last_update != state.last_update
+            or latest.moisture != state.moisture
+            or (state.message_id is not None and self._removed.get(guild) == state.message_id)
+        ):
+            self._request(guild, reconcile=verify)
+            return True
+        return False
+
+    async def _begin_post(self, state: storage.GuildState, epoch: object | None, verify: bool) -> bool:
+        """Only retract our own marker when we know no POST was attempted."""
+        if self._superseded(state, epoch, verify):
+            return False
+        marker = ledger.Receipt("creating")
+        try:
+            await self._route(state, marker)
+        except asyncio.CancelledError:
+            if self._receipts.get(state.guild_id) is marker:
+                await self._route(state, ledger.Receipt("missing"))
+            raise
+        if self._superseded(state, epoch, verify):
+            await self._route(state, ledger.Receipt("missing"))
+            return False
+        return True
+
     async def _send_current(
         self, guild: int, channel: discord.TextChannel, reanchor: bool, verify: bool
     ) -> None:
+        epoch = self._epochs.get(guild)
         state = self._states[guild]
         previous = self._receipts.get(guild, ledger.Receipt("missing"))
         if previous.status == "creating":
@@ -3271,6 +3319,8 @@ class EpiphyteClient(discord.Client):
             state = replace(state, message_id=found)
             previous = ledger.Receipt("editing")
             await self._route(state, previous)
+        if self._shut_down or self._epochs.get(guild) is not epoch:
+            return
         if state.message_id and self._removed.pop(guild, None) == state.message_id:
             state = replace(state, message_id=None)
         if state.message_id is not None and reanchor:
@@ -3304,7 +3354,9 @@ class EpiphyteClient(discord.Client):
             except discord.Forbidden:
                 # No Read Message History permission. An edit probes the existing target.
                 force_edit = True
-        state = self._states[guild]
+        if self._shut_down or self._epochs.get(guild) is not epoch:
+            return
+        state = replace(self._states[guild])
         now = time.time()
         drawing = self._drawing(state, now)
         image, embed, description = await asyncio.to_thread(_describe, drawing)
@@ -3318,19 +3370,14 @@ class EpiphyteClient(discord.Client):
         if not confirmed or image != previous.image or alt != previous.alt:
             png = await self._render_bytes(*drawing, key=image)
             content = hashlib.sha256(png).digest()
-        latest = self._states[guild]
-        if (
-            latest.structure is not drawing.plant
-            or latest.last_update != state.last_update
-            or latest.moisture != state.moisture
-            or self._shut_down
-        ):
-            self._request(guild, reconcile=verify)
+        if self._superseded(state, epoch, verify):
             return
         same = confirmed and content == previous.content and alt == previous.alt
         receipt = ledger.Receipt("sent", image, content, panel, alt, now)
         if state.message_id is not None and (force_edit or not same or panel != previous.panel):
             await self._route(state, ledger.Receipt("editing"))
+            if self._superseded(state, epoch, verify):
+                return
             try:
                 partial = channel.get_partial_message(state.message_id)
                 if same:
@@ -3358,7 +3405,8 @@ class EpiphyteClient(discord.Client):
             if png is None:
                 png = await self._render_bytes(*drawing, key=image)
                 receipt = replace(receipt, content=hashlib.sha256(png).digest())
-            await self._route(state, ledger.Receipt("creating"))
+            if not await self._begin_post(state, epoch, verify):
+                return
             message = await channel.send(
                 embed=embed,
                 nonce=secrets.randbits(63),
