@@ -47,3 +47,10 @@ def test_refuse_an_unknown_child_mode_even_in_an_empty_directory(tmp_path):
     with pytest.raises(ValueError):
         nord.launch(tmp_path, Path.cwd(), "other")
     assert not list(tmp_path.iterdir())
+
+
+def test_interruption_cohort_uses_unmodified_steps_of_the_main_recipes():
+    cases = nord.recipes()
+    assert nord.cohort(True) == ((2, cases[1]), (9, cases[8]), (16, cases[15]))
+    assert nord.cohort(False) == tuple(enumerate(cases, 1))
+    assert tuple(c.label for _, c in nord.cohort(True)) == ("sleep-2", "shoot", "handover")

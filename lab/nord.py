@@ -180,10 +180,15 @@ def _community(store: _Writes, guild: int) -> None:
         store.increment_daily_activity(guild, s.day_bucket(last))
 
 
-def _build(store: storage.Storage) -> None:
+def cohort(small: bool) -> tuple[tuple[int, Specimen], ...]:
+    """Keep the original numbers, drivers and routing for the interruption cohort."""
+    return tuple((i, case) for i, case in enumerate(recipes(), 1) if not small or i in (2, 9, 16))
+
+
+def _build(store: storage.Storage, small: bool) -> None:
     import storage
 
-    for i, recipe in enumerate(recipes(), 1):
+    for i, recipe in cohort(small):
         with store._connection:
             p, years = grow(recipe, partial(store._add_year_tick, i))
         if store.load_all_yearly_rings().get(i, {}) != years:
@@ -220,7 +225,7 @@ def tables(db: sqlite3.Connection) -> Report:
     return result
 
 
-def _describe(store: storage.Storage, at: float) -> Report:
+def _describe(store: storage.Storage, at: float, small: bool) -> Report:
     import moisture
     import render
     import structure as s
@@ -229,7 +234,9 @@ def _describe(store: storage.Storage, at: float) -> Report:
     years = store.load_all_yearly_rings()
     voice = store.load_all_voice_presence()
     rows = []
-    for case, (i, state) in zip(recipes(), sorted(states.items()), strict=True):
+    for (number, case), (i, state) in zip(cohort(small), sorted(states.items()), strict=True):
+        if number != i:
+            raise ValueError("Unexpected Nord cohort")
         plant = state.structure
         raw = store._connection.execute(
             "SELECT structure FROM plant_state WHERE guild_id=?", (i,)
@@ -278,7 +285,7 @@ def _child(tree: Path, mode: str, at: float) -> None:
         not here.name.startswith("lucent-")
         or here != Path.home()
         or str(here) != os.getenv("TMPDIR")
-        or mode not in ("build", "restore")
+        or mode not in ("build", "restore", "sample")
     ):
         raise ValueError("Expected disposable storage")
     sys.path.insert(0, str(pin(tree)))
@@ -286,16 +293,16 @@ def _child(tree: Path, mode: str, at: float) -> None:
     import storage
 
     path = here / NAME
-    if mode == "build":
+    if mode != "restore":
         if any(here.iterdir()):
             raise ValueError("Expected an empty Nord work directory")
         path.touch(mode=0o600, exist_ok=False)
     elif not path.is_file() or path.is_symlink() or set(here.iterdir()) != {path}:
         raise ValueError("Restore only the isolated, verified snapshot")
     with closing(storage.Storage(str(path))) as store:
-        if mode == "build":
-            _build(store)
-        result = _describe(store, at)
+        if mode != "restore":
+            _build(store, mode == "sample")
+        result = _describe(store, at, mode == "sample")
         wal = Path(f"{path}-wal")
         result["wal"] = dict(
             mode=store._connection.execute("PRAGMA journal_mode").fetchone()[0],
@@ -311,7 +318,7 @@ def _child(tree: Path, mode: str, at: float) -> None:
 
 def launch(root: Path, tree: Path, mode: str = "build", at: float = CAPTURE) -> Report:
     """Run only the pinned local writer or its pre-activity restore readback."""
-    if mode not in ("build", "restore"):
+    if mode not in ("build", "restore", "sample"):
         raise ValueError("Unknown Nord work item")
     cmd = [sys.executable, "-I", "-B", __file__, str(pin(tree)), mode, str(at)]
     result: Report = json.loads(
