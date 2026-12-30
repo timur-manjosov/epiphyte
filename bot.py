@@ -2608,9 +2608,9 @@ class EpiphyteClient(discord.Client):
         # A waiting input with an earlier receipt owns the old price.
         # Forget only what this guild has actually retired, even if the
         # writer was cancelled during the commit or UTC later recedes.
-        for domain, person in removed:
+        for domain, retired in removed:
             windows, _ = self._accounts(domain)
-            windows.pop((guild, person), None)
+            windows.pop((guild, retired), None)
         for accounts in (self._author_presence, self._voice_presence, self._reactor_presence):
             entries = accounts.get(guild, {})
             for person in [p for p, (_, last) in entries.items() if last < now - ledger.RETENTION]:
