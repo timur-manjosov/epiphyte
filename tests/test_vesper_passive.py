@@ -134,7 +134,10 @@ def test_sixteen_routes_avoid_48_paints_and_uploads_even_after_motion_and_restar
         client._connection.user = NS(id=99)
         client._text_channel = AsyncMock(side_effect=lambda cid: destinations[cid - 1000].channel)
         client._online = True
-        client._resume(3)
+        # Every public destination is observable. Only the third guild
+        # will be advanced to the opening in this fixture.
+        for guild in destinations:
+            client._resume(guild)
         return client
 
     async def rounds(client, n, reconcile=False):

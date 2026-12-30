@@ -494,6 +494,9 @@ def test_private_render_can_finish_after_a_newer_public_and_private_quarter(monk
                 old.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
                 assert set(cache.pending) == {first}
                 clock.add(1)
+                # The public refresh needs a live session. Resume only
+                # after crossing the boundary, with no observed decay.
+                client._resume(1)
                 await asyncio.wait_for(
                     asyncio.gather(client.refresh_channel_message(1), bot.plant.callback(new)), 10
                 )
