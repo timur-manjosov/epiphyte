@@ -32,6 +32,16 @@ STRAIGHT = 1.5  # first chord length in pixels that needs a sampled cubic
 TERMINAL = -2  # -1 means children, but none in the same material run
 
 
+@dataclass(frozen=True, slots=True)
+class Bounds:
+    """Unscaled extrema in the common graph coordinates."""
+
+    left: float
+    right: float
+    low: float
+    high: float
+
+
 @dataclass(slots=True)
 class Body:
     """One graph in shared space. The arrays have the original node indices."""
@@ -44,6 +54,8 @@ class Body:
     ends: list[int]
     continuation: list[int]
     protected: bytearray
+    skeleton: Bounds
+    terminals: Bounds
 
     def stream(self, domain: str, i: int) -> random.Random:
         """A separate stable stream per role, plant, decision and node."""
@@ -77,17 +89,39 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Chec
     if real:
         bx, by = base.x * 0.125, base.y * 0.125
     dead = NodeState.DEAD
+    left = lower = tip_left = tip_low = math.inf
+    right = upper = tip_right = tip_high = -math.inf
     for node in reversed(nodes):
         i, parent = node.id, node.parent_id
         if pause and i and i % CHUNK == 0:
             pause()
         if real:
-            x[i] = ox + (node.x * 0.125 - bx)
-            y[i] = oy + (node.y * 0.125 - by)
+            px = ox + (node.x * 0.125 - bx)
+            py = oy + (node.y * 0.125 - by)
         else:
-            x[i] = ox + _offset(node.x, base.x)
-            y[i] = oy + _offset(node.y, base.y)
+            px = ox + _offset(node.x, base.x)
+            py = oy + _offset(node.y, base.y)
+        x[i], y[i] = px, py
+        # Reverse order and inclusive ties preserve the first extremum,
+        # including its sign at zero. Child counts already identify all
+        # terminals, including dead ends and the last edge of a guest.
+        if px <= left:
+            left = px
+        if px >= right:
+            right = px
+        if py <= lower:
+            lower = py
+        if py >= upper:
+            upper = py
         if not ends[i]:
+            if px <= tip_left:
+                tip_left = px
+            if px >= tip_right:
+                tip_right = px
+            if py <= tip_low:
+                tip_low = py
+            if py >= tip_high:
+                tip_high = py
             ends[i] = 1
             keep[i] = 1
         if parent is None:
@@ -104,7 +138,18 @@ def _analyse(plant: Structure, genome: Genome, anchor: Point | None, pause: Chec
             # First eligible child in birth order. Later insertions on
             # this limb cannot reshuffle an existing continuation.
             continuation[parent] = i
-    return Body(plant, genome, anchor is not None, x, y, ends, continuation, keep)
+    return Body(
+        plant,
+        genome,
+        anchor is not None,
+        x,
+        y,
+        ends,
+        continuation,
+        keep,
+        Bounds(left, right, lower, upper),
+        Bounds(tip_left, tip_right, tip_low, tip_high),
+    )
 
 
 def analyse(plant: Structure, genome: Genome, pause: Checkpoint = None) -> list[Body]:
@@ -129,8 +174,8 @@ def blade_length(genome: Genome, pitch: float) -> float:
 
 
 def _fit(bodies: list[Body]) -> float:
-    width = max(max(b.x) for b in bodies) - min(min(b.x) for b in bodies)
-    height = max(max(b.y) for b in bodies) - min(min(b.y) for b in bodies)
+    width = max(b.skeleton.right for b in bodies) - min(b.skeleton.left for b in bodies)
+    height = max(b.skeleton.high for b in bodies) - min(b.skeleton.low for b in bodies)
     unit = bodies[0].genome.internode_length / 8
     # The wet crown gets the same space across leaf-count thresholds.
     # A smooth optical limit avoids blowing up the first internode.
@@ -166,7 +211,7 @@ class Layer:
 def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = None) -> list[Layer]:
     """Fit the whole skeleton with a common, monotone drought and wind map."""
     scale = _fit(bodies)
-    upper = max(max(b.y) for b in bodies) * scale
+    upper = max(b.skeleton.high for b in bodies) * scale
     left = right = top = bottom = 0.0
     layers = []
     for body in bodies:
@@ -175,19 +220,15 @@ def project(bodies: list[Body], water: float, wind: bool, pause: Checkpoint = No
         # Multiplication by a positive scale preserves extrema. Read
         # those directly and form the scaled coordinates just once,
         # during the interruptible projection below.
-        x, y = body.x, body.y
-        left, right = min(left, min(x) * scale), max(right, max(x) * scale)
-        top, bottom = min(top, -max(y) * scale), max(bottom, -min(y) * scale)
+        whole, tips = body.skeleton, body.terminals
         # Reserve the same breathing room after a terminal dies. A change
         # of state must not zoom or recrop an old skeleton.
-        tips = [i for i, nxt in enumerate(body.continuation) if nxt == TERMINAL]
-        if tips:
-            reach = length * 1.1
-            left = min(left, min(x[t] for t in tips) * scale - reach)
-            right = max(right, max(x[t] for t in tips) * scale + reach)
-            top = min(top, -max(y[t] for t in tips) * scale - reach)
-            bottom = max(bottom, -min(y[t] for t in tips) * scale + 0.65 * reach)
-        n = len(x)
+        reach = length * 1.1
+        left = min(left, whole.left * scale, tips.left * scale - reach)
+        right = max(right, whole.right * scale, tips.right * scale + reach)
+        top = min(top, -whole.high * scale, -tips.high * scale - reach)
+        bottom = max(bottom, -whole.low * scale, -tips.low * scale + 0.65 * reach)
+        n = len(body.x)
         layers.append(Layer(body, [0.0] * n, [0.0] * n, pitch, length, [0.0] * n))
     factor = min(1.0, SPAN_X / max(1.0, right - left), SPAN_Y / max(1.0, bottom - top))
     sag = min(MAX_SAG, 0.21 * upper * factor) * (1 - water)

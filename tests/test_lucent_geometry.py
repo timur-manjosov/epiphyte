@@ -85,3 +85,21 @@ def test_local_stencil_agrees_with_a_direct_distance_reference(r: float) -> None
                 dy += y * (1 - distance / diameter)
         d = math.hypot(dx, dy)
         assert a._tangent(points, j, r) == ((dx / d, dy / d) if d > 1e-8 else (0.0, -1.0))
+
+
+def test_both_envelopes_use_actual_extrema_including_scars_and_passengers():
+    host = _trunk(3 * a.CHUNK + 27).body.plant
+    dense = s.grow(s.germinate(42), s.genome_from_seed(42), 0.7, 100, 0.8, 0.5, 0.5, 0.5)
+    bare = s.grow(dense, s.genome_from_seed(42), 0, 6)
+    assert not bare.active_tips and not s.is_dead(bare)
+    for plant in (host, dense, bare, s.germinate(0)):
+        for b in a.analyse(plant, s.genome_from_seed(plant.seed)):
+            nodes = b.plant.nodes
+            supports = {node.parent_id for node in nodes}
+            leaves = [node.id for node in nodes if node.id not in supports]
+            for bounds, ids in ((b.skeleton, range(len(nodes))), (b.terminals, leaves)):
+                xs = [b.x[k] for k in ids]
+                ys = [b.y[k] for k in ids]
+                direct = min(xs), max(xs), min(ys), max(ys)
+                observed = bounds.left, bounds.right, bounds.low, bounds.high
+                assert tuple(v.hex() for v in observed) == tuple(v.hex() for v in direct)
