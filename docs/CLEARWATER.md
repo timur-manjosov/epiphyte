@@ -128,8 +128,17 @@ IDs, collisions, incomplete sets or incompatible schemas stop the migration.
 A transaction failure leaves the verified Firstlight intermediate. A repeated
 run on format 1 verifies and never hashes again or replaces an original.
 
-Only fresh empty files can be commissioned by the bot. A read-only activation
-check refuses old populated files before normal schema setup. Each authorized
+Only fresh empty files can be commissioned by the bot on an expressly
+new local boot. With `EPIPHYTE_REQUIRE_EXISTING=1` (image and Compose),
+check the key and existing format before login. Open installed writers
+without SQLite CREATE and authenticate on each such handle before setup.
+An independent expected count is still needed at release. The offline
+tool's `--expect-plants N` includes quarantine and applies before the
+action and to the final verdict. A separate stopped `--checkpoint`
+requires healthy verification before and after a complete WAL truncation.
+See the [new installation](../DEPLOY.md#fresh-installation) and
+[interrupted upgrade](../DEPLOY.md#interrupted-jobs-and-release-holds) procedures.
+A read-only activation check refuses old populated files before normal schema setup. Each authorized
 connection supplies `cw_writer(guild)`. SQLite triggers require it on insert,
 update and delete, reject guild moves and enforce 32-byte activity keys.
 An ordinary former writer fails, even where an old reader can open the file.

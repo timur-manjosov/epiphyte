@@ -276,8 +276,9 @@ part of it.
 
 ## Quickstart
 
-You need Python 3.11+, a Discord bot token and a private key file. From an empty server this takes
-well under ten minutes.
+Use CPython 3.11, the pinned dependencies, a Discord bot token and a
+private key file. For a service installation follow the
+[operator guide](DEPLOY.md), including the release holds.
 
 ### 1. Create the bot and get a token
 
@@ -302,29 +303,62 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20ap
 
 ### 3. Install and run
 
-These steps assume a fresh directory. For an existing file, stop its writer
-and complete [Firstlight and Clearwater commissioning](DEPLOY.md#firstlight-upgrade) first.
+These Bash steps assume an authorized, genuinely new local installation.
+For an existing installation, including a missing database or mount,
+stop its writer and follow [the inventory and commissioning steps](DEPLOY.md)
+first. Do not initialize a replacement.
 
 ```bash
 git clone https://github.com/timur-manjosov/epiphyte.git
 cd epiphyte
 
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.lock
-
-# Fresh installation only. Preserve and back up this private file separately.
+set +x
+set -e
 umask 077
-mkdir -p secrets
-python -c 'from pathlib import Path; import secrets; Path("secrets/epiphyte.key").open("xb").write(secrets.token_bytes(32))'
-export EPIPHYTE_KEY_FILE="$PWD/secrets/epiphyte.key"
-export EPIPHYTE_TOKEN="your-bot-token"
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.lock
 
-python bot.py
+# One time only. Existing directories or files are a reason to stop.
+mkdir -m 700 "$HOME/.epiphyte-local" data
+export EPIPHYTE_KEY_FILE="$HOME/.epiphyte-local/epiphyte.key"
+python - <<'PY'
+import os, secrets
+from contextlib import closing
+from pathlib import Path
+import identity, storage
+with Path(os.environ["EPIPHYTE_KEY_FILE"]).open("xb") as file:
+    file.write(secrets.token_bytes(32))
+path = Path("data/epiphyte.db")
+path.touch(mode=0o600, exist_ok=False)
+with closing(storage.Storage(str(path))) as store:
+    if store.start(identity.read_key()) != ({}, {}):
+        raise SystemExit("Unexpected population")
+PY
+python clearwater.py data/epiphyte.db --verify --expect-plants 0
 ```
 
-On first run the bot creates a SQLite file (`epiphyte.db`) in the working
-directory, so each server's plant survives restarts.
+Back up the matching key separately in encrypted storage. Require the
+empty, verified installation before the first authorized login. For
+normal starts from the project directory with the same virtual environment
+active, use the following block only.
+
+```bash
+set +x
+export EPIPHYTE_KEY_FILE="$HOME/.epiphyte-local/epiphyte.key"
+export EPIPHYTE_REQUIRE_EXISTING=1
+unset EPIPHYTE_VESPER_GIF
+(
+    cd data || exit 1
+    read -rs -p 'Bot token: ' EPIPHYTE_TOKEN || exit 1
+    printf '\n'
+    export EPIPHYTE_TOKEN
+    exec python ../bot.py
+)
+```
+
+The bot opens `epiphyte.db` in its working directory. Preserve that
+directory, including SQLite sidecars, and use [online backups](DEPLOY.md#backups).
 
 ### 4. Use it
 
@@ -346,6 +380,9 @@ Keep the key and token outside version control. The key must be 32 random binary
 |---|---|---|
 | `EPIPHYTE_TOKEN` | yes | The Discord bot token. |
 | `EPIPHYTE_KEY_FILE` | file required | Path to the private key. Defaults to `/run/secrets/epiphyte_key` in Compose. |
+| `EPIPHYTE_KEY_SOURCE` | Compose host | Absolute path of the original key on the host. The compatibility default is `./secrets/epiphyte.key`, excluded from builds. |
+| `EPIPHYTE_REQUIRE_EXISTING` | installed writer | `1` requires an existing authenticated Clearwater database. The image and Compose set this. Unset or `0` permits a new local database. |
+| `EPIPHYTE_HEALTH_LOG` | no | `1` enables [local five-minute service maxima](DEPLOY.md#operator-watch). Off by default. |
 | `EPIPHYTE_GUILD_ID` | no | Clear old guild-only command copies on this server. Registration is global. |
 | `EPIPHYTE_VESPER_GIF` | no | Motion is off by default. Only `1` at startup enables attempts after client approval. This applies to the whole process. |
 
