@@ -108,3 +108,54 @@ def test_approval_is_conditional_on_the_same_body_and_changed_projection_key():
     assert matrix(run)["opening"].finding == "unexpected"
     run["candidate"]["samples"]["seed"]["motion"]["key"] = "12"
     assert matrix(run)["opening"].finding == "expected"
+
+
+def _annual():
+    import presentation
+    import structure
+    import voice
+
+    run = pair()
+    for arm, edition in zip(run.values(), ("ring-voice/1", "ring-voice/2"), strict=True):
+        arm["edition"]["annual_voice"] = edition
+        row = arm["samples"]["seed"]
+        row["inputs"]["rings"] = [dict(year=2025, vitality=0.1, scarred=False)]
+        row["words"]["back"] = dict(title="Readings", fields=[{"name": "Rings", "value": "1 year"}])
+    old = run["vesper"]["samples"]["seed"]["words"]
+    new = run["candidate"]["samples"]["seed"]["words"]
+    tail = "\n\n🌰 A seed."
+    old["alt"] = "A cross-section of the plant's trunk showing one growth ring, one for each finished year."
+    old["face"].update(title="🌳 The grain, laid bare", description="The record." + tail)
+    new["alt"] = presentation.annual_alt((structure.Ring(2025, 0.1, False),))
+    new["face"].update(title=voice.ring_title(42, 1), description=voice.ring_passage(42, 1) + tail)
+    return run
+
+
+def test_new_record_is_checked_independently_of_the_live_milestones():
+    run = _annual()
+    row = matrix(run)["wording"]
+    assert row.finding == "expected" and row.before == "ring-voice/1" and row.after == "ring-voice/2"
+    assert matrix(pair())["wording"].after == "vesper-voice/1"
+
+
+@pytest.mark.parametrize("field", ["title", "description", "tail", "alt", "back", "traits", "version"])
+def test_scoped_record_change_is_no_amnesty_for_other_edits(field):
+    run = _annual()
+    new = run["candidate"]["samples"]["seed"]["words"]
+    if field in ("title", "description"):
+        new["face"][field] = "Unrelated"
+    elif field == "tail":
+        new["face"]["description"] += "\nA flower."
+    elif field == "back":
+        new["back"]["fields"][0]["value"] = "2 years"
+    elif field == "version":
+        run["candidate"]["edition"]["annual_voice"] = "ring-voice/3"
+    else:
+        new[field] = "Unrelated"
+    assert matrix(run)["wording"].finding == "unexpected"
+
+
+def test_a_declared_record_upgrade_requires_the_new_description_even_when_unedited():
+    run = _annual()
+    run["candidate"]["samples"]["seed"]["words"] = deepcopy(run["vesper"]["samples"]["seed"]["words"])
+    assert matrix(run)["wording"].finding == "unexpected"

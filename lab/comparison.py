@@ -12,6 +12,7 @@ from lab.control import Report
 
 _GROWN = ("aureole/1", "aureole/2")
 _ANNUAL = ("rings/1", "rings/2")
+_RETROSPECTIVE = ("ring-voice/1", "ring-voice/2")
 
 
 def canonical(record: object) -> bytes:
@@ -84,7 +85,7 @@ class _Trial:
         old = address("vesper", a) if self.paired else ""
         detail = _change(a, b) if self.paired and previous != current else ""
         if self.paired and required and previous == current:
-            detail = "missing key change"
+            detail = "missing wording change" if contract == "wording" else "missing key change"
         return Difference(
             self.name,
             contract,
@@ -109,8 +110,31 @@ def _version(domains: tuple[str, str]) -> str:
     return "unexpected"
 
 
-def _words(a: Report, b: Report) -> str:
-    # Preserve the surrounding UTF-8 byte stream. Only the singular inflection may differ.
+def _retrospective(a: Report, inputs: Report) -> Report:
+    # Resolve only in the comparing checkout. Importing these at module scope
+    # would contaminate the worker about to select the pinned Vesper tree.
+    import presentation
+    import structure
+    import voice
+
+    seed = inputs["seed"]
+    rings = tuple(structure.Ring(**item) for item in inputs["rings"])
+    revised = dict(a, alt=presentation.annual_alt(rings))
+    if a.get("mood") not in ("DEAD", "SEEDLING", "REBORN"):
+        face = a["face"]
+        _, separator, milestones = face["description"].partition("\n\n")
+        revised["face"] = dict(
+            face,
+            title=voice.ring_title(seed, len(rings)),
+            description=voice.ring_passage(seed, len(rings)) + separator + milestones,
+        )
+    return revised
+
+
+def _words(a: Report, b: Report, inputs: Report, voices: tuple[str, str]) -> str:
+    if inputs["rings"] and voices == _RETROSPECTIVE:
+        a = _retrospective(a, inputs)
+    # Preserve the surrounding UTF-8 byte stream, including all milestones.
     if re.sub(rb"(?<!\d)1 days\b", b"1 day", canonical(a)) == canonical(b):
         return "expected"
     return "unexpected"
@@ -122,7 +146,8 @@ def _specimen(trial: _Trial, a: Report, b: Report, voices: tuple[str, str]) -> I
     for key in sorted(set(a["history"]) | set(b["history"])):
         yield trial.result(key, a["history"].get(key), b["history"].get(key), (key, key))
     x, y = a["words"], b["words"]
-    yield trial.result("wording", x, y, voices, _words(x, y))
+    required = bool(a["inputs"]["rings"]) and voices == _RETROSPECTIVE
+    yield trial.result("wording", x, y, voices, _words(x, y, a["inputs"], voices), required=required)
     old, new = a["image"], b["image"]
     versions = old["projection"], new["projection"]
     allowed = _version(versions) if old["key"] != new["key"] else "unexpected"
@@ -155,7 +180,10 @@ def matrix(run: Report) -> list[Difference]:
             a = old[group][name]
             if group == "samples":
                 status = same if canonical(a["inputs"]) == canonical(b["inputs"]) else "changed"
-                result.extend(_specimen(_Trial(name, paired, status, group), a, b, voices))
+                speech = voices
+                if a["inputs"]["rings"]:
+                    speech = old["edition"]["annual_voice"], new["edition"]["annual_voice"]
+                result.extend(_specimen(_Trial(name, paired, status, group), a, b, speech))
             else:
                 trial = _Trial(name, paired, same, group)
                 if name.startswith(("corner-", "stratum-")):

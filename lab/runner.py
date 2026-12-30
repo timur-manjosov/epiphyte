@@ -91,6 +91,7 @@ def _edition(root: Path) -> Report:
         grown=aureole.VERSION,
         annual=render.RINGS,
         voice=voice.VERSION,
+        annual_voice=getattr(voice, "ANNUAL_VERSION", "ring-voice/1"),
         media=vesper.VERSION,
     )
 
