@@ -173,6 +173,14 @@ closed, ordered halo rays and a real genetic mutation. The full pixel
 and animation path runs on the representative standard selection.
 Geometry coverage increases without 640 redundant media sequences.
 
+For the same 640 seeds, check the 240 ordered vertices of the historical
+annual contour. Compare that evidence in its own unchanged domain.
+On the current path also check every included inverse cell, the angular
+seam and the sign of the radial derivative over the whole interpolant.
+The [section audit](../lab/radial.py) exports a digest and slope bounds.
+Its inputs are the seeds, with no synthetic years added to those lives.
+Only an annual version can explain a change to the annual mesh.
+
 ### Workload and recovery boundaries
 
 `owners` alternates the actual dense and large bodies for 48 blocks.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -30,7 +31,36 @@ def _hex(value: str, length: int = 64) -> bool:
     return bool(re.fullmatch(r"[a-f0-9]+", value)) and len(value) == length
 
 
-def _cases(profile: str, trials: Report, samples: Report) -> None:
+def _section(record: Report, domain: str) -> None:
+    old, new = record.get("historical_section"), record.get("section")
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        raise ValueError("Missing annual outline")
+    for row, name in ((old, "rings/1"), (new, domain)):
+        if (
+            row.get("domain") != name
+            or type(row.get("seed")) is not int
+            or row["seed"] != record["seed"]
+            or not isinstance(row.get("sha256"), str)
+            or not _hex(row["sha256"])
+        ):
+            raise ValueError("Invalid annual outline")
+    if old.get("vertices") != 240:
+        raise ValueError("Incomplete historical annual outline")
+    if domain == "rings/1" and old == new:
+        return
+    low, high = new.get("minimum_slope"), new.get("maximum_slope")
+    if not (
+        domain == "rings/2"
+        and type(new.get("cells")) is int
+        and new["cells"] > 0
+        and type(low) is float
+        and type(high) is float
+        and 0 < low <= high < math.inf
+    ):
+        raise ValueError("Incomplete annual mesh")
+
+
+def _cases(profile: str, trials: Report, samples: Report, edition: Report) -> None:
     jobs: set[str] = set()
     names: set[str] = set()
     if profile in ("smoke", "standard"):
@@ -56,6 +86,8 @@ def _cases(profile: str, trials: Report, samples: Report) -> None:
         jobs = set(design) | {"lineage"}
         if any(trials.get(k, {}).get("seed") != v for k, v in design.items()):
             raise ValueError("Incomplete genotype design")
+        for key in design:
+            _section(trials[key], edition["annual"])
     if profile == "migration":
         jobs = {profile}
         if trials.get(profile, {}).get("source", {}).get("commit") != nord.COMMIT:
@@ -171,7 +203,7 @@ def arm(root: Path, profile: str, evidence: Report, clock: Report) -> set[str]:
     ):
         raise ValueError("Incorrect source reference")
     samples = evidence["samples"]
-    _cases(profile, evidence["trials"], samples)
+    _cases(profile, evidence["trials"], samples, edition)
     if set(clock) != (set(stress.CASES) if profile == "stress" else {profile}):
         raise ValueError("Missing or repeated observation")
     files = set()

@@ -21,7 +21,7 @@ import structure as s
 import voice
 from aureole import halo, scene
 from jadeweave import SIZE, anatomy, leaves, light, portrait, roots
-from lab import lifetimes
+from lab import lifetimes, radial
 from lab.control import Report
 
 FIELDS = tuple(f.name for f in fields(s.Genome))
@@ -302,6 +302,7 @@ def examine(seed: int) -> Report:
     _change(seed, mutation, ((seed ^ mutation).bit_length() - 1) // 7)
     wet, records = _paths(seed)
     intrinsic, optics = _geometry(wet)
+    original, section = radial.outlines(seed)
     return dict(
         seed=seed,
         genes=asdict(s.genome_from_seed(seed)),
@@ -311,4 +312,6 @@ def examine(seed: int) -> Report:
         history=records,
         geometry=intrinsic,
         optics=json.loads(json.dumps(optics, allow_nan=False)),
+        historical_section=original,
+        section=section,
     )

@@ -210,9 +210,21 @@ def matrix(run: Report) -> list[Difference]:
                 if name.startswith(("corner-", "stratum-")):
                     left, right = a.copy(), b.copy()
                     x, y = left.pop("optics"), right.pop("optics")
+                    sections = "section" in left or "section" in right
+                    if sections:
+                        u, v = left.pop("historical_section"), right.pop("historical_section")
+                        start, end = left.pop("section"), right.pop("section")
                     result.append(trial.result("genetics", left, right))
-                    allowed = _version(versions) if canonical(left) == canonical(right) else "review"
+                    unchanged = canonical(left) == canonical(right)
+                    allowed = _version(versions) if unchanged else "review"
                     result.append(trial.result("optics", x, y, versions, allowed))
+                    if sections:
+                        result.append(trial.result("historical_section", u, v, ("rings/1", "rings/1")))
+                        domains = old["edition"]["annual"], new["edition"]["annual"]
+                        expected = _version(domains) if unchanged else "review"
+                        if domains != (start["domain"], end["domain"]) or domains == _GROWN:
+                            expected = "unexpected"
+                        result.append(trial.result("section", start, end, domains, expected))
                 else:
                     label = "lifetime" if name.startswith("life-") else name
                     result.append(trial.result(label, a, b))
