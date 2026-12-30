@@ -30,6 +30,33 @@ def matrix(run):
     return {r.contract: r for r in rows}
 
 
+@pytest.mark.parametrize(
+    ("steps", "previous", "record"),
+    [(14, "newly settled", "less than a day"), (45, "1 days old", "1 day"), (117, "4 days old", "4 days")],
+)
+def test_dead_guest_rewrite_accepts_only_the_measured_duration(steps, previous, record):
+    run = pair()
+    before, after = (arm["samples"]["seed"] for arm in run.values())
+    for row in (before, after):
+        row["biology"]["guest"] = dict(dead=True, step=steps)
+        row["words"]["back"] = dict(fields=[dict(name="Epiphyte", value=previous)])
+    current = after["words"]["back"]["fields"][0]
+    current["value"] = f"Dead · {record} recorded since settlement"
+    assert matrix(run)["wording"].finding == "expected"
+    for row in (before, after):
+        row["biology"]["guest"]["dead"] = False
+    assert matrix(run)["wording"].finding == "unexpected"
+    for row in (before, after):
+        row["biology"]["guest"]["dead"] = True
+    current["value"] = previous.replace("1 days", "1 day")
+    assert matrix(run)["wording"].finding == "unexpected"
+    current["value"] = f"Dead · lived {record}"
+    assert matrix(run)["wording"].finding == "unexpected"
+    current["value"] = f"Dead · {record} recorded since settlement"
+    before["words"]["back"]["fields"][0]["value"] = "Unconfirmed"
+    assert matrix(run)["wording"].finding == "unexpected"
+
+
 def test_paired_results_separate_expected_changes_from_protected_records():
     rows = matrix(pair())
     assert rows["biology"].finding == rows["nord/85070cc"].finding == "same"

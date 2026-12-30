@@ -49,6 +49,52 @@ def test_the_guest_keeps_its_own_age() -> None:
         assert _reading(back, "Epiphyte") == (duration + " old" if duration else "newly settled")
 
 
+def test_a_dead_guest_keeps_accumulating_steps_but_has_no_known_lifetime() -> None:
+    genome = s.genome_from_seed(42)
+    start = s.grow(s.germinate(42), genome, 1.0, 336, reaction_warmth=0.82)
+    settled = s.grow(start, genome, 1.0, 2180 - 336)
+    host = s.grow(settled, genome, 0.0, 25)
+    later = s.grow(host, genome, 1.0, 72)
+    for plant, steps, duration in ((host, 45, "1 day"), (later, 117, "4 days")):
+        s.validate(plant)
+        assert not s.is_dead(plant) and plant.epiphyte
+        guest = plant.epiphyte.structure
+        assert s.is_dead(guest) and guest.step_count == steps
+        assert "plant on it is dead." in p.alt_text(plant, 0.9)
+        for rings in ((), (s.Ring(2040, 0.61, False),)):
+            panel = p.compose_instruments(plant, 0.9, HOUR, rings)
+            assert _reading(panel, "Epiphyte") == f"Dead · {duration} recorded since settlement"
+
+
+def test_a_dead_host_does_not_determine_the_status_of_its_guest() -> None:
+    from dataclasses import replace
+
+    seed = 0x5A5A1234ABCD0F0F
+    grown = s.grow(s.germinate(seed), s.genome_from_seed(seed), 0.7, 96, 0.8, 0.5, 0.5, 0.5)
+    # A validated legacy shape, not an assertion of a growth path.
+    germ = s.germinate(s._epiphyte_seed(seed))
+    host = replace(
+        grown,
+        nodes=tuple(replace(n, state=s.NodeState.DEAD) for n in grown.nodes),
+        active_tips=(),
+        epiphyte=s.Epiphyte(15, germ),
+    )
+    s.validate(host)
+    assert s.is_dead(host) and not s.is_dead(germ)
+    assert "clings to it." in p.alt_text(host, 1.0)
+    panel = p.compose_instruments(host, 1.0, HOUR)
+    assert "lived 4 days" in panel.footer
+    assert _reading(panel, "Epiphyte") == "newly settled"
+    g = s.genome_from_seed(germ.seed)
+    lost = s.grow(s.grow(germ, g, 1.0, 1), g, 0.0, 13)
+    assert s.is_dead(lost)
+    both = replace(host, epiphyte=s.Epiphyte(15, lost))
+    s.validate(both)
+    assert "plant on it is dead." in p.alt_text(both, 1.0)
+    panel = p.compose_instruments(both, 1.0, HOUR)
+    assert _reading(panel, "Epiphyte") == "Dead · less than a day recorded since settlement"
+
+
 def test_ring_and_crown_counts() -> None:
     seed = s.germinate(42)
     assert _reading(p.compose_instruments(seed, 0.5, HOUR), "Crown") == "1 growing tip"

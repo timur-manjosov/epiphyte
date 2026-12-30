@@ -249,8 +249,12 @@ for the separately approved maintenance window.
 
 An exact paired contract reads `same`. A scoped version change with
 matching inputs and a changed media key, the singular day correction,
-the amended flower description or the revised annual words can read
-`expected`. A flower requires the historical selection of one or more
+the guest reading, the amended flower description or the revised
+annual words can read `expected`. For a dead guest the comparator
+requires the original age field and derives the recorded time since
+settlement from the guest's own hourly steps. Those steps can advance
+after death. They cannot establish a lifetime.
+A flower requires the historical selection of one or more
 tips. The new sentence names the organ even when the centre is hidden.
 The comparator checks singular or plural and requires the same precise
 correction in the clip. Its introductory sentence cannot change. For

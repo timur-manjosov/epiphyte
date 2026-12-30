@@ -485,10 +485,14 @@ def _flowerings_field(plant: structure.Structure) -> Field:
 
 
 def _epiphyte_field(plant: structure.Structure, seconds_per_step: float) -> Field:
-    """The passenger's own age — the host is not the only thing living here."""
+    """A guest's clock keeps ticking with its host even after the guest dies."""
     if plant.epiphyte is None:
         return Field("Epiphyte", "settling")
-    days = _age_days(plant.epiphyte.structure.step_count, seconds_per_step)
+    guest = plant.epiphyte.structure
+    days = _age_days(guest.step_count, seconds_per_step)
+    if snapshot.is_dead(guest):
+        span = duration(days, "day") if days else "less than a day"
+        return Field("Epiphyte", f"Dead · {span} recorded since settlement")
     return Field("Epiphyte", duration(days, "day") + " old" if days else "newly settled")
 
 
@@ -919,7 +923,7 @@ def alt_text(
         # size only below the structural class in which a host can settle one.
         smaller = len(guest.nodes) < min(len(plant.nodes), structure.EPIPHYTE_MIN_NODES)
         subject = "A second, smaller plant" if smaller else "A second plant"
-        if structure.is_dead(guest):
+        if snapshot.is_dead(guest):
             sentences.append(f"{subject} on it is dead.")
         else:
             sentences.append(f"{subject} clings to it.")

@@ -131,6 +131,22 @@ def _retrospective(a: Report, inputs: Report) -> Report:
     return revised
 
 
+def _dead_guest(a: Report, steps: int) -> Report | None:
+    # The Vesper and Lucent observations both advance in one-hour steps.
+    # Recompute the field independently. No death time exists in the body.
+    days = steps // 24
+    old = f"{days} days old" if days else "newly settled"
+    span = "less than a day" if not days else ("1 day" if days == 1 else f"{days} days")
+    back = a.get("back", {})
+    fields = list(back.get("fields", ()))
+    matches = [i for i, field in enumerate(fields) if field.get("name") == "Epiphyte"]
+    if len(matches) != 1 or fields[matches[0]].get("value") != old:
+        return None
+    index = matches[0]
+    fields[index] = dict(fields[index], value=f"Dead · {span} recorded since settlement")
+    return dict(a, back=dict(back, fields=fields))
+
+
 def _words(a: Report, b: Report, inputs: Report, voices: tuple[str, str]) -> str:
     if inputs["rings"] and voices == _RETROSPECTIVE:
         a = _retrospective(a, inputs)
@@ -161,7 +177,14 @@ def _specimen(
     x, y = a["words"], b["words"]
     alt = _flower_alt(a, x["alt"]) if current else x["alt"]
     required = alt != x["alt"] or (bool(a["inputs"]["rings"]) and voices == _RETROSPECTIVE)
-    wording = _words(dict(x, alt=alt), y, a["inputs"], voices)
+    original = dict(x, alt=alt)
+    guest = a["biology"].get("guest")
+    if current and trial.paired and guest and guest["dead"]:
+        proposal = _dead_guest(original, guest["step"])
+        required = True
+    else:
+        proposal = original
+    wording = _words(proposal, y, a["inputs"], voices) if proposal is not None else "unexpected"
     yield trial.result("wording", x, y, voices, wording, required=required)
     old, new = a["image"], b["image"]
     versions = old["projection"], new["projection"]
