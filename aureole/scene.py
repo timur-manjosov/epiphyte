@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 from PIL import Image, ImageChops
@@ -17,6 +18,13 @@ from structure import Genome, Structure
 _CELL = 20
 _COLS, _ROWS = SIZE[0] // _CELL, SIZE[1] // _CELL
 WATER_Y = 508
+
+# On the large concurrent portrait the first two Python traversals
+# compete with arriving slash commands. Above sixteen 1,024-node blocks
+# this phase alone can take tens of milliseconds. Keep this lock inside
+# the two admitted painters and release it before projection.
+_LARGE_READ = threading.Lock()
+_READ_LIMIT = 16 * anatomy.CHUNK
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +111,17 @@ def focus(plate: Plate, placement: Frame) -> Subject:
     return Subject(placement, box, plate.transfer(work), diffuse)
 
 
+def _bodies(plant: Structure, genome: Genome, pause: anatomy.Checkpoint) -> list[anatomy.Body]:
+    guest = plant.epiphyte
+    size = len(plant.nodes) + (len(guest.structure.nodes) if guest else 0)
+    if size <= _READ_LIMIT:
+        return anatomy.analyse(plant, genome, pause)
+    # No transport, SQLite, other worker or event-loop operation is
+    # required to complete the read. Even an exception returns the turn.
+    with _LARGE_READ:
+        return anatomy.analyse(plant, genome, pause)
+
+
 def expose(
     plate: Plate, plant: Structure, moisture: float, genome: Genome, voice: float, wind: bool, bloom: Colour
 ) -> Frame:
@@ -110,7 +129,7 @@ def expose(
     water, spread = portrait.readings(moisture, voice)
     water = max(0.0, min(1.0, water))
     pause = portrait.share_worker
-    layers = anatomy.project(anatomy.analyse(plant, genome, pause), water, wind, pause)
+    layers = anatomy.project(_bodies(plant, genome, pause), water, wind, pause)
     marks = portrait.arrange(layers, water, pause)
     portrait.expose(plate, layers, marks, water, spread, bloom)
     return frame(layers[0].envelope)
