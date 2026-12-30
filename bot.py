@@ -1083,7 +1083,7 @@ class EpiphyteClient(discord.Client):
         #: :meth:`_guild_storage`.
         self._storage: storage.Storage | None = None
         #: The on-disk path :attr:`_storage` was opened against, remembered so
-        #: :meth:`_guild_storage` can open each guild's own connection to the
+        #: :meth:`_connect` can open each guild's own connection to the
         #: same file. ``None`` until :meth:`setup_hook` runs, mirroring
         #: :attr:`_storage` itself.
         self._storage_path: str | None = None
@@ -1529,12 +1529,12 @@ class EpiphyteClient(discord.Client):
 
     @staticmethod
     def _checkpoint(shared: storage.Storage) -> Literal["clean", "busy", "failed"]:
-        """Run the final WAL checkpoint, bounded, and log anything short of success.
+        """Run the final WAL checkpoint and log anything short of success.
 
-        Synchronous on purpose: the connection is about to be closed on this
-        thread, and the wait is bounded by :data:`SHUTDOWN_CHECKPOINT_BUSY_SECONDS`
-        instead (see "the shutdown budget"). Either failure leaves every commit
-        durable in the WAL, which SQLite folds back on the next open.
+        After writer detachment the connection is about to close on this
+        thread. :data:`SHUTDOWN_CHECKPOINT_BUSY_SECONDS` bounds SQLite's
+        lock wait. It cannot bound physical I/O. Preserve the whole file
+        family if the checkpoint could not finish.
         """
         try:
             result = shared.checkpoint(SHUTDOWN_CHECKPOINT_BUSY_SECONDS)
@@ -1593,37 +1593,17 @@ class EpiphyteClient(discord.Client):
         return lock
 
     def _guild_storage(self, guild_id: int) -> storage.Storage | None:
-        """Return the guild's own database connection, opening it on first use.
+        """Take this guild's handle before acquiring its database lock.
 
-        Every guild-scoped write and load used to go through the single
-        connection in :attr:`_storage`, serialized end to end by one
-        process-wide lock (:attr:`_db_lock`): a guild flooding the bot with
-        messages queued sustained write pressure that every *other* guild's
-        waterings, ticks and command handlers had to wait behind, even though
-        they touch entirely different rows. Giving each guild its own
-        ``sqlite3.Connection`` to the same on-disk file removes that
-        cross-guild queueing: SQLite's own WAL-mode locking then serializes
-        concurrent writers at the file level — held only for the few
-        milliseconds an individual commit takes — instead of a Python lock
-        held across whichever guild happens to be flooding.
+        Commissioned operations first await :meth:`_connect`. That method
+        owns the lock during the cold fork in a worker and checks again
+        before publishing the handle. Offline imports and fixtures can
+        also open a connection directly at this synchronous boundary.
 
-        Returns ``None`` before :meth:`setup_hook` has opened the database,
-        mirroring :attr:`_storage`'s own guard — callers already check that the
-        same way (``if self._storage is not None:``). Safe to call unlocked:
-        the get-or-create body below has no ``await`` in it, so — exactly like
-        :meth:`_message_lock` and :meth:`_rebirth_lock` — asyncio can never
-        switch to another task in the middle of it, and two callers racing for
-        the same never-before-seen guild can never each open and cache their
-        own separate connection.
-
-        Deliberately not dispatched through :func:`asyncio.to_thread`, even
-        though opening a connection is blocking I/O: doing so would reopen
-        exactly the race the paragraph above closes (two callers could then
-        both pass the cache-miss check before either finishes opening one).
-        The cost this trades away is small and one-time — an existing guild's
-        connection, to an already-WAL-mode file, opens in low single-digit
-        milliseconds — paid at most once per guild for the life of the
-        process, not on every call.
+        Handles refer to the same WAL database. The locks allow unrelated
+        guilds to prepare writes independently. SQLite still serializes
+        writer transactions across the file. A large commit can delay
+        another guild. After detachment no path may open a replacement.
         """
         if self._storage_path is None:
             if self._shut_down:
@@ -1656,12 +1636,10 @@ class EpiphyteClient(discord.Client):
     def _guild_db_lock(self, guild_id: int) -> asyncio.Lock:
         """Return the guild's own database lock, creating it on first use.
 
-        Guards :meth:`_guild_storage`'s connection the same way :attr:`_db_lock`
-        used to guard the single shared one: a ``sqlite3.Connection`` may only
-        be touched by one thread at a time, and every guild-scoped call is
-        dispatched through :func:`asyncio.to_thread`, which can land on a
-        different worker thread each time. Being keyed per guild, not global,
-        is the entire point — see :meth:`_guild_storage`.
+        An individual ``sqlite3.Connection`` may only be touched by one
+        thread at a time. Consecutive jobs can land on different workers.
+        Hold the lock through completion of :func:`_finish_write`, even if
+        the waiting caller was cancelled.
 
         Every writer takes the connection and then this lock with no ``await``
         in between, and an ``asyncio.Lock`` serves its waiters in order. A
