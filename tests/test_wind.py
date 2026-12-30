@@ -24,6 +24,9 @@ argument whose *value* is momentary.
 """
 
 import inspect
+import math
+from dataclasses import replace
+from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
@@ -35,6 +38,7 @@ import render
 import storage
 import structure
 from aureole import scene
+from jadeweave import anatomy
 from scripts.lumenflow_diagnostics import replay
 from structure import (
     WIND_LINGER_SECONDS,
@@ -282,9 +286,52 @@ def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
     assert subjects[0].frame == subjects[1].frame
     plane = subjects[0].frame.water_y
     direct = [s.over(Image.new("RGB", still.size)) for s in subjects]
-    assert ImageChops.difference(*direct).getbbox()[3] < plane - 50
-    assert max(y for _, y in changed if y < plane) < plane - 50
+    # The foot itself is now inside the former fifty-row strip. Check
+    # its actual position and the full sway law before inspecting light.
+    bodies = anatomy.analyse(body, genome)
+    calm, gust = [anatomy.project(bodies, TENDED, w)[0] for w in (False, True)]
+    assert calm.at(0) == gust.at(0) and calm.y == gust.y
+    assert subjects[0].frame == scene.frame(calm.envelope) == scene.frame(gust.envelope)
+    foot = subjects[0].frame.point(calm.at(0))[1]
+    assert foot == 475 and plane == 518
+    for x, u, height in zip(calm.x, gust.x, calm.body.y, strict=True):
+        rise = max(0, height) / calm.body.skeleton.high
+        assert math.isclose(u - x, top_lean * rise**2, rel_tol=0, abs_tol=1e-12)
+
+    # The undiffused image must be identical from five rows above the
+    # attachment down, on both black and white (including transmission).
+    start = int(foot) - 5
+    for colour in ("black", "white"):
+        placed = [Image.new("RGB", still.size, colour) for _ in subjects]
+        for subject, room in zip(subjects, placed, strict=True):
+            subject.place(room)
+        assert ImageChops.difference(*placed).getbbox()[3] <= start
+    # Scattered light can reach the foot. Bound it separately on black
+    # and in the complete PNG. All forty rows next to the pool stay fixed.
+    for pair in (direct, (still, blown)):
+        delta = ImageChops.difference(*pair).crop((0, start, still.width, plane))
+        assert max(hi for _, hi in delta.getextrema()) <= 2
+        assert not delta.crop((0, delta.height - 40, delta.width, delta.height)).getbbox()
     assert any(y > plane for _, y in changed)
+
+
+def test_the_earlier_wind_clearance_on_the_seventeen_pixel_grid():
+    """Keep the original fifty-row checks at their original camera and waterline."""
+    body, genome = _body()
+    layer = anatomy.project(anatomy.analyse(body, genome), TENDED, False)[0]
+    frame = replace(scene.frame(layer.envelope), cell=17, top=2, water_y=508)
+    assert frame.point(layer.at(0))[1] == 427
+    with patch.object(scene, "frame", return_value=frame):
+        still, blown = _pixels(False), _pixels(True)
+        dye = render.bloom_dye(genome, TENDED)
+        subjects = [scene.capture(body, TENDED, genome, 0, w, dye) for w in (False, True)]
+    assert subjects[0].frame == subjects[1].frame == frame
+    plane = frame.water_y
+    direct = [s.over(Image.new("RGB", still.size)) for s in subjects]
+    assert ImageChops.difference(*direct).getbbox()[3] < plane - 50
+    delta = ImageChops.difference(still, blown)
+    assert delta.crop((0, 0, still.width, plane)).getbbox()[3] - 1 < plane - 50
+    assert delta.crop((0, plane + 1, still.width, still.height)).getbbox()
 
 
 def test_a_sprout_is_left_out_of_the_weather():
