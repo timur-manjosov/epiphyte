@@ -24,21 +24,9 @@ known-first-party = [
 
 [tool.mypy]
 python_version = "3.11"
-files = [
-    "vesper", "scripts/vesper_study.py", "scripts/vesper_review.py", "scripts/vesper_voices.py",
-    "bench/vesper_baseline.py", "bench/vesper_cost.py", "bench/vesper_delivery.py", "bench/vesper_events.py",
-    "aureole", "scripts/aureole_baseline.py", "scripts/aureole_study.py", "scripts/aureole_diagnostics.py",
-    "scripts/aureole_book.py", "scripts/aureole_lineage.py", "scripts/aureole_review.py", "scripts/aureole_witness.py",
-    "bench/aureole_cost.py", "bench/aureole_quarter.py",
-    "jadeweave", "bench/jadeweave_delivery.py", "bench/jadeweave_cost.py",
-    "scripts/jadeweave_study.py", "scripts/jadeweave_review.py",
-    "scripts/lumenflow_review.py", "scripts/lumenflow_diagnostics.py",
-    "scripts/lumenflow_baseline.py", "scripts/lumenflow_study.py",
-    "bench/lumenflow_cost.py", "bench/lumenflow_delivery.py",
-    "ledger.py", "clearwater.py", "flow.py", "identity.py", "observation.py",
-    "backup.py", "baseline.py", "firstlight.py", "history.py", "moisture.py",
-    "structure.py", "voice.py", "presentation.py", "render.py", "storage.py", "bot.py",
-]
+# Include every runtime module and every offline program. The command-line
+# scripts use flat imports, unlike the tests' namespace-package imports.
+files = ["*.py", "aureole", "jadeweave", "vesper", "bench", "scripts"]
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
