@@ -38,14 +38,233 @@ share tree `9256f6dd3cc03ff787f049bd1e1f5a75aed7ecfb`. The fetched
 `origin/main` and the remote main ref pointed to that merge before
 1.5. Git ancestry includes all four preceding Aureveil merges.
 
-**Aureveil 1.5 Aureole · READY FOR REVIEW**.
-`feat/aureveil-1-5-aureole` starts at that exact Lumenflow merge.
-The [design, evidence and limits](AUREOLE.md) accompany the feature
-PR to `main`. Technical and artistic approval are separate maintainer
-decisions. No 1.5 merge, tag, access to production, migration or
-deployment. The installation still predates Firstlight. Preserve the
-[cumulative stopped upgrade and restore](../DEPLOY.md#firstlight-upgrade)
+**Aureveil 1.5 Aureole · MERGED**.
+[PR #17](https://github.com/timur-manjosov/epiphyte/pull/17) merged as
+`93d62540a2b79cbedd05a560f7669a6f6be5d757`. Its first parent is
+the 1.4 merge above. Its second is the supplied clean Aureole head,
+`c3477e9a92a4952d55fe7c39921d6fe31e704598`. Both the merge and
+that head have tree `133c2c28efd8dc1b0c8e8e9d249947cf15c9cb35`.
+Before 1.6 the remote `main` ref and fetched `origin/main` agreed on
+the merge. Its ancestry includes Firstlight through Lumenflow.
+
+**Aureveil 1.6 Vesper · READY FOR REVIEW**.
+`feat/aureveil-1-6-vesper` starts at that exact Aureole merge.
+One feature PR to `main` for technical, visual and literary review.
+[Design and evidence](VESPER.md) · [Study files](../assets/reviews/vesper)
+· [Client checks](VESPER.md#client-review). No 1.6 merge, release tag,
+production data, migration or deployment. The existing installation still
+predates Firstlight. Preserve the [cumulative stopped upgrade and restore](../DEPLOY.md#firstlight-upgrade)
 and hold deployment through approval of 1.7 Lucent.
+
+## Vesper changes
+
+* The first newly committed `first_growth` or `flowering` row of its
+  kind in this generation can be offered once. Verify the journal after
+  the atomic body, observation and year update. A missing insert rolls
+  back the step. An unavailable optional read suppresses motion. Existing
+  counts cannot reconstruct unrecorded openings before Firstlight.
+  A living selected tip and visible light are necessary for the flower.
+  Neither a later phase of the season nor a reader creates a second chance.
+* `vesper/animation/1` has its own recipe key, separate event identity
+  and byte digest. On one post-transition anatomy isolate the visible
+  vessel and blade sources or nectar. Compute rest and three bounded
+  scatter responses with their own reflections. For phase `u` in `[0,1]`
+  mix their non-negative increments over rest with cubic smooth steps.
+  The weights sum to `S(u/0.29) S((1-u)/0.415)` for clamped smoothstep
+  `S`. Both RGB endpoints are the current still. The [equations](VESPER.md#time-and-endpoints)
+  apply before quantisation. One room and optical graph, no graph per frame.
+* The 480 × 600 GIF uses one palette, fixed spatial dithering where the
+  sequence changes and a stable diffused background. Seventeen samples
+  cover 3.60 seconds. An equal neighbour can extend the previous hold.
+  No loop instruction. At most 1 MiB. APNG exceeded it in the controls,
+  lossless animated WebP took too long to save, lossy WebP moved quiet
+  pixels. The first frame stands alone. Motion defaults to **off**.
+  Only `EPIPHYTE_VESPER_GIF=1` read at client construction allows it.
+* A fresh opportunity expires 90 s from the observed boundary or earlier
+  on supersession. At most three weak windows share one timer. Admit a
+  single optional job only with both ordinary render slots idle. Include
+  the guest in the limits of 16,000 nodes and 32 tips. Beyond 2,048
+  voice-presence rows, skip the repeated root checks and use the full
+  ordinary still. Recheck time and withdrawal when the thread actually
+  starts. Cancellation releases capacity only after real work stops.
+  Keep three delivery workers, 64 queued IDs, two renderers, eight distinct jobs and eight
+  private readers. The 32-entry, 8 MiB, 900 s LRU still holds only
+  stills of at most 1 MiB each.
+* One known message, one GIF attempt. Recheck body, route, time and
+  permissions up to the pinned library's actual file dispatch. Keep
+  `editing` across uncertainty. Check the returned panel, attachment
+  and bot identity. Request a current PNG 20 s after confirmation or
+  earlier if invalidated. Ordinary reconciliation repairs interrupted
+  edits even with animation disabled. No restart replay. No new table,
+  message type, command, intent, background service or dependency.
+* `vesper-voice/1` maps the existing flower hue, internode length and
+  branch angle separately to motif, cadence and register. Twelve
+  profiles. One mutation can cross at most one trait boundary. The
+  biological state gates complete English sentences. A category-local
+  seed choice supplies individual wording. Stable inputs repeat across
+  calls and restarts. A new panel can keep the existing PNG.
+* Keep `firstlight/2`, `aureole/1`, `rings/1` and the historical
+  `nord/85070cc` renderer. No change to graph, coordinates, physiology,
+  moisture, voice activity, observation gaps, HMAC or privacy boundaries.
+  `/plant` remains ephemeral, passive and static. Defer before taking
+  the ordinary snapshot. Readings keep their factual wording. The
+  special annual title, retrospective, instruments and renderer stay
+  intact. Review the [shared present-tense milestones](VESPER.md#historical-boundary)
+  below the retrospective separately.
+
+## Vesper verification
+
+Temporary SQLite stores, synthetic inputs and offline Discord responses.
+CPython 3.11.18, Pillow 12.3.0, zlib 1.3.1, libwebp 1.6.0,
+discord.py 2.7.1, pytest 9.1.1, mypy 2.4.0, Ruff 0.17.8.
+The 1.5 merge passed 1,610 tests in 241.87 s before development.
+
+Before the documentation commit, tested the code and compact studies at
+[`78d45bca540e981ec0204a7af6c34ba892b1f680`](https://github.com/timur-manjosov/epiphyte/commit/78d45bca540e981ec0204a7af6c34ba892b1f680).
+The independent legacy run passed 1,610 tests in 266.86 s.
+The Vesper run passed 230 in 278.14 s. The combined suite
+passed 1,840 tests in 499.41 s with one `audioop` deprecation
+warning in discord.py. Mypy passed on 62 source files, Ruff lint
+passed across the repository, and the extended format selection passed
+on 76 files. The import needs no Discord or identity credentials.
+The two focused runs are subsets of the total.
+
+```sh
+unset EPIPHYTE_TOKEN EPIPHYTE_KEY_FILE EPIPHYTE_HMAC_KEY EPIPHYTE_HMAC_SECRET EPIPHYTE_VESPER_GIF
+export PYTHONHASHSEED=37577 TZ=UTC GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=
+python -m mypy
+ruff check .
+env -u EPIPHYTE_TOKEN -u EPIPHYTE_KEY_FILE python -c "import bot"
+ruff format --check aureole/ firstlight.py flow.py jadeweave/ scripts/aureole_*.py scripts/lumenflow_*.py scripts/jadeweave_*.py bench/jadeweave_cost.py bench/aureole*.py bench/lumenflow_*.py tests/test_aureole*.py tests/test_lumenflow*.py tests/test_jadeweave_contract.py tests/test_jadeweave_scene.py vesper/ voice.py scripts/vesper*.py bench/vesper*.py tests/test_vesper*.py
+python -m pytest -q -ra tests/test_vesper*.py --tb=short
+python -m pytest -q -ra '--ignore-glob=tests/test_vesper*.py' --tb=short
+python -m pytest -q -ra
+git diff --check 93d62540a2b79cbedd05a560f7669a6f6be5d757
+```
+
+A separate whole-tree `ruff format --no-cache --check .` reports 29
+files on the reference and the same 29 paths here (exit 1 for both).
+Nine contain changes in this branch. Comparing the complete proposed
+edits, Ruff would add or remove the same 745 source lines on both
+sides, counting duplicates per file and ignoring hunk positions.
+The scoped formatting check
+keeps the previous selection and includes the new modules, scripts,
+benchmarks, tests and `voice.py`. No lint rules were disabled.
+
+Use `python -m mypy` to read the repository's configured module list.
+As a separate check, `python -m mypy --cache-dir=/dev/null .` replaces
+that list with a directory walk. It stops before checking the sources
+on both trees. It discovers `scripts/jadeweave_study.py` twice, as
+`jadeweave_study` and `scripts.jadeweave_study`. This check is outside
+the configured gate. The type check includes that script under its
+existing import name.
+
+* Both the [optical studies](../assets/reviews/vesper/manifest.json)
+  and [literary matrix](../assets/reviews/vesper/voices.json) replay
+  across processes. Test the GIF's optical planes, RGB samples, decoded
+  frames, timing and file bytes. Reorder the English readings across
+  different process salts and timezones. Cross all 512 genetic corners,
+  every value of each allele, twelve real mutations and nine controlled
+  replacements. The 12 × 19 matrix covers growth, loss, dormancy, bloom,
+  guest and complete death.
+* In [640 synthetic lives](VESPER.md#check-the-edges-of-the-design)
+  the offline renderer produced 640 growth and 633 bloom files, all
+  below 768 KiB. Seven blooms remained still, including one fully
+  occluded cup and another with only nine indexed holds. A separate
+  check with the writer and a local channel confirmed a single PNG
+  per omission, with motion enabled or disabled. A shared palette
+  keeps static pixels fixed but can exaggerate
+  [steps within the light](VESPER.md#short-brightness-steps).
+* All 72 Firstlight v2 PNGs and the 48 original equalities with v1
+  remain. Regenerated the 52 Aureole review files and 988 source images.
+  Rechecked 950 static keys, 108 Nord cases, 40 ring cases, 512 extra
+  seed corners and 3,072 annual title and passage pairs. All 790 grown
+  controls also match through diffuse light, reflected material and
+  light, final RGB and PNG, including 210 water overlaps. The shared
+  milestone paragraph changed in 588 of 1,134 annual panel controls.
+  The 1,288 factual embed and alt comparisons match the merge.
+  In a separate test a guest grew beyond its host. The text now avoids
+  the unsupported comparison. Correcting a large guest's attachment
+  description can require one replacement of the same PNG.
+* Test cancellation before and after the writer, uncertain edit,
+  response validation, reader and renderer pressure, expiry, full FIFO,
+  rebind, reanchor, disconnect, process restart, earlier database
+  upgrade, backup and recovery. No additional biological event or
+  migration. The existing runtime must keep the same activity key.
+  Current client behaviour, remote edit order and actual network time
+  remain unverified.
+
+### Vesper visual and literary review
+
+Compare [two treatments](../assets/reviews/vesper/treatments.jpg),
+[six first extensions](../assets/reviews/vesper/growth.jpg),
+[six openings](../assets/reviews/vesper/flowers.jpg),
+[two limits](../assets/reviews/vesper/limits.jpg) and
+[twelve controls](../assets/reviews/vesper/stillness.jpg).
+I find the moving veins clearer than the single cup. The shared GIF
+palette still shows steps in dark gradients. Small previews can lose
+the distinction between neighbouring cups. Read the
+[twelve family comparisons](../assets/reviews/vesper/voices.md#twelve-actual-successions)
+aloud. Some short openings recur and register can be hard to hear
+in the quietest pairs. Final judgement belongs to the maintainer.
+
+### Vesper measurements
+
+Compare the [paired measurements](VESPER.md#measurement-protocol) on
+the same cloud machine. Keep older results separate. All times exclude
+Discord network traffic.
+
+* **Ordinary work.** All 48 unchanged draws and uploads saved with
+  the byte cache empty. All 42 changed files match in the endpoint replay.
+  In 48 pairs the 16-guild median moves from 2.841 to 2.854 s (+0.44%).
+  The interval still includes more than 5%. Both twelve-hour medians
+  slightly exceed 3 s. Full panel median 18.92 → 32.80 µs.
+* **Stills.** In 2,592 additional cold pairs the new call took longer
+  1,273 times. Dense crown p95 462.3 → 477.2 ms. Both exceed 400 ms.
+  With two 71,472-node hosts the median rises in four series, most recently by 0.9%. A small overhead remains possible.
+* **Motion.** All 72 solo drawings inside the size limit reach their
+  aims in the final repeat. With a concurrent large PNG, 40 miss
+  their individual aims, one exceeds 3 s. A separate size sweep
+  has 22 of 216 eligible clips over 3 s. Sampled extra RSS in the
+  repeat peaks at 37.1 MiB alone, 80.7 MiB with the large PNG.
+* **Delay.** With two large PNGs and eight additional readers, the
+  scheduled p95 for a private defer rises in all three direct series.
+  The last gives 43.80 → 64.24 ms and 20.08–28.88 ms with a movie.
+  A separate two-still control gives 24.81 → 27.06 ms, with a much smaller gap and an interval spanning zero.
+  Pooled loop p95 in the same comparison reaches 12.71 ms for two
+  PNGs on B and 10.62 ms with a movie. Individual rounds can cross
+  15 ms. One wake reaches 486.68 ms on the base.
+* **Contention.** In twelve groups of 16 simultaneous extensions the
+  bot omitted 180 of 192 movies. All 192 stills arrived. With 16 other
+  posts the return edit for a single opening took up to 3.49 s beyond
+  the local due time at the mock endpoint. The 40 failure and restart
+  trials all finished on a confirmed current PNG.
+
+### Lucent obligations
+
+Keep all six Aureole conditions open for a separately commissioned
+**1.7 Lucent**.
+
+1. Bring the dense 218-node crown back towards 300 ms p95.
+2. Aim below 2.40 s for the mixed 16-guild run.
+3. Aim below 10 ms p95 from scheduled request to private `/plant`
+   defer under comparable peak load.
+4. Isolate and reproduce the rare loop stalls up to about 290 ms
+   observed in Aureole. Include the new outliers reported in Vesper.
+5. Improve anatomical legibility at 48 pixels.
+6. Refine the apparent body size and distance to the water.
+
+Add actual Discord GIF, autoplay-off, Reduced Motion and screen-reader
+checks, reliable return to a current PNG, animation load on the intended
+installation, the cumulative Firstlight and Clearwater upgrade and
+full visual, biological and literary integration. A successful review
+of one medium cannot release the whole installation.
+
+## Earlier Aureole record
+
+The following changes, timing observations and requests for decisions
+describe the 1.5 review. Its merge is verified above. Keep the six
+remaining conditions with Lucent.
 
 ## Aureole changes
 
@@ -935,14 +1154,14 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Review the [static world](AUREOLE.md#visual-review), the
-[inherited geometry](AUREOLE.md#inherited-aureole), the
-[measured limits](AUREOLE.md#measured-cost) and the delivery changes.
-Keep deployment on hold. The next planned update is **1.6 Vesper**.
-It needs separate approval after technical and artistic review and
-a verified 1.5 merge. No subsequent update has started. Rehearse
-the full stopped upgrade, key recovery, permissions, capacity and
-client behaviour on controlled test installations before any rollout.
+Review [Vesper](VESPER.md), including the [actual study files](../assets/reviews/vesper),
+[words across generations](../assets/reviews/vesper/voices.md),
+[measured limits](VESPER.md#measurement-protocol) and
+[Discord client requirements](VESPER.md#client-review). Keep public
+motion disabled and deployment on hold. Technical, artistic and literary
+approval and the merge remain maintainer decisions. **1.7 Lucent**
+is next on the roadmap. It requires separate authorization and a
+verified 1.6 merge. No later update has started.
 
 ## Roadmap progress
 
@@ -952,8 +1171,8 @@ client behaviour on controlled test installations before any rollout.
 | 1.2 | Clearwater | MERGED |
 | 1.3 | Jadeweave | MERGED |
 | 1.4 | Lumenflow | MERGED |
-| 1.5 | Aureole | READY FOR REVIEW |
-| 1.6 | Vesper | PLANNED |
+| 1.5 | Aureole | MERGED |
+| 1.6 | Vesper | READY FOR REVIEW |
 | 1.7 | Lucent | PLANNED |
 | 2.1 | Chronoseed | PLANNED |
 | 2.2 | Reawakening | PLANNED |

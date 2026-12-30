@@ -53,6 +53,7 @@ async def measure(folder: Path) -> dict[str, Any]:
     endpoint = Endpoint()
     endpoint.release.set()
     client = bot.EpiphyteClient()
+    client._connection.user = SimpleNamespace(id=99)  # type: ignore[assignment]
 
     async def publish(n: int) -> dict[str, Any]:
         client._cache.stop()

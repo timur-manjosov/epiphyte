@@ -21,9 +21,12 @@ import asyncio
 import inspect
 import itertools
 import time
+from functools import partial
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from PIL import Image
+from test_bot import _post
 
 import bot
 import moisture
@@ -399,7 +402,8 @@ def _refresh_at(client: bot.EpiphyteClient, guild_id: int, moment: float) -> lis
     """Run one living-message refresh with the clock pinned, capturing what it
     asked the renderer for."""
     channel = AsyncMock()
-    channel.send = AsyncMock(return_value=AsyncMock(id=555))
+    client._connection.user = SimpleNamespace(id=99)
+    channel.send = AsyncMock(side_effect=partial(_post, 555))
     client._text_channel = AsyncMock(return_value=channel)
     asked: list[tuple] = []
 
@@ -414,6 +418,7 @@ def _refresh_at(client: bot.EpiphyteClient, guild_id: int, moment: float) -> lis
     time.time = lambda: moment
     try:
         asyncio.run(client.refresh_channel_message(guild_id))
+        assert client._states[guild_id].message_id == 555
     finally:
         time.time = real_time
     return asked

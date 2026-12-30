@@ -280,6 +280,11 @@ def projection(plant: Structure, rings: tuple[Ring, ...] = ()) -> str:
     return FIRSTLIGHT if is_germ(plant) else aureole.VERSION
 
 
+def bloom_dye(genome: Genome, moisture: float) -> Color:
+    """The same water-adjusted inherited colour for every current exposure."""
+    return _parch(_bloom_color(genome), moisture)
+
+
 def render(
     structure: Structure,
     moisture: float,
@@ -291,7 +296,7 @@ def render(
     """Return the public portrait. Offline callers default to the first phase."""
     if projection(structure) == FIRSTLIGHT:
         return firstlight.portrait(structure.seed, moisture)
-    dye = _parch(_bloom_color(genome), moisture)
+    dye = bloom_dye(genome, moisture)
     return portrait.portrait(structure, moisture, genome, voice_activity, wind, dye, phase)
 
 

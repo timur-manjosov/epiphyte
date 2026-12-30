@@ -102,10 +102,11 @@ async def mixed(root: Path) -> Report:
             sends[-1].append((start, Clock()))
             return result
 
-        async def change(**kwargs: Any) -> None:
+        async def change(**kwargs: Any) -> Any:
             start = Clock()
-            await edit(**kwargs)
+            result = await edit(**kwargs)
             sends[-1].append((start, Clock()))
+            return result
 
         return SimpleNamespace(send=send, get_partial_message=lambda _: SimpleNamespace(edit=change))
 

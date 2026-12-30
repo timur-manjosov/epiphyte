@@ -266,4 +266,4 @@ def paint_leaf(image: Canvas, blade: Blade, fields: list[bytes], ink: Ink, node:
         dx = ox * SAMPLE - left - c * half - 2 * s
         dy = oy * SAMPLE - top - s * half + 2 * c
         source = _transmit(patch.size, threads, rib, power, ink, (c, s), (dx, dy))
-    image.deposit(patch, (left, top), source)
+    image.organ(blade, patch, (left, top), source)

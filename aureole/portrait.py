@@ -13,12 +13,18 @@ from jadeweave.material import Colour
 from structure import Genome, Structure
 
 
-def paint(subject: scene.Subject, seed: int, phase: int) -> Image.Image:
-    """Compose the room and its water behind the single illuminated exposure."""
+def background(frame: scene.Frame, seed: int, phase: int) -> Image.Image:
+    """Paint the static room once, up to but excluding the reflection."""
     room = atmosphere.room(phase)
     atmosphere.particles(room, seed)
-    halo.paint(room, subject.frame, halo.signature(firstlight.identity(seed)), seed)
-    water.ripples(room, subject.frame, seed)
+    halo.paint(room, frame, halo.signature(firstlight.identity(seed)), seed)
+    water.ripples(room, frame, seed)
+    return room
+
+
+def paint(subject: scene.Subject, seed: int, phase: int) -> Image.Image:
+    """Compose the room and its water behind the single illuminated exposure."""
+    room = background(subject.frame, seed, phase)
     water.reflect(subject, seed).paint(room)
     return subject.over(room)
 

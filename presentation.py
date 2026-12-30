@@ -622,7 +622,10 @@ def compose(
         title, body = voice.title(state), [voice.passage(state)]
         fields = ()
 
-    milestones = voice.milestone_lines(state)
+    # A flowering season need not put an organ on the current set of tips.
+    # Let that evidence gate only the corresponding line, never the frame.
+    has_flower = state.blooming and any(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
+    milestones = voice.milestone_lines(state, has_flower=has_flower)
     if milestones:
         body.append("\n".join(milestones))
 
@@ -770,6 +773,16 @@ def compose_instruments(
 #: Discord's limit for an attachment's description (its alt text), in characters.
 ALT_TEXT_LIMIT = 1024
 
+
+def motion_alt(description: str, kind: str) -> str:
+    """Introduce only a motion that survived exposure and encoding."""
+    focus = {
+        "first_growth": "Light briefly traces the first shoot.",
+        "flowering": "Light briefly highlights the plant in flower.",
+    }
+    return f"{focus[kind]} {description}"[:ALT_TEXT_LIMIT]
+
+
 # Size and condition do not imply a crown. Even a mature living plant can
 # lose all its growing tips. Describe the foliage separately when present.
 _ALT_BODY: dict[voice.Chapter, str] = {
@@ -867,8 +880,12 @@ def alt_text(
             )
     if plant.epiphyte:
         guest = plant.epiphyte.structure
+        # A guest can keep growing after its host loses every tip. Compare
+        # size only below the structural class in which a host can settle one.
+        smaller = len(guest.nodes) < min(len(plant.nodes), structure.EPIPHYTE_MIN_NODES)
+        subject = "A second, smaller plant" if smaller else "A second plant"
         if structure.is_dead(guest):
-            sentences.append("A second, smaller plant on it is dead.")
+            sentences.append(f"{subject} on it is dead.")
         else:
-            sentences.append("A second, smaller plant clings to it.")
+            sentences.append(f"{subject} clings to it.")
     return " ".join(sentences)[:ALT_TEXT_LIMIT]

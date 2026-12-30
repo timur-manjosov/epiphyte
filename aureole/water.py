@@ -116,24 +116,46 @@ def _refract(strip: Image.Image, drift: list[int], attenuation: Image.Image) -> 
     return ImageChops.multiply(soft, attenuation)
 
 
-def reflect(subject: Subject, seed: int) -> Reflection:
-    """Reflect the lit exposure, without ever seeing the room or the halo."""
+@dataclass(frozen=True, slots=True)
+class Mirror:
+    """The fixed material and direct light in one subject's reflection."""
+
+    frame: Frame
+    material: Image.Image
+    lit: Image.Image
+    silver: Image.Image
+    drift: list[int]
+    gains: Image.Image
+
+    def reflect(self, diffuse: Image.Image) -> Reflection:
+        """Resolve this view's scatter through the same water as the material."""
+        line = self.frame.water_y
+        image = diffuse.resize(
+            (_WIDTH, round(line * compression(self.frame))),
+            Image.Resampling.BILINEAR,
+            box=(0, 0, _WIDTH, line),
+        ).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        spill = Image.new("RGB", self.lit.size)
+        spill.paste(image.point([round(i * 0.40) for i in range(256)] * 3))
+        # Subtraction after screening isolates the true light increment.
+        light = ImageChops.subtract(ImageChops.screen(self.lit, spill), self.material)
+        return Reflection(line, self.silver, _refract(light, self.drift, self.gains))
+
+
+def mirror(subject: Subject, seed: int) -> Mirror:
+    """Project this material and its direct emission without the room or halo."""
     frame = subject.frame
     source = subject.source
     material = _project(source.material, subject.box, frame)
     lit = _project(source.lit, subject.box, frame)
-    # Subtract the projected material after screening. This is the actual
-    # increment, not a second application of the visible source.
-    scale = compression(frame)
-    diffuse = subject.diffuse.resize(
-        (_WIDTH, round(frame.water_y * scale)), Image.Resampling.BILINEAR, box=(0, 0, _WIDTH, frame.water_y)
-    ).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-    spill = Image.new("RGB", lit.size)
-    spill.paste(diffuse.point([round(i * 0.40) for i in range(256)] * 3))
-    light = ImageChops.subtract(ImageChops.screen(lit, spill), material)
     drift = offsets(frame, seed)
     gains = _GAINS if lit.height == _GAINS.height else _attenuation(lit.height)
-    return Reflection(frame.water_y, _refract(material, drift, gains), _refract(light, drift, gains))
+    return Mirror(frame, material, lit, _refract(material, drift, gains), drift, gains)
+
+
+def reflect(subject: Subject, seed: int) -> Reflection:
+    """Reflect the lit exposure, without ever seeing the room or the halo."""
+    return mirror(subject, seed).reflect(subject.diffuse)
 
 
 @dataclass(frozen=True, slots=True)

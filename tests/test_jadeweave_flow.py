@@ -64,7 +64,10 @@ def test_current_and_archived_portraits_through_an_upgrade_and_restart(tmp_path,
     water = 0.75
     alt = presentation.alt_text(plant, water)
     ch.fetch_message.return_value = SimpleNamespace(
-        author=author, attachments=[SimpleNamespace(filename=bot.PLANT_IMAGE_FILENAME, description=alt)]
+        id=55,
+        embeds=[bot.build_plant_embed(water, plant)],
+        author=author,
+        attachments=[SimpleNamespace(filename=bot.PLANT_IMAGE_FILENAME, description=alt)],
     )
     old_png = render.render_legacy(plant, water, g).getvalue()
     old_image = flow.digest(

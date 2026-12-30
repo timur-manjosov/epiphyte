@@ -13,6 +13,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 from dataclasses import astuple
+from typing import TypeVar
 
 import PIL
 from PIL import features
@@ -33,6 +34,7 @@ PENDING = 8
 DELIVERIES = 3
 QUEUE = 64
 VERIFY_INTERVAL = 86400
+_Result = TypeVar("_Result")
 
 
 def digest(value: object) -> bytes:
@@ -163,12 +165,38 @@ def paint(
     return render.render(plant, water, structure.genome_from_seed(plant.seed), voice, wind, phase).getvalue()
 
 
+class AnimationGuard:
+    """Withdraw work on the loop, including a job still waiting for a thread."""
+
+    def __init__(
+        self, interval: tuple[float, float] | None = None, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._interval = interval
+        self._clock = clock
+        self._blocked = threading.Event()
+        self.notice: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    def stop(self) -> None:
+        """Withdraw permission and wake the waiter on the owning event loop."""
+        self._blocked.set()
+        if not self.notice.done():
+            self.notice.set_result(None)
+
+    def allows_start(self) -> bool:
+        """Check time and withdrawal without consulting any loop-owned state."""
+        # A thread can start before the loop gets to dispatch the expiry timer.
+        # Read only the original interval, the clock and the thread-safe flag.
+        current = self._interval is None or self._interval[0] <= self._clock() < self._interval[1]
+        return current and not self._blocked.is_set()
+
+
 class RenderCache:
     def __init__(self) -> None:
         self.entries: OrderedDict[bytes, tuple[float, bytes]] = OrderedDict()
         self.pending: dict[bytes, asyncio.Task[bytes]] = {}
         self.capacity = asyncio.Semaphore(PENDING)
         self.workers = asyncio.Semaphore(RENDERS)
+        self._animation: AnimationGuard | None = None
         self.hits = self.misses = self.shared = self.size = self.peak = 0
         self.closed = False
 
@@ -195,7 +223,7 @@ class RenderCache:
             self.misses += 1
             task = asyncio.create_task(self._render(key, fn))
             self.pending[key] = task
-            self.peak = max(self.peak, len(self.pending))
+            self.peak = max(self.peak, len(self.pending) + self.animating)
             task.add_done_callback(self._finished)
             return await asyncio.shield(task)
         raise asyncio.CancelledError
@@ -214,8 +242,67 @@ class RenderCache:
             self.pending.pop(key, None)
             self.capacity.release()
 
+    @property
+    def animating(self) -> bool:
+        """Whether an executor job still holds the single animation permit."""
+        return self._animation is not None
+
+    def can_animate(self) -> bool:
+        """Check idle capacity at the event and again at actual worker admission."""
+        return not (
+            self.closed or self.animating or self.pending or self.capacity.locked() or self.workers.locked()
+        )
+
+    async def try_animation(
+        self, fn: Callable[[], _Result], *, guard: AnimationGuard | None = None
+    ) -> _Result | None:
+        """Lend one idle slot without queuing, caching or displacing a still."""
+        if not self.can_animate():
+            return None
+        gate = guard or AnimationGuard()
+        if not gate.allows_start():
+            return None
+        # Both acquires complete synchronously on the owning loop. The other
+        # renderer stays available, including after cancellation of the viewer.
+        await self.capacity.acquire()
+        await self.workers.acquire()
+        self._animation = gate
+        self.peak = max(self.peak, 1)
+
+        def begin() -> _Result | None:
+            return fn() if gate.allows_start() else None
+
+        def release() -> None:
+            self._animation = None
+            self.workers.release()
+            self.capacity.release()
+
+        def finished(job: asyncio.Future[_Result | None]) -> None:
+            release()
+            if not job.cancelled():
+                job.exception()  # observe a late failure even after shutdown
+
+        try:
+            job = asyncio.get_running_loop().run_in_executor(None, begin)
+        except BaseException:
+            release()
+            raise
+        # Neither stop() nor cancelling the outbox worker cancels this
+        # executor future. Only real completion returns its two permits.
+        job.add_done_callback(finished)
+        try:
+            # wait() never cancels its inputs. Supersession frees the delivery
+            # worker immediately, even while the old CPU job winds down.
+            await asyncio.wait((job, gate.notice), return_when=asyncio.FIRST_COMPLETED)
+            return None if gate.notice.done() else job.result()
+        except asyncio.CancelledError:
+            gate.stop()
+            raise
+
     def stop(self) -> None:
         self.closed = True
+        if self._animation is not None:
+            self._animation.stop()
         self.size = 0
         self.entries.clear()
         for task in self.pending.values():
@@ -243,10 +330,19 @@ class Outbox:
         self.queue[guild] = None
         self.peak = max(self.peak, len(self.queue))
         if len(self.tasks) < DELIVERIES:
-            task = asyncio.create_task(self._drain())
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+            self._start()
         return True
+
+    def _start(self) -> None:
+        task = asyncio.create_task(self._drain())
+        self.tasks.add(task)
+        task.add_done_callback(self._departed)
+
+    def _departed(self, task: asyncio.Task[None]) -> None:
+        # A worker cancelled before entry never reaches the drain's finally.
+        self.tasks.discard(task)
+        if task.cancelled() and self.queue and not self.tasks and not self.closed:
+            self._start()
 
     async def _drain(self) -> None:
         try:
@@ -263,8 +359,15 @@ class Outbox:
                 self.tasks.discard(task)
 
     async def join(self) -> None:
-        while self.tasks:
-            await asyncio.gather(*self.tasks)
+        """Include a dirty-bit refill scheduled by the last departing worker."""
+        while True:
+            while self.tasks:
+                await asyncio.gather(*self.tasks)
+            # A synchronous decline can leave no worker between scheduling
+            # call_soon(refill) and offering the replacement. Drain that turn.
+            await asyncio.sleep(0)
+            if not self.tasks:
+                return
 
     def stop(self) -> None:
         self.closed = True

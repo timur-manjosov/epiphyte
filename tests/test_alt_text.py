@@ -14,9 +14,11 @@ import dataclasses
 import io
 import re
 import time
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from test_bot import _post
 
 import bot
 import presentation
@@ -85,7 +87,8 @@ def test_the_living_message_attaches_the_alt_text(monkeypatch) -> None:
     plant = _grown(120)
     client._states[1] = storage.GuildState(1, plant, 0.6, time.time(), 100, None)
     channel = MagicMock()
-    channel.send = AsyncMock(return_value=MagicMock(id=7))
+    client._connection.user = MagicMock(id=99)
+    channel.send = AsyncMock(side_effect=partial(_post, 7))
     client._text_channel = AsyncMock(return_value=channel)  # type: ignore[method-assign]
     monkeypatch.setattr(render, "render", lambda *args, **kwargs: io.BytesIO(b"fake-png"))
 
@@ -93,3 +96,4 @@ def test_the_living_message_attaches_the_alt_text(monkeypatch) -> None:
 
     attached = channel.send.call_args.kwargs["file"]
     assert attached.description == presentation.alt_text(plant, 0.6)
+    assert client._states[1].message_id == 7

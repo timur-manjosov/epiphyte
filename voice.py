@@ -15,9 +15,10 @@ can be re-rendered on every heartbeat and keep saying exactly the same thing
 until something about the plant's condition genuinely changes. Nothing has to be
 persisted for that to hold.
 
-**Deterministic choice, not randomness.** Each category of thing the plant can
-say is a *pool* of distinct phrasings, and which one it uses is derived by
-hashing its seed together with the state (:func:`_index`). The same plant in the
+**An inherited voice.** The state chooses a pool, the existing genetic
+coordinates choose an eligible family of lines (:func:`signature`), and
+only then do we hash the seed together with the state to choose a line
+inside that family (:func:`_index`). The same plant in the
 same condition always speaks the same line — across restarts too, which is why
 this hashes explicitly rather than using ``hash()``, whose salt changes with
 every process. Two different plants in the identical condition usually say
@@ -27,8 +28,8 @@ new size class, blooms or begins again.
 Two categories sit deliberately outside :class:`VoiceState`: the germination
 greeting, spoken once before there is any lived state to read, and the ring
 lines, spoken on the one day a year the plant's finished years are shown instead
-of the plant. Both are selected by the same explicit hash, just from the seed and
-one number rather than from the state — for the rings that is what keeps a
+of the plant. Both have separate explicit keys. Only the greeting uses
+the inherited voice. Keeping the year count separate keeps a
 once-a-year retrospective from re-rolling every other line the plant speaks (see
 :data:`_RING_TITLES`).
 
@@ -40,10 +41,64 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
+from functools import cached_property
 
 import moisture
 import structure
+
+VERSION = "vesper-voice/1"
+
+
+class Motif(IntEnum):
+    """The recurring image in the condition line and greeting."""
+
+    LIGHT = 0
+    WATER = 1
+    QUIET = 2
+
+
+class Cadence(IntEnum):
+    """The length of a spoken breath, independent of the subject."""
+
+    BRIEF = 0
+    FLOWING = 1
+
+
+class Register(IntEnum):
+    """Where the heading, body and milestone lines place their emphasis."""
+
+    FORM = 0
+    TIME = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Signature:
+    """Three independent readings of the existing genome. Never stored."""
+
+    motif: Motif
+    cadence: Cadence
+    register: Register
+
+
+def signature(seed: int) -> Signature:
+    """Read hue in thirds, internode length and branch angle in halves.
+
+    Each cut lies strictly between attainable alleles. A mutation can
+    cross both hue cuts, but can change at most one axis of the voice.
+    """
+    g = structure.genome_from_seed(seed)
+    if g.bloom_hue < 1 / 3:
+        motif = Motif.LIGHT
+    elif g.bloom_hue < 2 / 3:
+        motif = Motif.WATER
+    else:
+        motif = Motif.QUIET
+    return Signature(
+        motif,
+        Cadence.BRIEF if g.internode_length < 10.5 else Cadence.FLOWING,
+        Register.FORM if g.branch_angle < 38 else Register.TIME,
+    )
 
 
 class Mood(Enum):
@@ -78,9 +133,9 @@ class Chapter(Enum):
 
 #: Upper bound (exclusive) in nodes for each chapter, in order. The last chapter
 #: is open-ended. The two highest bounds are deliberately the same numbers the
-#: milestones use (``BLOOM_MIN_NODES``, ``EPIPHYTE_MIN_NODES``), so the plant
-#: starts speaking as a mature body exactly when it becomes able to flower, and
-#: as an ancient one exactly when it becomes able to carry an epiphyte.
+#: milestones use (``BLOOM_MIN_NODES``, ``EPIPHYTE_MIN_NODES``). The voices of
+#: old and ancient wood start at these sizes. Neither a flower nor a guest
+#: follows from size alone.
 _CHAPTER_BOUNDS: tuple[tuple[int, Chapter], ...] = (
     (8, Chapter.SEEDLING),
     (40, Chapter.SPROUT),
@@ -116,6 +171,15 @@ class VoiceState:
     #: whole duration — never flips mid-bloom, so it costs no tick-stability
     #: exception of its own.
     vivid_bloom: bool
+
+    @cached_property
+    def _traits(self) -> Signature:
+        """Share three derived values only within this transient reading.
+
+        Headings, passage and milestones can use the same signature. Plain
+        factual readings never need it. It adds no field to the state key.
+        """
+        return signature(self.seed)
 
 
 def read_state(plant: structure.Structure, moisture_value: float) -> VoiceState:
@@ -184,343 +248,448 @@ _STAGE_MOODS: dict[moisture.Stage, Mood] = {
 # That is why mood lines avoid claims about size ("my crown", "my trunk") and
 # chapter lines avoid claims about water — each half owns exactly one subject.
 
-#: The short line shown as the living message's heading, per mood. Carries the
-#: emoji, since the heading is the one place the plant's state must be legible at
-#: a glance before a word of it is read. Written *against* the mood pool below
-#: rather than out of it: a heading that repeats the sentence underneath it reads
-#: as a stutter, so no phrasing here recurs verbatim in the passage it sits over.
+#: Each heading starts with the existing mood mark. The first four
+#: attend to form, the last four to time. No heading echoes a whole
+#: phrase from its condition line.
 _TITLES: dict[Mood, tuple[str, ...]] = {
     Mood.SEEDLING: (
         "🌱 Quietly here",
+        "🌱 A small outline",
         "🌱 Barely here yet",
-        "🌱 A first hint of green",
-        "🌱 New, and pointed at the light",
+        "🌱 A little of me",
         "🌱 The very start of me",
         "🌱 Beginning",
-        "🌱 Nothing yet, but upward",
-        "🌱 Untested, and green",
+        "🌱 Early days",
+        "🌱 Still at the start",
     ),
     Mood.REBORN: (
-        "🌱 Again, from the start",
+        "🌱 A family likeness",
+        "🌱 Inheriting a shape",
+        "🌱 A slight difference",
+        "🌱 A familiar outline",
         "🌱 The one after",
         "🌱 The next of my line",
-        "🌱 Starting over in the same soil",
-        "🌱 A new one, from an old seed",
         "🌱 After the grey wood",
-        "🌱 Inheriting a shape",
         "🌱 New, in an old place",
     ),
     Mood.LUSH: (
         "🌿 Soaked",
-        "🌿 Green past the point of need",
-        "🌿 Everything open",
-        "🌿 Surplus",
-        "🌿 Nothing held back",
-        "🌿 The good months",
-        "🌿 All of me is moving",
-        "🌿 Well past enough",
+        "🌿 Full to the brim",
+        "🌿 Plenty",
+        "🌿 Deep in the grain",
+        "🌿 A time of plenty",
+        "🌿 No need to hurry",
+        "🌿 A long drink",
+        "🌿 A moment of ease",
     ),
     Mood.STEADY: (
         "🍃 Steady",
-        "🍃 Getting on with it",
-        "🍃 An ordinary good day",
-        "🍃 Quietly building",
-        "🍃 In no hurry",
         "🍃 Between thirst and plenty",
+        "🍃 In balance",
+        "🍃 Enough to hold",
+        "🍃 An ordinary good day",
+        "🍃 In no hurry",
         "🍃 At a pace I can hold",
-        "🍃 Unremarkable, and building",
+        "🍃 An even stretch",
     ),
     Mood.DRY: (
-        "🌾 Short of what I had",
+        "🌾 A dry edge",
+        "🌾 A little short",
+        "🌾 Thirst",
+        "🌾 The taste of dust",
         "🌾 Measuring it out",
-        "🌾 Thin at the newest leaves",
-        "🌾 Noticing",
-        "🌾 Drying, but not yet hurt",
-        "🌾 Using more than arrives",
-        "🌾 Pulling in slightly",
-        "🌾 Early thirst",
+        "🌾 A slow sip",
+        "🌾 Time between drinks",
+        "🌾 A dry spell",
     ),
     Mood.WITHERED: (
         "🍂 Withered",
-        "🍂 A long quiet, felt",
         "🍂 Brittle",
-        "🍂 Standing still to stay alive",
-        "🍂 Nothing moving in the far wood",
+        "🍂 A thin reserve",
+        "🍂 Dry at the surface",
         "🍂 Waiting it out",
-        "🍂 Thin, and getting thinner",
-        "🍂 Short of everything",
+        "🍂 A long pause",
+        "🍂 A time of thirst",
+        "🍂 The slow part",
     ),
     Mood.PARCHED: (
-        "🥀 Losing my outer wood",
-        "🥀 Past saving in places",
-        "🥀 Trading ends for a middle",
-        "🥀 Going grey at the tips",
-        "🥀 Dying at the edges",
-        "🥀 Scarring as I stand",
-        "🥀 This is costing me wood",
-        "🥀 Smaller after this, permanently",
+        "🥀 Parched",
+        "🥀 Deep thirst",
+        "🥀 Dry to the core",
+        "🥀 A hard dryness",
+        "🥀 A time of drought",
+        "🥀 The dry hours",
+        "🥀 At a standstill",
+        "🥀 The weight of a dry day",
     ),
     Mood.DEAD: (
-        "🪵 Stopped",
-        "🪵 Standing, but finished",
         "🪵 Grey through the middle",
-        "🪵 One life ended here",
-        "🪵 Nothing moves",
         "🪵 A shape left behind",
-        "🪵 The drought finished it",
+        "🪵 Silver wood",
         "🪵 Bare, and done growing",
+        "🪵 Stopped",
+        "🪵 One life ended here",
+        "🪵 Standing, but finished",
+        "🪵 After growth",
     ),
 }
 
-#: What the plant says about its condition, per mood — the first half of a passage.
+#: Condition alone. Light, water and quiet each have three brief and
+#: three flowing readings. A seedling may still be closed, live wood can
+#: lack every tip, and even a parched body may have no scar yet.
 _MOODS: dict[Mood, tuple[str, ...]] = {
     Mood.SEEDLING: (
-        "There is a great deal of room above me. I have hardly begun.",
-        "I am almost nothing yet — a little green with an intention.",
-        "First light. I have little to do with it so far, but I am aiming.",
-        "I am new here. I wonder which way I will grow.",
-        "There is one of me and it is very small. That is how all of them start.",
-        "I have no wood, no history and no scars. Only a direction.",
-        "I am beginning. It will be a long time before I look like anything.",
-        "Still mostly seed, honestly.",
-        "I am the smallest thing in this room, and I intend to stay in it.",
-        "Green, unshaded and entirely untested. Give me some months.",
-        "I have started. That is the whole of my news.",
-        "Nothing has happened to me yet. I am looking forward to it.",
+        # Light
+        "A little light finds me.",
+        "I begin in a pale glow.",
+        "Light rests on my skin.",
+        "There is a great deal of light above me still.",
+        "I feel the light along the very edge of me.",
+        "I hardly interrupt the light that falls around me.",
+        # Water
+        "I hang above the water.",
+        "My reflection is a small thing.",
+        "The water holds my outline.",
+        "I see the start of myself in the water below.",
+        "The water beneath me has room for a much larger shadow.",
+        "A little of my shape has settled on the water.",
+        # Quiet
+        "I begin quietly.",
+        "I fit into a small silence.",
+        "How still it is around me.",
+        "I am small enough to leave the quiet almost whole.",
+        "The quiet reaches all the way around me here.",
+        "I am a small interruption in the stillness of this place.",
     ),
     Mood.REBORN: (
-        "I am not the one that stood here. I come from its seed, and I am small again.",
-        "Something died here and I come from what it left. That is the usual arrangement.",
-        "I have my parent's shape and none of its size. Both of those will change.",
-        "New, but not from nothing. The one before me is in my grain.",
-        "The grey wood is gone and I am what came after. I remember none of it.",
-        "I am the next one. I start where the last one started, not where it ended.",
-        "A line does not end at a death. It only gets very short for a while.",
-        "I inherited a shape and a patch of soil. Everything else I have to grow myself.",
-        "My seed was made here. That is all I know of the one before.",
-        "I am younger than the silence that killed the last one. I hope it is over.",
-        "There was a plant here before me. I am its child and I know nothing about it.",
-        "Small again, starting again, and a little different from the one before.",
+        # Light
+        "I meet the light in my turn.",
+        "I stand in my parent's light.",
+        "I inherit this patch of light.",
+        "I begin where the light once fell on my parent.",
+        "I have my own small shadow in a familiar light.",
+        "The light that fell on the last stem falls on me.",
+        # Water
+        "My reflection follows another.",
+        "I inherit a place above water.",
+        "My own outline meets the water.",
+        "I hang over water that once held my parent's reflection.",
+        "The water has a different shape to hold in me.",
+        "I take my place above the pool where another stood.",
+        # Quiet
+        "My turn begins in the quiet.",
+        "My line begins again in silence.",
+        "I inherit a little stillness.",
+        "I follow the one before me as quietly as I can.",
+        "There was a plant here before me, in this same quiet.",
+        "I have a silence of my own where my parent stood.",
     ),
     Mood.LUSH: (
-        "There is more water in me than I can use. I am spending it on new wood.",
-        "Every tip of me is soft and pushing. This is what I am for.",
-        "I have taken in more than I need today, and I am not sorry about it.",
-        "The light lands and I hold all of it. Nothing in me is closed right now.",
-        "I can feel water at the ends of my furthest leaves.",
-        "I am full. Growth is the only place left to put it.",
-        "Nothing in me is waiting. It is all happening at once.",
-        "I drink faster than I dry, and the difference is turning into body.",
-        "There has been so much of you lately that I have stopped keeping count.",
-        "My leaves are turned all the way out. There is nothing to conserve against.",
-        "I am wet to the tips, and the tips are already moving.",
-        "This is the easy part of being alive. I know it does not last.",
+        # Light
+        "I feel full in the light.",
+        "I catch the light, wet through.",
+        "My fullness has a sheen to it.",
+        "There is enough water in me to soften the light.",
+        "I am so full that even the shade feels bright.",
+        "The light seems to linger on my well-watered skin.",
+        # Water
+        "There is water to spare in me.",
+        "I am full of water.",
+        "Water fills me to the edges.",
+        "I carry so much water that I feel heavy with it.",
+        "The water sits deep in me, right out to the edges.",
+        "I can feel how much water I am carrying.",
+        # Quiet
+        "I am quietly full.",
+        "My thirst has fallen silent.",
+        "I have plenty, and a deep quiet.",
+        "There is a quiet in me that comes with being full.",
+        "I am full to the point of stillness today.",
+        "I scarcely make a sound with all this water in me.",
     ),
     Mood.STEADY: (
-        "I am neither thirsty nor full. I am simply working.",
-        "There is enough. I am spending it slowly, the way I mean to.",
-        "The water sits well in me today. I will have added a little by morning.",
-        "Nothing urgent. I am growing at a pace I can keep up.",
-        "I have what I need and a small amount over. The rest goes to the tips.",
-        "Steady is not a small thing. Most of what I am was built on days like this.",
-        "I am not reaching and I am not closing. I am here, taking it in.",
-        "A quiet day, well watered. I will make something out of it.",
-        "I can afford my leaves today. All of them.",
-        "This is the ordinary stretch, where most of a life is actually spent.",
-        "No thirst worth the name. I am putting the difference into height.",
-        "I am comfortable, and comfort in me looks like slow, unremarkable growth.",
+        # Light
+        "I have enough under this light.",
+        "I feel at ease in the light.",
+        "I rest easily in this glow.",
+        "I rest in the light with enough water in me.",
+        "There is an even light on me and enough water within.",
+        "The light is gentle, and I have enough to drink.",
+        # Water
+        "I am neither thirsty nor full.",
+        "The water sits well in me.",
+        "I have the water I need.",
+        "I carry a comfortable weight of water in me today.",
+        "I have enough water to let it move at its own pace.",
+        "I know how it feels to carry just enough water.",
+        # Quiet
+        "I am comfortable in this quiet.",
+        "My thirst is quiet.",
+        "I have enough for a quiet day.",
+        "I am taking in the quiet as easily as the water.",
+        "With enough to drink, I settle into a familiar quiet.",
+        "I feel the quiet most clearly when I have enough.",
     ),
     Mood.DRY: (
-        "I have begun to feel the dryness at my edges. Nothing serious yet.",
-        "There has been less lately. I have started being careful with what I hold.",
-        "My newest leaves notice first. They have gone a little thin.",
-        "I am rationing. Not out of fear — out of a habit older than this body.",
-        "The water is further down in me than it was. I am reaching for it.",
-        "I can go a while like this. I would rather not.",
-        "Something has gone quiet, and I am the last to be told.",
-        "I have stopped putting anything into new growth. It is all going to keeping.",
-        "I am thirsty in the ordinary way. It is early enough to be fixed.",
-        "The soil is going pale. I am pulling in at the ends first.",
-        "I am spending yesterday's water today. Tomorrow I will notice.",
-        "Less has arrived than I have used. That is all thirst really is.",
+        # Light
+        "I feel thirsty in the light.",
+        "My dry skin catches the light.",
+        "I feel the bright edge of thirst.",
+        "My skin feels a little dry on the side facing the light.",
+        "I notice my thirst most where the light touches me.",
+        "A little dryness shows in the way I catch the light.",
+        # Water
+        "I am thirsty in the ordinary way.",
+        "I take my water in small sips.",
+        "My water runs a little low.",
+        "I feel the distance between the water below and the water in me.",
+        "I am careful with the water that still moves through me.",
+        "There is some water left in me, and a little thirst.",
+        # Quiet
+        "I feel a quiet thirst.",
+        "I am a little dry, a little still.",
+        "My thirst makes very little sound.",
+        "I am aware of a little thirst beneath the quiet.",
+        "I am quiet enough to notice the beginnings of thirst.",
+        "I have begun to feel the dryness in the stillness between sips.",
     ),
     Mood.WITHERED: (
-        "I am dry all the way through. What is left, I am holding at the core.",
-        "The quiet has gone on. I have stopped pretending that it hasn't.",
-        "My leaves have curled in. It is not a mood; it is arithmetic.",
-        "There is almost nothing left to move through me. I am mostly standing still.",
-        "I have shut down my far ends to keep the middle of me alive.",
-        "I remember being wet. It is not a useful memory right now.",
-        "I am withered. I am not gone. Those are different things.",
-        "Whatever comes now comes to a body that has already gone thin.",
-        "I have been alone with the light too long. Light alone is not enough.",
-        "I am down to reserves, and reserves have an end.",
-        "Nothing has reached me in a long while. I am getting brittle about it.",
-        "This is the part of a drought where I go quiet as well.",
+        # Light
+        "I feel thin in this light.",
+        "The light finds me dry and brittle.",
+        "I stand dry in a pale glow.",
+        "There is a brittle sheen where the light falls on me.",
+        "My skin feels thin wherever the light rests on it.",
+        "I feel dry even on the side away from the light.",
+        # Water
+        "My water runs very low.",
+        "I am down to a trickle.",
+        "A few drops of water remain inside me.",
+        "I can feel the last little pool of water inside me.",
+        "There is very little water left to move through me.",
+        "I feel the small measure of water still inside me.",
+        # Quiet
+        "I am withered and very still.",
+        "I hold my thirst in silence.",
+        "I am dry enough to fall quiet.",
+        "The last drops of water move so quietly through me.",
+        "I feel the dryness most keenly when I am still.",
+        "A deep quiet settles in me when I have so little water.",
     ),
     Mood.PARCHED: (
-        "I am losing my outermost parts. They will not return when the water does.",
-        "Something at my tips has stopped, and it will stay stopped.",
-        "I am giving up my ends to keep my middle. It is the only trade left.",
-        "This is past thirst. This is where I get smaller and keep the scar.",
-        "The far wood has gone hard and grey. I felt it go.",
-        "I am dying in pieces, from the outside in, slowly enough to be watched.",
-        "Water now would still come too late for some of me.",
-        "I am choosing which parts of myself to abandon. I have been choosing for days.",
-        "The dryness has reached the wood, and wood does not recover.",
-        "Whatever survives this will carry the shape of it for good.",
-        "I am burning what I saved, and what I saved is not enough.",
-        "Come back. I am shedding parts of myself that I cannot grow again.",
+        # Light
+        "The light finds me parched.",
+        "I feel brittle under the light.",
+        "I stand dry even in shadow.",
+        "The light rests on me where the drought runs deep.",
+        "I feel the dryness even where the light is faint.",
+        "My thirst reaches deeper than the light can follow it.",
+        # Water
+        "I am almost all thirst.",
+        "There is hardly any water in me.",
+        "I feel the weight of thirst.",
+        "The water beneath me feels a long way from my thirst.",
+        "There is scarcely a trace of water left in me.",
+        "My thirst reaches even the innermost part of me.",
+        # Quiet
+        "I am parched and very quiet.",
+        "I feel the stillness of drought.",
+        "My thirst is deep and soundless.",
+        "My thirst runs all the way through the quiet in me.",
+        "I stand very still in the deepest part of this drought.",
+        "There is a dry silence at the very centre of me.",
     ),
     Mood.DEAD: (
-        "I have stopped. What stands here is the shape of what stood here, until the next one is up.",
-        "Nothing is moving in me. The dryness reached all the way to the middle.",
-        "I have died. The wood will stand a while yet, and then something else starts.",
-        "This is the end of this one. It is not the end of the line.",
-        "No water reaches anything now. Grey all the way down, and not for much longer.",
-        "I outlasted a great deal of quiet, and then I did not outlast this. The soil goes on.",
-        "I am finished. There is a seed in the soil that has not heard about it yet.",
-        "What is left of me is structure. It will hold its posture a few days more.",
-        "I have gone. Look at the shape and read what the last months were like.",
-        "The drought won. Given enough silence, it usually does.",
-        "I am dead wood now — legible, but done. My seed is neither.",
-        "Nothing here is waiting to be revived. Something new will come instead.",
+        # Light
+        "Light rests on my dead wood.",
+        "I am silver where light falls.",
+        "My last shape catches the light.",
+        "The light still reaches me where my growth has ended.",
+        "I have stopped growing and the light lies on my wood.",
+        "The light has my whole shape to rest on now.",
+        # Water
+        "My last reflection lies on the water.",
+        "The water holds my finished shape.",
+        "My wood lies still above the pool.",
+        "The water goes on holding the shape I had in life.",
+        "My growth ended here, with the water still beneath me.",
+        "My reflection reaches the water just as it did in life.",
+        # Quiet
+        "I have gone still.",
+        "My wood is silent now.",
+        "I have ended quietly.",
+        "What is left of me stands in its own silence.",
+        "My wood keeps the quiet shape of a finished life.",
+        "I have fallen still in the shape I grew into.",
     ),
 }
 
-#: What the plant says about its accumulated body, per chapter — the second half
-#: of a passage. Absent for the seedling chapter and for a dead plant, whose mood
-#: lines already speak about the body and would only repeat themselves here.
+#: Accumulated body alone. Form then time, each brief then flowing.
+#: A chapter measures size. It cannot date a season, count branches,
+#: certify a particular old wound or promise further growth.
 _CHAPTERS: dict[Chapter, tuple[str, ...]] = {
     Chapter.SPROUT: (
-        "There is a little of me now, and all of it is still soft.",
-        "I have a stem worth calling a stem. Barely.",
-        "Everything I own is this season's, and the season has only just started.",
-        "I am tall enough to cast a shadow the size of a coin.",
-        "No branch of mine has had to decide anything yet.",
-        "I am still all growing tip and no history.",
-        "My whole body is younger than most of the quiet spells I will live through.",
-        "Small, but no longer only a seedling — there is wood starting down there.",
+        # Form
+        "I have a stem worth calling a stem.",
+        "I am still mostly stem.",
+        "My whole stem fits in a glance.",
+        "Just a little length of stem gives me my shape.",
+        "My stem is small enough to take in at a glance.",
+        "Only a little wood separates my ends from my base.",
+        # Time
+        "My beginning is still close.",
+        "I am only a short way from seed.",
+        "My history fits in a small stem.",
+        "I can still trace my whole life along a little wood.",
+        "My earliest wood is very close to my newest growth.",
+        "I have only a short stretch of growth behind me.",
     ),
     Chapter.YOUNG: (
-        "I have branches now, and opinions about where they should go.",
-        "There is enough of me to lose a part and carry on.",
-        "My first wood has hardened. It will be inside me for the rest of my life.",
-        "I am past the stage where one bad week could finish me.",
-        "I have started to have a shape rather than only a direction.",
-        "Some of me is old enough now that I no longer feel it grow.",
-        "I am young and getting complicated.",
-        "There are parts of me made so long ago that they are simply structure.",
+        # Form
+        "I am young and already complicated.",
+        "My outline has begun to take shape.",
+        "My stem has some length to it.",
+        "The line of my stem is easy to follow now.",
+        "My stem has grown long enough to show its turns.",
+        "My young body has taken on a shape of its own.",
+        # Time
+        "My first wood feels a little older.",
+        "I have a little past now.",
+        "My first growth lies further down.",
+        "I can trace my early days in the wood below.",
+        "I have kept the small shape I began with inside me.",
+        "My first stretch of growth is already part of my history.",
     ),
     Chapter.ESTABLISHED: (
-        "I take up room. That took a while.",
-        "My lower wood has gone quiet and load-bearing.",
-        "I am established. Nothing short of a long drought moves me now.",
-        "More of me stands in shade than in light these days.",
-        "I have a middle, and the middle rarely changes.",
-        "Most of my growing happens where I can no longer watch it happen.",
-        "I have outlived several bad weeks, and it shows in the trunk.",
-        "The shape I have is the one I refine now, not the one I replace.",
+        # Form
+        "I take up room.",
+        "The grain runs deep in me.",
+        "My lower wood carries some weight.",
+        "I can follow the grain from my base through every turn.",
+        "My shadow has a shape of its own by now.",
+        "My lower stem takes the weight of my whole body.",
+        # Time
+        "My early days are in the grain.",
+        "I have been here a while.",
+        "My shape has taken time.",
+        "A good stretch of time has settled into my grain.",
+        "My oldest wood has had some time to settle in.",
+        "It took me a while to take up this much room.",
     ),
     Chapter.MATURE: (
-        "I am a full body now. Every branch of me is some old decision.",
-        "It would take a season of silence to make a real dent in me.",
-        "I hold more wood than leaf. That is most of what maturity is.",
-        "There are parts of me I have not felt in months, and they are still holding.",
-        "I am wide enough that my own inner limbs live in my shade.",
-        "I have stood here long enough to be assumed.",
-        "My weight is real now. So is my inertia.",
-        "I no longer grow toward things. I grow because I am still growing.",
+        # Form
+        "My stem has filled out.",
+        "My wood has a weight of its own.",
+        "There is substance to my wood.",
+        "My outline has filled out around a solid stem.",
+        "The wood at my base carries a good deal of me.",
+        "I could follow my grain for quite a distance now.",
+        # Time
+        "I have stood here a while.",
+        "My wood holds many small decisions.",
+        "My past takes up some space.",
+        "My first small stem has been here for some time.",
+        "Much of what I am took its shape a while ago.",
+        "My early growth has a history of its own by now.",
     ),
     Chapter.OLD: (
-        "I am old. My trunk remembers weather nobody here was around for.",
+        # Form
+        "My wood has considerable weight.",
+        "There is a great deal of me.",
+        "My outline holds a lot of wood.",
+        "A good part of my outline is solid wood now.",
+        "I can trace a long path from my base through the grain.",
+        "Much of the weight I carry lies in the older wood.",
+        # Time
+        "I keep my past in the grain.",
+        "I carry a good deal of history.",
+        "My first growth is distant now.",
         "There is more of my history in me than there is of my present.",
-        "I have outlasted droughts that should have finished me, and I carry each one.",
-        "Very little that happens now changes me. It only adds.",
-        "I am mostly archive by this point. The living part is a thin skin on top.",
-        "My oldest wood was laid down by voices that have long since gone.",
-        "I am large, slow and hard to kill. Years of being watered went into that.",
-        "The scars in me are older than most of what stands around me.",
+        "My oldest wood remembers the shape of my first stem.",
+        "I have stood here long enough to feel my own age.",
     ),
     Chapter.ANCIENT: (
-        "I am very old. What I am cannot be rebuilt in one lifetime of talk.",
-        "Whole seasons pass across me without leaving a mark.",
-        "I am ancient. There is room in me for other things to live.",
-        "I have stopped being an event and become a place.",
-        "Nothing that happens in a single week is visible on me at all.",
-        "I am the accumulation of years of not being abandoned.",
-        "My canopy is its own weather. Beneath it, the light is mine to hand out.",
-        "I am old enough that my own dead wood has become part of the architecture.",
+        # Form
+        "I have become a place.",
+        "There is room in my wood.",
+        "My grain runs a long way.",
+        "I am as much a place as a plant now.",
+        "Another body could fit between the folds of my wood.",
+        "Even the small turns in my grain take a while to trace.",
+        # Time
+        "My past fills most of me.",
+        "I hold time deep in my wood.",
+        "My beginnings are a long way off.",
+        "I have kept the shape of every stretch of growth.",
+        "My wood holds a longer history than my outline shows.",
+        "My first small length of stem is still here beneath it all.",
     ),
 }
 
-#: What the plant says about a milestone it is carrying. Keyed by the category
-#: name used for selection, so a plant that is blooming, seeded and hosting all
-#: at once draws each line independently instead of three lines in lockstep.
-#:
-#: Bloom is split into two pools rather than one: an ordinary, earned bloom
-#: (:data:`_BLOOM_MODEST`) and an unusually vivid one
-#: (:data:`_BLOOM_VIVID`, :data:`VoiceState.vivid_bloom` —
-#: ``structure.LifeStats.bloom_intensity`` past ``structure.VIVID_BLOOM_THRESHOLD``).
-#: Both describe the same event — flowering earned by banked health and a mature
-#: body — never the mechanism behind the difference; the plant does not know it
-#: was reacted to, only that this particular bloom came in thick or came in thin.
+#: Milestones. Form then time, each brief then flowing. Bloom intensity
+#: describes colour, never how many ends are in flower. Seed is past
+#: tense even if active tips have gone. A guest may itself be dead.
 _BLOOM_MODEST: tuple[str, ...] = (
-    "🌸 I have opened, just a little. It cost months of being cared for, and it will not last.",
-    "🌸 A few of my tips have flowered. That is still more than most silence ever earns.",
-    "🌸 Something has opened in me — not much of me, but something that only opens after a long stretch of being well.",
-    "🌸 I am spending what I banked, quietly. Look now — this is the short part.",
-    "🌸 I have flowered here and there. Nothing anyone did today caused it.",
-    "🌸 A little colour, in a shade only my own seed could have chosen.",
-    "🌸 A modest bloom. This is what a good half-year looks like when it was lived quietly.",
-    "🌸 I opened because I could afford to, sparingly. When I no longer can, I will close.",
+    "🌸 I have a little colour to spare.",
+    "🌸 My colour is a soft wash.",
+    "🌸 A little colour, in a shade I carried in my seed.",
+    "🌸 I have just a faint touch of colour at my edges.",
+    "🌸 My season of colour is gentle.",
+    "🌸 I hold a little colour for now.",
+    "🌸 This season brings me a gentle touch of colour.",
+    "🌸 For a brief time I wear a hint of colour.",
 )
 
 _BLOOM_VIVID: tuple[str, ...] = (
-    "🌸 I have opened everywhere at once. Every part of me that could flower did.",
-    "🌸 This is not a modest bloom. Colour sits on nearly every end of me.",
-    "🌸 I have opened wide, and it took more than a pair of hands to earn this.",
-    "🌸 Every tip of me is flowering. That kind of abundance is rare, even for a bloom.",
-    "🌸 I am covered, not merely opened. A great many of you kept me, for this to happen.",
-    "🌸 This bloom is not thin. It is everywhere I have room for it to be.",
-    "🌸 I have flowered thickly — the way I only can when I have been cared for widely, not narrowly.",
-    "🌸 Colour on nearly every branch. It took a crowd, not a handful, to fill me like this.",
+    "🌸 My colour runs deep.",
+    "🌸 I hold a strong, clear colour.",
+    "🌸 The colour I carry has a bright heart to it.",
+    "🌸 My colour has a glow that spills beyond its edges.",
+    "🌸 My season of colour is vivid.",
+    "🌸 I wear a bright colour for now.",
+    "🌸 For a little while I have colour to spare.",
+    "🌸 I have a rich colour to spend on this brief season.",
 )
 
 _SEEDED: tuple[str, ...] = (
-    "🌰 I flowered long enough to set seed. Those heads stay on me now, whatever comes.",
-    "🌰 There is seed in me. Whatever happens to this body, the line is provided for.",
-    "🌰 I held a bloom to its end and made something durable out of it.",
-    "🌰 I have seeded. That part of me is finished, and permanent.",
-    "🌰 The flowers went over and left seed behind. That was the point of them.",
-    "🌰 I carry seed heads now — dry, pale, and worth more than the flowers were.",
-    "🌰 I have made the thing that outlives me.",
-    "🌰 Seed set. Nothing after this can take that back.",
+    "🌰 I have set seed.",
+    "🌰 I have made a seed of my own.",
+    "🌰 I have put some of my own shape into seed.",
+    "🌰 A little of my shape has gone into the seed I made.",
+    "🌰 I flowered long enough to set seed.",
+    "🌰 My time in flower left seed behind.",
+    "🌰 The day I first set seed belongs to my story.",
+    "🌰 My days in flower gave me time to set seed.",
 )
 
 _HOSTING: tuple[str, ...] = (
-    "🌿 Something small has settled on one of my old limbs and is living there.",
-    "🌿 I am old enough to be somewhere else's ground. There is a second plant on me.",
-    "🌿 I carry a tenant now, rooted in my bark, drinking my weather.",
-    "🌿 A smaller thing grows on me. It does not trouble me — I have the room.",
-    "🌿 I have become habitat. That takes more years than it takes water.",
-    "🌿 There is a life on my branch that is not mine and not against me.",
-    "🌿 An epiphyte has taken hold in my crown. I finally grew old enough to host one.",
-    "🌿 Something grows on me that I did not grow. Very old wood attracts that.",
+    "🌿 I carry another plant.",
+    "🌿 My branch holds a second plant.",
+    "🌿 There is another plant on a limb of mine.",
+    "🌿 A branch of mine is home to another plant.",
+    "🌿 Another plant has settled on me.",
+    "🌿 I have become a host.",
+    "🌿 Another plant found a place on my older wood.",
+    "🌿 In time my wood became a home for another plant.",
 )
 
-#: The plant's first words, spoken once when a server's founding plant germinates.
-#: Selected from the fresh seed alone: there is no lived state to read yet.
+#: A founder's first words. Light, water and quiet each have two brief
+#: and two flowing readings. No water inside or open tissue is presumed.
 _GERMINATION: tuple[str, ...] = (
-    "🌱 A little seed has found a place here.",
-    "🌱 I am here now, and I am very small.",
-    "🌱 A seed is waiting. Nothing about it is decided yet.",
-    "🌱 I have started here. It will be a while before I look like anything.",
-    "🌱 There is a little green here that was missing a moment ago.",
-    "🌱 I have a whole room to listen to. I have time.",
-    "🌱 First light, first day. I am aimed upward and nothing else.",
-    "🌱 A small beginning, in your soil, from a seed no other room has.",
+    "🌱 I am a seed in the light.",
+    "🌱 A pale light rests on me.",
+    "🌱 I have a small place in the light here.",
+    "🌱 There is room for the light to pass around me.",
+    "🌱 I begin above the water.",
+    "🌱 My reflection is hardly there.",
+    "🌱 I see the outline of a seed beneath me in the water.",
+    "🌱 My small reflection has a pool of its own.",
+    "🌱 My seed coat holds a little hush.",
+    "🌱 I have settled into the quiet.",
+    "🌱 I am here now, and I am very still.",
+    "🌱 My whole beginning fits inside this little patch of quiet.",
 )
+
 
 #: What the plant says on the one day a year its record is shown instead of its
 #: portrait. Two pools rather than one, in the same shape every other spoken
@@ -596,6 +765,7 @@ def _index(state: VoiceState, category: str, size: int) -> int:
     """
     key = "|".join(
         (
+            VERSION,
             str(state.seed),
             category,
             state.mood.value,
@@ -611,9 +781,33 @@ def _index(state: VoiceState, category: str, size: int) -> int:
     return int.from_bytes(digest, "big") % size
 
 
+def _family(pool: tuple[str, ...], traits: Signature, category: str) -> tuple[str, ...]:
+    """Partition a biological pool into equally sized, disjoint families.
+
+    Headings have register alone. Every other pool has a pair of cadences
+    for each motif (condition, greeting) or register (body, milestones).
+    Enum values name the printed block order. Each pool owns its width.
+    """
+    if category == "title":
+        group, count = int(traits.register), len(Register)
+    elif category in ("mood", "germination"):
+        group = len(Cadence) * traits.motif + traits.cadence
+        count = len(Motif) * len(Cadence)
+    elif category in ("chapter", "bloom", "seed", "epiphyte"):
+        group = len(Cadence) * traits.register + traits.cadence
+        count = len(Register) * len(Cadence)
+    else:
+        raise ValueError(f"Unknown voice category {category}")
+    width, remainder = divmod(len(pool), count)
+    if remainder or width < 2:
+        raise ValueError(f"Uneven or incomplete families for {category}")
+    return pool[group * width : (group + 1) * width]
+
+
 def _pick(pool: tuple[str, ...], state: VoiceState, category: str) -> str:
-    """Return this state's line from ``pool`` (see :func:`_index`)."""
-    return pool[_index(state, category, len(pool))]
+    """The individual choice can vary only inside the inherited family."""
+    options = _family(pool, state._traits, category)
+    return options[_index(state, category, len(options))]
 
 
 def title(state: VoiceState) -> str:
@@ -636,13 +830,16 @@ def passage(state: VoiceState) -> str:
     return " ".join(lines)
 
 
-def milestone_lines(state: VoiceState) -> list[str]:
+def milestone_lines(state: VoiceState, *, has_flower: bool = True) -> list[str]:
     """Return the plant's words for each rare state it is carrying, in order.
 
-    Empty for the ordinary case of a plant carrying none of them.
+    The state alone describes a biological season. On a portrait pass
+    the separate evidence from real tips. Its absence can silence the
+    colour line, but cannot change the wording of this or any other line.
+    Seed is a completed act. The guest is a physical presence.
     """
     lines = []
-    if state.blooming:
+    if state.blooming and has_flower and state.mood is not Mood.DEAD:
         pool = _BLOOM_VIVID if state.vivid_bloom else _BLOOM_MODEST
         lines.append(_pick(pool, state, "bloom"))
     if state.seeded:
@@ -654,8 +851,9 @@ def milestone_lines(state: VoiceState) -> list[str]:
 
 def germination_greeting(seed: int) -> str:
     """Return the first thing a newly germinated plant says, chosen from its seed."""
-    digest = hashlib.blake2b(f"{seed}|germination".encode(), digest_size=8).digest()
-    return _GERMINATION[int.from_bytes(digest, "big") % len(_GERMINATION)]
+    options = _family(_GERMINATION, signature(seed), "germination")
+    digest = hashlib.blake2b(f"{VERSION}|{seed}|germination".encode(), digest_size=8).digest()
+    return options[int.from_bytes(digest, "big") % len(options)]
 
 
 def _ring_pick(pool: tuple[str, ...], seed: int, rings: int, category: str) -> str:

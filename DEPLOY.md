@@ -4,6 +4,12 @@
 Do not start a new writer until the maintainer approves artistic continuity
 and deployment. These are instructions for a later maintenance window.
 
+Keep `EPIPHYTE_VESPER_GIF` unset through Lucent and real client review.
+The [motion release check](docs/VESPER.md#client-review) is separate from
+database activation. With motion off the bot still restores the current
+PNG after a previously confirmed or interrupted GIF edit. Vesper adds no
+schema step to the cumulative window below.
+
 Epiphyte runs as a single isolated container, one per project, matching the
 rest of the server's infrastructure. The container uses outbound Gateway
 and REST connections. There are no ports to publish.

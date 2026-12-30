@@ -16,6 +16,7 @@ import time
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -70,6 +71,7 @@ async def run(folder: Path) -> dict[str, Any]:
             store.save(storage.GuildState(i, p, m, now, i + 1000, None))
     assert clearwater.upgrade(path, folder / "before", identity.read_key()) == (16, 0)
     client = bot.EpiphyteClient()
+    client._connection.user = SimpleNamespace(id=99)  # type: ignore[assignment]
     client._open_storage(str(path))
     endpoint = Endpoint()
     endpoint.release.set()

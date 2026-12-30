@@ -8,14 +8,17 @@ Only visible sources enter the two bounded diffusion passes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from jadeweave import SIZE, light
+from jadeweave.leaves import Blade
 from jadeweave.material import SAMPLE, Colour, mix, ramp
 
 Origin = tuple[int, int]
 Box = tuple[int, int, int, int]
+Organ = Blade | Literal["wood", "flower"]
 
 
 def _lamp(colour: Colour) -> bytes:
@@ -98,6 +101,10 @@ class Canvas:
     def __init__(self, surface: Image.Image) -> None:
         self.surface = surface
         self.visible = Image.new("RGB", surface.size)
+
+    def organ(self, role: Organ, patch: Image.Image, at: Origin, source: Image.Image | None) -> None:
+        """Let an observing plate distinguish the organ at the moment of deposition."""
+        self.deposit(patch, at, source)
 
     def deposit(self, patch: Image.Image, at: Origin, source: Image.Image | None = None) -> None:
         """Use exactly the same material alpha for both visibility decisions."""

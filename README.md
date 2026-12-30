@@ -25,6 +25,12 @@ the plant as it looks today, down to the gaps between branches.
 [Follow the first steps](assets/reviews/aureole/transition.jpg)
 or [compare nine portraits](assets/reviews/aureole/selection.jpg).
 
+**Vesper** gives the plant a voice that runs in the family. For a few
+seconds, light can follow a [first shoot](assets/reviews/vesper/stem-resonance.gif)
+or [gather in open flowers](assets/reviews/vesper/cups-resonance.gif).
+The plant spends almost all its time still.
+[See both moments without motion](assets/reviews/vesper/treatments.jpg).
+
 The project's production deployment remains on hold through review
 of 1.7 Lucent. **Upgrading an existing database?** Follow the
 [offline Firstlight and Clearwater upgrade](DEPLOY.md#firstlight-upgrade) before starting this version.
@@ -171,24 +177,27 @@ again preserves the plant and its past.
 
 ## It speaks for itself
 
-The plant describes its own condition in the **first person** — thirst, drought,
-the wood a dry spell cost it, the flowering it can finally afford. It never
-mentions channels, messages, servers or bots; it has no idea it is software.
+The plant speaks in the **first person**. Here is one plant on an ordinary
+day and again as the same wood dries out.
 
-> "There is a great deal of room above me. I have hardly begun."
+> I feel at ease in the light. The grain runs deep in me.
 
-> "I am not the one that stood here. I came out of its seed, and I am small again."
+> My dry skin catches the light. I take up room.
 
-> 🌸 "I opened because I could afford to, sparingly. When I no longer can, I will close."
+Another plant in the same dry spell takes a longer breath.
 
-Every state has a pool of at least eight phrasings, and which one you get is
-chosen deterministically from the plant's own seed — not from `random`. Two
-consequences follow, and both are the point: two servers rarely hear the same
-sentence, and **a restart never changes what your plant is saying.** New text
-appears only when something real changes — a size class reached, a moisture band
-crossed, a death, a bloom. An ordinary heartbeat leaves the words exactly where
-they were, because a plant that re-narrates itself every hour reads as erratic
-rather than alive.
+> I am aware of a little thirst beneath the quiet. It took me a while to take up this much room.
+
+The genes that shape flower colour, the spaces between nodes and the angles
+of branches also shape the imagery, rhythm and emphasis of the voice. A
+successor can keep all three or change one. [Read twelve lives and their
+family resemblances](assets/reviews/vesper/voices.md).
+
+The plant speaks about what it can carry now and what it has lived through.
+A change in moisture band, size class or flowering can change its words.
+The same condition and seed keep the same words through a restart, a new
+season of light or a visit from a reader. A flower line needs an actual
+flowering tip.
 
 Operational messages — permissions, setup, `/help` — stay deliberately plain.
 Nobody debugging a channel binding should have to decode poetry.
@@ -227,7 +236,18 @@ and the channel message never has a button at all.
 
 ## What else appears in the portrait
 
-Three details in the portrait have no effect on growth.
+Four details in the portrait have no effect on growth.
+
+**A brief opening.** When motion is enabled, a generation has at most two
+opportunities to change the light in its existing message. One comes at
+the first shoot. The other comes when flowering is first recorded, and
+only if there is light from a flower to show. A missed moment stays missed.
+An older imported plant may have flowered before its records began.
+The bot requests the current still about 20 seconds after a confirmed
+edit. Reconnecting can restore a still but never replays a missed moment.
+The first frame shows the whole plant at rest, so it can stand on its own
+when autoplay is off.
+`/plant` always gives you a private still, even during a public animation.
 
 **Light over the water.** In January, April, July and October (UTC),
 the mist behind a grown plant takes on a slightly different colour.
@@ -327,6 +347,7 @@ Keep the key and token outside version control. The key must be 32 random binary
 | `EPIPHYTE_TOKEN` | yes | The Discord bot token. |
 | `EPIPHYTE_KEY_FILE` | file required | Path to the private key. Defaults to `/run/secrets/epiphyte_key` in Compose. |
 | `EPIPHYTE_GUILD_ID` | no | Clear old guild-only command copies on this server. Registration is global. |
+| `EPIPHYTE_VESPER_GIF` | no | Motion is off by default. Only `1` at startup enables attempts after client approval. This applies to the whole process. |
 
 ## Commands
 
@@ -386,7 +407,8 @@ configurable. Read the relevant one before touching any line the plant speaks,
 or any message it speaks in.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for structure, conventions and design
-guidelines.
+guidelines. [Vesper](docs/VESPER.md) describes the inherited voice,
+the one-play file and the checks before public delivery.
 
 ## Deployment
 

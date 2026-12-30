@@ -112,7 +112,7 @@ def blossom(image: Canvas, layer: Layer, node: int, dye: Colour, power: float) -
     draw.ellipse((x - r, y - r, x + r, y + r), (252, 224, 146), (183, 142, 93))
     eye = stem.at(0, 0.31 + 0.16 * size / stem.size)
     source = _nectar(patch, eye, 0.76 * size, power) if power else None
-    image.deposit(patch, at, source)
+    image.organ("flower", patch, at, source)
 
 
 def head(image: Canvas, layer: Layer, node: int) -> None:

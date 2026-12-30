@@ -61,11 +61,13 @@ def record(
     """Record a committed observation, never an inferred past date."""
     if not math.isfinite(at):
         raise HistoryError("Invalid observation time")
-    db.execute(
+    inserted = db.execute(
         "INSERT INTO life_event (guild_id, generation, step, kind, seed, observed_at, lost) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (guild, plant.generation, plant.step_count, kind, plant.seed, at, lost),
     )
+    if inserted.rowcount != 1:
+        raise HistoryError("Missing life event")
 
 
 def transitions(before: structure.Structure, after: structure.Structure, lost: int) -> list[str]:

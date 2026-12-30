@@ -26,6 +26,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import bot
@@ -68,6 +70,7 @@ def setup(folder: Path, n: int, wet: bool) -> tuple[bot.EpiphyteClient, dict[str
     upgrade = ms(start)
     start = time.perf_counter()
     client = bot.EpiphyteClient()
+    client._connection.user = SimpleNamespace(id=99)  # type: ignore[assignment]
     client._open_storage(str(path))
     loaded = ms(start)
     return client, dict(
@@ -86,23 +89,39 @@ class Endpoint:
         self.blocked = asyncio.Event()
         self.release = asyncio.Event()
         self.done: set[int] = set()
+        self.files: dict[int, SimpleNamespace] = {}
+
+    def _upload(self, number: int, file: Any) -> None:
+        self.calls["uploads"] += 1
+        size = len(file.fp.getvalue())
+        self.calls["bytes"] += size
+        self.files[number] = SimpleNamespace(
+            filename=file.filename, description=file.description, content_type="image/png", size=size
+        )
 
     def channel(self, number: int) -> SimpleNamespace:
+        def result(embed: discord.Embed) -> SimpleNamespace:
+            return SimpleNamespace(
+                id=number + 2000,
+                author=SimpleNamespace(id=99),
+                attachments=[self.files[number]],
+                embeds=[embed],
+            )
+
         async def send(**kwargs: Any) -> SimpleNamespace:
             if number == 1001 and not self.release.is_set():
                 self.blocked.set()
                 await self.release.wait()
-            self.calls["uploads"] += 1
-            self.calls["bytes"] += len(kwargs["file"].fp.getvalue())
+            self._upload(number, kwargs["file"])
             self.done.add(number)
-            return SimpleNamespace(id=number + 2000)
+            return result(kwargs["embed"])
 
-        async def edit(**kwargs: Any) -> None:
+        async def edit(**kwargs: Any) -> SimpleNamespace:
             self.calls["edits"] += 1
             if "attachments" in kwargs:
-                self.calls["uploads"] += 1
-                self.calls["bytes"] += len(kwargs["attachments"][0].fp.getvalue())
+                self._upload(number, kwargs["attachments"][0])
             self.done.add(number)
+            return result(kwargs["embed"])
 
         return SimpleNamespace(send=send, get_partial_message=lambda _: SimpleNamespace(edit=edit))
 

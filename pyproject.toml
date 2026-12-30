@@ -19,12 +19,14 @@ select = ["E", "F", "W", "I", "UP", "B", "BLE", "SIM", "RUF"]
 # Flat layout: the top-level modules and the test helpers imported across tests.
 known-first-party = [
     "jadeweave", "ledger", "clearwater", "flow", "identity", "observation", "backup", "baseline", "bot", "firstlight", "history", "moisture", "presentation", "render", "storage", "structure", "voice",
-    "aureole", "build_fixtures", "test_persistence",
+    "aureole", "vesper", "build_fixtures", "test_persistence",
 ]
 
 [tool.mypy]
 python_version = "3.11"
 files = [
+    "vesper", "scripts/vesper_study.py", "scripts/vesper_review.py", "scripts/vesper_voices.py",
+    "bench/vesper_baseline.py", "bench/vesper_cost.py", "bench/vesper_delivery.py", "bench/vesper_events.py",
     "aureole", "scripts/aureole_baseline.py", "scripts/aureole_study.py", "scripts/aureole_diagnostics.py",
     "scripts/aureole_book.py", "scripts/aureole_lineage.py", "scripts/aureole_review.py", "scripts/aureole_witness.py",
     "bench/aureole_cost.py", "bench/aureole_quarter.py",

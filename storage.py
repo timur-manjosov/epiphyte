@@ -733,10 +733,12 @@ class Storage:
         wood_lost: int,
         previous: structure.Structure | None = None,
         observed_at: float | None = None,
-    ) -> None:
+    ) -> str | None:
         """Store exactly one new step, its biological edges and year record atomically.
 
         Compare with the actual predecessor before taking the writer lock.
+        Only a new commit can report a first journalled opening. Imported
+        counters before the baseline cannot supply missing event steps.
         """
         db = self._connection
         guild, after = state.guild_id, state.structure
@@ -759,7 +761,7 @@ class Storage:
         else:
             prior = decode_structure(row[0])
         if after == prior:
-            return
+            return None
         if (
             (previous is not None and previous != prior)
             or after.step_count != prior.step_count + 1
@@ -772,6 +774,7 @@ class Storage:
         structure.validate_step(prior, after)
         previous = prior
         encoded = json.dumps(structure.serialize(after), allow_nan=False)
+        events = history.transitions(previous, after, wood_lost)
         with db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute(
@@ -785,11 +788,26 @@ class Storage:
                 self._consume_step(state, row[2])
             self._add_year_tick(guild, year, moisture, wood_lost)
             self._write_state(state, encoded)
-            for kind in history.transitions(previous, after, wood_lost):
+            for kind in events:
                 history.record(db, guild, after, at, kind, wood_lost if kind == "tissue_loss" else None)
 
         if self.key:
             self._verified[guild] = after, hashlib.sha256(encoded.encode()).digest()
+        for kind in events:
+            if kind in ("first_growth", "flowering"):
+                # Optional evidence, after COMMIT. Failure must not prevent
+                # publication of the body and its year in the bot.
+                try:
+                    first = db.execute(
+                        "SELECT step,seed,version FROM life_event WHERE guild_id=? "
+                        "AND generation=? AND kind=? ORDER BY step LIMIT 1",
+                        (guild, after.generation, kind),
+                    ).fetchone()
+                except sqlite3.Error:
+                    return None
+                if first and tuple(first) == (after.step_count, after.seed, 1):
+                    return kind
+        return None
 
     def rebirth(self, state: GuildState, observed_at: float | None = None) -> None:
         """Commit a final portrait, succession, child and all four resets as a unit."""
