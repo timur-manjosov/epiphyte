@@ -1055,6 +1055,21 @@ credentials. The live installation stays off. Follow the
 [Vesper client protocol](docs/VESPER.md#client-review). An unplayed
 fixture in the local atlas cannot complete this review.
 
+First rehearse **later arrivals** offline with synthetic data at the
+intended limits. The private measurement bundle includes this probe.
+Repeat the static control and the optional path on the same host.
+Schedule two other public stills and eight private readings for
+75 ms or 650 ms after the first job starts. Keep both series,
+including trials where the first job has already finished.
+Compare delivery for **each** other community, acknowledgement from
+scheduled arrival, complete reply and recovery of the original still.
+Include declined openings and waits for physical worker release.
+In the first 24 local pairs with arrivals at 75 ms, the median wait
+until both new stills arrived rose from 1.489 to 2.464 s with motion.
+The three-second limit on optional work cannot protect these other
+deadlines on its own. Leave motion off if it consistently delays
+necessary work or the result is unclear. Never load-test Discord.
+
 1. With `EPIPHYTE_VESPER_GIF=1` in the authorized test process only,
    observe a genuinely eligible first shoot and a genuinely eligible
    bloom from normal life. Never manipulate production bodies, invent
