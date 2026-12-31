@@ -823,20 +823,20 @@ and fixtures. They omit the host, other containers, much of the page
 cache and real platform traffic. They are neither minimum RAM nor
 guaranteed maxima.
 
-| Workload in an independent interpreter | Earlier trial, MiB | Final pair, larger peak, MiB |
-| --- | ---: | ---: |
-| 16 / 64 / 256 routes, mostly closed seeds, restarts, repairs, motion off and on | 127 / 181 / 291 | 137 / 205 / 309 |
-| 16 mixed plants over 12 observed hours | 179 | 222 |
-| Repeated readers with one large host and two PNG jobs | 222 | 227 |
-| Cumulative migration, synthetic service and restore | 481 | 511 |
-| Multiple private load cases including two large resident bodies, a writing step, two paints and optional GIF | 611 | 631 |
+| Workload in an independent interpreter | Earlier trial, MiB | Confirmation pair, MiB | Six profile runs, MiB |
+| --- | ---: | ---: | ---: |
+| 16 / 64 / 256 routes, mostly closed seeds, restarts, repairs, motion off and on | 127 / 181 / 291 | 137 / 205 / 309 | 151 / 205 / 309 |
+| 16 mixed plants over 12 observed hours | 179 | 222 | 230 |
+| Readers with alternating large and dense hosts and two PNG jobs | 222 | 227 | 235 |
+| Cumulative migration, synthetic service and restore | 481 | 511 | 540 |
+| Multiple private load cases including two large resident bodies, a writing step, two paints and optional GIF | 611 | 631 | 631 |
 
-These are high-water marks rounded up to whole MiB. The last column
-uses the larger of two offline profile runs at `9094660` with different
-execution settings. For migration this is the parent process, excluding
-independently launched checks and interrupted children. For long-running
-retention, also check settled readings after each block and after closing
-the client. An unchanged peak can conceal a rising floor.
+High-water marks are rounded up to whole MiB. The last column takes
+the largest of [six runs](docs/LUCENT.md#sizing-across-six-laboratory-runs)
+including the pair at `9094660`. Migration here covers one worker.
+The [full process tree](docs/LUCENT.md#memory-and-disk-during-a-stopped-rehearsal)
+also needs room for checks and interrupted children. Check settled RSS
+after each block and after closing. A flat peak can hide a rising floor.
 
 The last row is a sequence of different cases in one interpreter.
 The animation shares one of the two painter slots. Two GIFs never run
@@ -847,11 +847,11 @@ Additional peaks include SQLite connections and page caches, a new body
 while the previous one is still referenced, up to eight private reads,
 two native painters, up to eight pending media keys, the 8 MiB PNG
 cache, encoded attachments, collection and allocator retention.
-Maintenance has its own costs, including the backup reader, WAL,
-checkpoint and independent reopen. A free Python object need not
-immediately lower RSS.
+Plan disk for the WAL, backup and restore together. A 17.21 MiB
+original led to 266 MiB in files including an extra copy for a fault
+test. Measure each volume. Freeing a Python object may leave RSS high.
 
-Check file descriptor headroom as well. In both population passes
+Check file descriptor headroom as well. In all six population runs
 the settled local client had 17 / 65 / 257 SQLite connections and
 41 / 137 / 521 open descriptors with 16 / 64 / 256 routes respectively.
 Each stop left zero database handles and six process descriptors.
@@ -864,7 +864,7 @@ need, or too little room for bursts, requires a new sizing decision.
 
 Use **four available CPU equivalents and 2 GiB available to the service**
 as a starting rehearsal envelope for a population no heavier than the
-measured mixes. This is roughly three times the largest example peak.
+measured mixes. Rehearse all concurrent maintenance as well.
 Allow additional host RAM for the OS, Docker and other jobs. A 2 GiB
 machine with other services cannot promise that envelope. Measure larger
 or denser populations separately. A smaller host or a two-CPU quota
