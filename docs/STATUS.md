@@ -57,12 +57,13 @@ remote main and local base agreed before this step. The earlier label
 described the time of handoff. The six merges and this commission
 resolve the earlier hold on starting Lucent.
 
-**Aureveil 1.7 Lucent · IN VALIDATION**.
+**Aureveil 1.7 Lucent · READY FOR REVIEW**.
 `feat/aureveil-1-7-lucent` starts at that exact Vesper merge.
 This is Ascension step seven, the end of Upgrade I. Review and merge
 remain human decisions. No tag or deployment. The existing installation
 still predates Firstlight. No production data was used.
 
+[Engineering record](LUCENT.md) · [Study files](../assets/reviews/lucent) ·
 [Botanical laboratory](LAB.md) · [Stopped upgrade](../DEPLOY.md#firstlight-upgrade) ·
 [Host sizing](../DEPLOY.md#host-budget) · [Static acceptance](../DEPLOY.md#static-acceptance) ·
 [Motion review](../DEPLOY.md#motion-review)
@@ -107,27 +108,113 @@ still predates Firstlight. No production data was used.
 
 ## Lucent verification
 
-The original checkout passed 1,840 tests. All 1,452 pinned visual files
-were reproduced before the change and again with the exact geometry and
-lighting optimisations. A later intentional optics change has its own
-projection version. At this checkpoint the full release comparison,
-independent rebuild and handoff are still in progress.
+The untouched Vesper checkout passed 1,840 tests. All 1,452 pinned
+media files were reproduced byte for byte before the change and
+again at the exact geometry and lighting checkpoint. The later
+intentional changes have separate projection versions. See
+[the continuity checks](LUCENT.md#domain-boundaries-and-a-first-delivery)
+and [the reproducible studies](LUCENT.md#reproducing-a-decision).
+
+The program at `9094660` passed all 2,396 tests with no skips.
+There was one warning for the inherited `audioop` import. The
+configured type, lint, formatting and no-secret import checks passed.
+All six laboratory profiles agreed on stable records under different
+execution settings. There are 1,563 equal contracts, 1,359 expected
+changes and 11 current workloads with their own checks. Several
+contracts can refer to the same plant. See [the verification record](LUCENT.md#verification-record)
+and the [five separate decisions](LUCENT.md#five-separate-decisions).
+
+Recreating the full gallery then exposed an [incorrect edge
+assumption in the historical check](LUCENT.md#an-error-beyond-the-passing-suite).
+`3e94cbd` corrects that diagnostic and adds its regression.
+All production sources match `9094660`. With several other jobs
+running, [two time-sensitive tests failed](LUCENT.md#two-failures-with-other-local-work-running).
+The 23 focused cases passed. Under lighter contention all 2,397
+passed with the same time limits, no skips and the single import
+warning. Every Vesper test case has a mapped successor. See the
+[assertion changes](LUCENT.md#regression-ledger) and the PR for
+the repeat against an independently reconstructed tree.
+
+The [legacy timing harness](LUCENT.md#an-incomplete-measurement-in-the-older-harness)
+failed to open commissioned connections. `eb63a8f` corrected the
+meter, verified private replies and added five regressions.
+Together the two diagnostic changes affect four Python files.
+All application and laboratory sources still match `9094660`.
+The [full repeat](LUCENT.md#test-inventory-after-both-corrections)
+passed 2,402 cases in 843.93 seconds with no failures or skips,
+one warning and a one-to-one mapping of all 1,840 Vesper cases.
+
+The [operator rehearsal](LUCENT.md#running-the-instructions) used
+a substitute offline image. The requested container limits were
+visible in configuration, but the rootless engine could not
+enforce them here. The exact build, service capacity, transfer
+and recovery under real limits remain open.
+
+| Decision | Current status |
+| --- | --- |
+| Engineering | Ready for maintainer review. No merge or tag. |
+| Artwork and language | Awaiting human acceptance of this edition. |
+| Deployment | Blocked on budget decisions and actual operating conditions. |
+| Live verification | Requires separate authorisation, installation and real clients. |
+| Public motion | Blocked and disabled. Requires its own later approval. |
 
 ### Six inherited conditions
 
-| Condition | Engineering status at this checkpoint | Decision still needed |
+The confirmation on `9094660` is the comparison used for the
+release decision. The [complete results](LUCENT.md#reading-the-release-budgets)
+also include the earlier campaign. Timing values run from the Vesper
+merge to Lucent under matching local work. No operator exception is
+assumed. **Unchanged, open** means the release condition still
+stands. This classification also covers a measured gain in one
+load that did not persist across trials or left a worse tail.
+
+| Condition | Engineering status | Maintainer decision |
 | --- | --- | --- |
-| Dense 218-node crown | Improved, open. First extended paired cold p95 467.59 → 380.16 ms, n = 288 per arm. | 300 ms target missed. Require a host check and an explicit budget decision. |
-| Mixed 16-guild service | Improved, open. Through the last mock edit the initial median fell from 3.434 to 2.651 s, n = 48. | Shortfall against 2.40 s. Evaluate the longer comparison too. |
-| Scheduled private acknowledgement | Improved, open. First peak p95 60.43 → 9.83 ms, 48 bursts of eight per arm. | Its uncertainty interval spans 10 ms. Recheck under representative contention. |
-| Rare loop stalls | Improved, open. The peak comparison still includes individual wakes over 200 ms. | Determine which delays persist on the target machine. |
+| Dense 218-node crown | Improved, open. Cold PNG p95 692.65 → 562.94 ms in 288 draws per side. The first 288 gave 467.59 → 380.16 ms. | 300 ms missed both times. Verify CPU headroom on the host. |
+| Mixed 16-guild service | Unchanged, open. Median through the last mock edit 4.587 → 4.491 s over 48 advances. The first series improved from 3.434 to 2.651 s. Across 96 fully observed hours in the repeat, 3.298 → 2.841 s at the due tick. | All four series miss 2.40 s. Check the wait for the last guild, including real uploads. |
+| Scheduled private acknowledgement | Unchanged, open. Peak p95 71.82 → 68.96 ms, 48 bursts of eight per arm. The earlier 60.43 → 9.83 ms comparison did not hold. | The target remains below 10 ms. Recheck with two paints and an observed write. Distinguish the first response from the full reading. |
+| Rare loop stalls | Unchanged, open. In that peak comparison p95 fell from 17.70 to 11.67 ms, but the longest wake rose from 269 to 470 ms. | Examine per-load tails, collections, writer spans, cold starts and target CPU availability. A pooled p95 inside 15 ms cannot close this. |
 | Anatomy at 48 pixels | Improved, open. A moderate contrast count grew in 85/85 comparisons. At a stricter threshold three dry cases lost contrast pixels. | Review the driest forks, passenger and surviving leaf at actual size. |
 | Body and water | Improved, open. Median occupied area grew by a factor of 1.25 in paired controls. At a 48/255 coverage cut median clear rows fell from 89 to 63. | Judge the gold, space below the foot and reflection in the full progression. |
 
-Keep the deployment hold. Leave public motion disabled. The optional
-opening still needs a separate return and client review with autoplay
-off, Reduced Motion and screen readers. Historical claims below apply
-to the editions in which they were measured.
+On a shared host, the [CPU allocation check](LUCENT.md#two-or-four-allowed-cpus)
+still missed the mixed service budget at both widths. With two
+logical processors allowed the scheduled p95 was 8.80 ms, but its
+95% interval includes misses. With four it was 67.19 ms. These
+supplementary data give no assurance on the actual VPS.
+
+### Vesper follow-up
+
+The accepted inherited voice and shared milestone paragraph remain.
+The earlier 588 changed annual views were not reverted. The annual
+portrait now has a separately versioned image and passage. The
+new words, camera, media and full sequence need human review.
+Reconciliation on sixteen previous messages fetched sixteen, edited
+thirteen, replaced twelve files and then needed no new file on restart.
+The unchanged 48/48 results include expiry, eviction and an empty cache.
+
+Public motion is **blocked and off**. The first three subjects
+met the solo limits 72/72. A fresh repeat gave 93/96, with
+91/96 inside three seconds when paired with a large PNG. Among
+216 in-range paired openings in the size sweep, 30 took more
+than three seconds. These are [untruncated costs](LUCENT.md#the-price-of-a-complete-opening).
+The real deadline can withdraw eligibility while work is still
+finishing. Keep the physical permit until it ends.
+
+Even a film within budget competes with new demand. In the
+[first trial of later arrivals](LUCENT.md#what-later-arrivals-wait-for)
+the median time until two other communities both received their
+new stills rose from 1.489 to 2.464 s with motion. Evaluate the
+public wait and private responses together. Require real
+client tests of the first frame, motion disabled, alt text and
+return after interruption before any activation decision.
+
+The cumulative offline path, verification, restart and restore have
+synthetic evidence. The actual host, production image, limits and
+rollback copy are **unverified**. Keep the installation on hold.
+Actual Discord and VPS checks require separate authorisation.
+Only the maintainer can approve merge, installation and eventual
+motion. The historical records below apply to their own editions.
 
 ## Earlier Vesper record
 
@@ -1233,9 +1320,11 @@ rehearsal and raw measurements. Use a fresh external output directory.
 
 ## Next authorized task
 
-Finish the Lucent review evidence. Engineering review, visual and literary
-acceptance, merge and permission to deploy remain maintainer decisions.
-Keep public motion disabled. No later development step is authorised.
+The maintainer can now review Lucent, including the unresolved
+performance decisions, art, language and deployment evidence.
+Merge, a stopped installation, live checks and any public motion
+require their own decisions. Keep motion off. There is no
+authorisation to begin Everroot.
 
 ## Roadmap progress
 
@@ -1247,7 +1336,7 @@ Keep public motion disabled. No later development step is authorised.
 | 1.4 | Lumenflow | MERGED |
 | 1.5 | Aureole | MERGED |
 | 1.6 | Vesper | MERGED |
-| 1.7 | Lucent | IN VALIDATION |
+| 1.7 | Lucent | READY FOR REVIEW |
 | 2.1 | Chronoseed | PLANNED |
 | 2.2 | Reawakening | PLANNED |
 | 2.3 | Phyllosphere | PLANNED |
