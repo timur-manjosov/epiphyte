@@ -1,4 +1,4 @@
-"""Reproduce the Vesper review with ordinary synthetic lives and actual encoded files.
+"""Replay the Vesper review with the current painters and actual encoded files.
 
     python scripts/vesper_review.py OUT [--full ALL_MEDIA]
 
@@ -267,7 +267,7 @@ class Book:
 def sheet(section: str, title: str, guide: str, width: int, height: int) -> Image.Image:
     """Use the Aureole review type and palette. Never set labels on the portraits."""
     page = Image.new("RGB", (2 * PAD + width, HEAD + height + PAD), INK)
-    label(page, PAD, 33, "E P I P H Y T E     /     V E S P E R    1.6", 16, GOLD, 270)
+    label(page, PAD, 33, "E P I P H Y T E     /     L U C E N T    1.7", 16, GOLD, 270)
     pen = ImageDraw.Draw(page)
     pen.line((PAD + 287, 41, width + PAD - 214, 41), "#2b4854", 2)
     pen.line((PAD + 287, 41, PAD + 377, 41), GOLD, 2)

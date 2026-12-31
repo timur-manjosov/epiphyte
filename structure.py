@@ -461,6 +461,7 @@ class Ring:
     vitality: float
     scarred: bool
 
+
 # --- Dieback constants (the body remembers drought) --------------------------
 #
 # Vitality (moisture) and body are decoupled. Above the threshold the plant lives
@@ -552,7 +553,7 @@ class NodeState(Enum):
     DEAD = "dead"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Node:
     """A single point in the plant's body, in the plant's own coordinate space.
 
@@ -578,7 +579,7 @@ class Node:
     axis_angle: float = UPRIGHT_ANGLE
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LifeStats:
     """What a plant has accumulated over its life — the ground of its milestones.
 
@@ -600,7 +601,7 @@ class LifeStats:
     bloom_intensity: float = 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class Structure:
     """A plant body: its nodes as a tree, its ``seed``, age, lineage and milestones.
 
@@ -631,7 +632,7 @@ class Structure:
     active_tips: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Epiphyte:
     """A tiny second organism riding on one of its host's old limbs.
 
@@ -647,7 +648,7 @@ class Epiphyte:
     structure: Structure
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Genome:
     """The heritable shape parameters of a plant, derived from its seed.
 
@@ -684,7 +685,7 @@ class Genome:
 # yet is its own individual, and a lineage drifts one trait at a time.
 _GENE_BITS = 7
 _GENE_MAX = (1 << _GENE_BITS) - 1  # 127 levels per gene
-_GENE_COUNT = 9                    # nine genes -> 63 of the seed's bits
+_GENE_COUNT = 9  # nine genes -> 63 of the seed's bits
 
 
 def _allele(seed: int, index: int) -> float:
@@ -830,11 +831,7 @@ def has_seeded(structure: Structure) -> bool:
 
 def _epiphyte_conditions_met(age: int, size: int, blooms: int) -> bool:
     """Whether age, body and flowerings together allow an epiphyte to take hold."""
-    return (
-        age >= EPIPHYTE_MIN_AGE
-        and size >= EPIPHYTE_MIN_NODES
-        and blooms >= EPIPHYTE_MIN_BLOOMS
-    )
+    return age >= EPIPHYTE_MIN_AGE and size >= EPIPHYTE_MIN_NODES and blooms >= EPIPHYTE_MIN_BLOOMS
 
 
 def can_host_epiphyte(structure: Structure) -> bool:
@@ -843,9 +840,7 @@ def can_host_epiphyte(structure: Structure) -> bool:
     A pure function of the life statistics: no single condition is enough, and none
     of the three can be reached by a burst of activity.
     """
-    return _epiphyte_conditions_met(
-        structure.step_count, len(structure.nodes), structure.stats.bloom_count
-    )
+    return _epiphyte_conditions_met(structure.step_count, len(structure.nodes), structure.stats.bloom_count)
 
 
 def _epiphyte_seed(host_seed: int) -> int:
@@ -953,9 +948,7 @@ def author_breadth(presence_weights: Iterable[float]) -> float:
     return _clamp01(voices / BREADTH_SATURATION_VOICES)
 
 
-def credit_presence(
-    entry: tuple[float, float] | None, amount: float, now: float
-) -> tuple[float, float]:
+def credit_presence(entry: tuple[float, float] | None, amount: float, now: float) -> tuple[float, float]:
     """Return a person's presence ``(weight, last_seen)`` after one earned credit.
 
     The stored weight is decayed from ``last_seen`` to ``now`` with
@@ -1085,9 +1078,7 @@ def thread_qualifies(
     :func:`thread_depth`, which reads how many currently-live threads clear
     this bar.
     """
-    engaged = sum(
-        1 for count in participant_message_counts if count >= THREAD_MIN_MESSAGES_PER_PARTICIPANT
-    )
+    engaged = sum(1 for count in participant_message_counts if count >= THREAD_MIN_MESSAGES_PER_PARTICIPANT)
     if engaged < THREAD_MIN_PARTICIPANTS:
         return False
     return (last_message_at - first_message_at) >= THREAD_MIN_SPAN_SECONDS
@@ -1152,9 +1143,7 @@ def thread_depth(qualifying_threads: int) -> float:
     return NEUTRAL_THREAD_DEPTH + saturation * (1.0 - NEUTRAL_THREAD_DEPTH)
 
 
-def voice_is_audible(
-    *, connected: bool, muted: bool, deafened: bool, in_afk_channel: bool
-) -> bool:
+def voice_is_audible(*, connected: bool, muted: bool, deafened: bool, in_afk_channel: bool) -> bool:
     """Whether one person's voice state counts as being genuinely in the room.
 
     Being *connected* to a voice channel is not the same as being part of what
@@ -1314,8 +1303,7 @@ def ring_layout(rings: Sequence[Ring]) -> tuple[tuple[float, float], ...]:
     if not rings:
         return ()
     weights = [
-        RING_MIN_WIDTH_SHARE + (1.0 - RING_MIN_WIDTH_SHARE) * _clamp01(ring.vitality)
-        for ring in rings
+        RING_MIN_WIDTH_SHARE + (1.0 - RING_MIN_WIDTH_SHARE) * _clamp01(ring.vitality) for ring in rings
     ]
     total = sum(weights)
     bounds: list[tuple[float, float]] = []
@@ -1433,7 +1421,7 @@ def _grow_tip(
     if rng.random() < terminate_chance:
         return []  # capped off: this branch has a finished, lignified end
 
-    base_length = genome.internode_length * (LENGTH_ORDER_DECAY ** tip.order)
+    base_length = genome.internode_length * (LENGTH_ORDER_DECAY**tip.order)
 
     def internode() -> float:
         return base_length * (1.0 + rng.uniform(-LENGTH_JITTER, LENGTH_JITTER))
@@ -1447,16 +1435,14 @@ def _grow_tip(
     nodes.append(continuation)
     new_tip_ids.append(continuation.id)
 
-    branch_chance = genome.branch_probability * branch_multiplier * (
-        BRANCH_ORDER_DECAY ** (tip.order * depth_exponent)
+    branch_chance = (
+        genome.branch_probability * branch_multiplier * (BRANCH_ORDER_DECAY ** (tip.order * depth_exponent))
     )
     if tip.order < MAX_ORDER and rng.random() < branch_chance:
         side = 1.0 if rng.random() < 0.5 else -1.0
         bearing = _limb_bearing(tip.axis_angle, side, genome)
         lateral_angle = _nudged_angle(bearing, bearing, genome, rng, jitter_multiplier)
-        lateral = _child(
-            tip, lateral_angle, bearing, internode(), step_index, tip.order + 1, len(nodes)
-        )
+        lateral = _child(tip, lateral_angle, bearing, internode(), step_index, tip.order + 1, len(nodes))
         nodes.append(lateral)
         new_tip_ids.append(lateral.id)
 
@@ -1534,8 +1520,15 @@ def _growth_step(
             continue
         grown.extend(
             _grow_tip(
-                tip, nodes, genome, step_index, terminate_chance,
-                branch_multiplier, jitter_multiplier, depth_exponent, rng,
+                tip,
+                nodes,
+                genome,
+                step_index,
+                terminate_chance,
+                branch_multiplier,
+                jitter_multiplier,
+                depth_exponent,
+                rng,
             )
         )
     return dormant + grown
@@ -1554,7 +1547,7 @@ def _dieback_step(nodes: list[Node], seed: int, vitality: float, step_index: int
     the spot.
     """
     severity = _clamp01((DIEBACK_MOISTURE_THRESHOLD - vitality) / DIEBACK_MOISTURE_THRESHOLD)
-    death_chance = DIEBACK_MAX_RATE * severity ** DIEBACK_EXPONENT
+    death_chance = DIEBACK_MAX_RATE * severity**DIEBACK_EXPONENT
     if death_chance <= 0.0:
         return
     children = _children_map(nodes)
@@ -1622,10 +1615,7 @@ def _mature_limb(nodes: list[Node], host_seed: int, age: int) -> Node | None:
     eligible = [
         node
         for node in nodes
-        if node.state is NodeState.WOODY
-        and node.order >= 1
-        and node.birth_step <= cutoff
-        and node.y >= floor
+        if node.state is NodeState.WOODY and node.order >= 1 and node.birth_step <= cutoff and node.y >= floor
     ]
     if not eligible:
         return None
@@ -1829,7 +1819,18 @@ class SerializedEpiphyte(TypedDict):
     structure: SerializedStructure
 
 
-class SerializedStructure(TypedDict):
+class BodyFields(TypedDict):
+    """Scalar fields and statistics preceding the optional guest and geometry."""
+
+    seed: int
+    step_count: int
+    generation: int
+    parent_seed: int | None
+    lineage_blooms: int
+    stats: SerializedStats
+
+
+class SerializedStructure(BodyFields):
     """The stored body: exactly the JSON :func:`serialize` writes.
 
     This is the persisted format (``plant_state.structure``); its key set is
@@ -1838,22 +1839,12 @@ class SerializedStructure(TypedDict):
     plain mapping rather than this type.
     """
 
-    seed: int
-    step_count: int
-    generation: int
-    parent_seed: int | None
-    lineage_blooms: int
-    stats: SerializedStats
     epiphyte: SerializedEpiphyte | None
     nodes: list[SerializedNode]
 
 
-def serialize(structure: Structure) -> SerializedStructure:
-    """Return a JSON-serialisable dict fully describing ``structure`` (pure).
-
-    An epiphyte is nested as a structure of its own, since that is exactly what it
-    is.
-    """
+def body_fields(structure: Structure) -> BodyFields:
+    """Return the scalar prefix common to an archived and a living body."""
     return {
         "seed": structure.seed,
         "step_count": structure.step_count,
@@ -1867,6 +1858,31 @@ def serialize(structure: Structure) -> SerializedStructure:
             "in_bloom": structure.stats.in_bloom,
             "bloom_intensity": structure.stats.bloom_intensity,
         },
+    }
+
+
+def serialize_nodes(nodes: Iterable[Node]) -> list[SerializedNode]:
+    """Encode the given run in order, preserving integer coordinates as integers."""
+    return [
+        {
+            "id": node.id,
+            "parent_id": node.parent_id,
+            "x": node.x,
+            "y": node.y,
+            "angle": node.angle,
+            "birth_step": node.birth_step,
+            "order": node.order,
+            "state": node.state.value,
+            "axis_angle": node.axis_angle,
+        }
+        for node in nodes
+    ]
+
+
+def serialize(structure: Structure) -> SerializedStructure:
+    """Return a JSON-serialisable dict with a nested structure for any epiphyte."""
+    return {
+        **body_fields(structure),
         "epiphyte": (
             None
             if structure.epiphyte is None
@@ -1875,20 +1891,7 @@ def serialize(structure: Structure) -> SerializedStructure:
                 "structure": serialize(structure.epiphyte.structure),
             }
         ),
-        "nodes": [
-            {
-                "id": node.id,
-                "parent_id": node.parent_id,
-                "x": node.x,
-                "y": node.y,
-                "angle": node.angle,
-                "birth_step": node.birth_step,
-                "order": node.order,
-                "state": node.state.value,
-                "axis_angle": node.axis_angle,
-            }
-            for node in structure.nodes
-        ],
+        "nodes": serialize_nodes(structure.nodes),
     }
 
 
@@ -1904,6 +1907,8 @@ def _real(value: float) -> None:
 
 def validate(structure: Structure) -> None:
     """Check a decoded or proposed graph in linear time, without coercion."""
+    if type(structure) is not Structure or type(structure.stats) is not LifeStats:
+        raise ValueError("Expected an immutable body")
     for counter in (structure.step_count, structure.seed, structure.generation, structure.lineage_blooms):
         _counter(counter)
     if structure.parent_seed is not None:
@@ -1929,6 +1934,8 @@ def validate(structure: Structure) -> None:
         raise ValueError("Invalid node array")
     tips = iter(structure.active_tips)
     for index, node in enumerate(structure.nodes):
+        if type(node) is not Node:
+            raise ValueError("Expected an immutable node")
         for number in (node.x, node.y, node.angle, node.axis_angle):
             _real(number)
         for counter in (node.id, node.birth_step, node.order):
@@ -1959,6 +1966,8 @@ def validate(structure: Structure) -> None:
         raise ValueError("Invalid tip cache")
     passenger = structure.epiphyte
     if passenger is not None:
+        if type(passenger) is not Epiphyte or type(passenger.structure) is not Structure:
+            raise ValueError("Expected an immutable epiphyte")
         _counter(passenger.host_node_id)
         if (
             passenger.host_node_id >= len(structure.nodes)

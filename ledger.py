@@ -312,15 +312,23 @@ def admit(db: sqlite3.Connection, guild: int, token: bytes, now: float) -> bool:
     return True
 
 
-def prune(db: sqlite3.Connection, guild: int, now: float) -> None:
+def prune(db: sqlite3.Connection, guild: int, now: float) -> list[tuple[str, bytes]]:
+    """Expire the guild's rows and identify the windows removed in this transaction."""
     observation.timestamp(now)
-    for table, field in (("contribution", "start"), ("replay", "seen")):
-        db.execute(
-            f"DELETE FROM {table} WHERE guild_id=? AND {field}<=?",
-            (guild, now - moisture.WATERING_WINDOW_SECONDS),
+    cutoff = now - moisture.WATERING_WINDOW_SECONDS
+    # The caller already holds BEGIN IMMEDIATE. Use the same cutoff in
+    # both statements, including on SQLite versions without RETURNING.
+    removed = [
+        (domain, person)
+        for domain, person in db.execute(
+            "SELECT domain,person FROM contribution WHERE guild_id=? AND start<=?", (guild, cutoff)
         )
+    ]
+    for table, field in (("contribution", "start"), ("replay", "seen")):
+        db.execute(f"DELETE FROM {table} WHERE guild_id=? AND {field}<=?", (guild, cutoff))
     for name, _ in PEOPLE.values():
         db.execute(f"DELETE FROM {name} WHERE guild_id=? AND last_seen<?", (guild, now - RETENTION))
     oldest = structure.day_bucket(now) - structure.RHYTHM_WINDOW_DAYS + 1
     db.execute("DELETE FROM coverage WHERE guild_id=? AND day<?", (guild, oldest))
     db.execute("DELETE FROM daily_activity WHERE guild_id=? AND day_bucket<?", (guild, oldest))
+    return removed

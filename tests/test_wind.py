@@ -24,6 +24,9 @@ argument whose *value* is momentary.
 """
 
 import inspect
+import math
+from dataclasses import replace
+from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
@@ -35,6 +38,7 @@ import render
 import storage
 import structure
 from aureole import scene
+from jadeweave import anatomy
 from scripts.lumenflow_diagnostics import replay
 from structure import (
     WIND_LINGER_SECONDS,
@@ -69,8 +73,14 @@ def test_the_wind_has_nowhere_to_reach_growth_or_vitality_from():
     the weather could feed back into the plant through, which is what makes this
     an appearance rather than a sixth signal."""
     assert set(inspect.signature(grow).parameters) == {
-        "structure", "genome", "moisture", "steps",
-        "breadth", "rhythm", "reaction_warmth", "thread_depth",
+        "structure",
+        "genome",
+        "moisture",
+        "steps",
+        "breadth",
+        "rhythm",
+        "reaction_warmth",
+        "thread_depth",
     }
     assert set(inspect.signature(wind_is_stirring).parameters) == {"seconds_since_typing"}
     # The moisture model is likewise untouched: no function of it takes, returns
@@ -93,8 +103,7 @@ def test_nothing_about_the_wind_is_ever_persisted():
     assert not [key for key in structure.serialize(body) if "wind" in key]
     # And the round trip is indifferent to it: a body that was drawn windswept
     # deserializes to exactly the body that was drawn still.
-    assert structure.serialize(structure.deserialize(structure.serialize(body))) == \
-        structure.serialize(body)
+    assert structure.serialize(structure.deserialize(structure.serialize(body))) == structure.serialize(body)
 
 
 def test_the_only_thing_the_bot_keeps_is_one_timestamp_per_guild():
@@ -176,8 +185,10 @@ def test_more_typists_change_nothing_end_to_end():
     assert client._wind(3, now + 5.0) is alone is True
 
     body, genome = _body(steps=200)
-    assert render.render(body, TENDED, genome, 0.0, True).getvalue() == \
+    assert (
         render.render(body, TENDED, genome, 0.0, True).getvalue()
+        == render.render(body, TENDED, genome, 0.0, True).getvalue()
+    )
 
 
 def test_a_guild_nobody_has_typed_in_reads_as_still():
@@ -222,8 +233,10 @@ def test_both_wind_states_are_fully_deterministic():
     body, genome = _body(steps=300)
     gust = render.render(body, TENDED, genome, 0.0, True).getvalue()
     assert render.render(body, TENDED, genome, 0.0, True).getvalue() == gust
-    assert render.render(body, TENDED, genome, 0.0, False).getvalue() == \
+    assert (
         render.render(body, TENDED, genome, 0.0, False).getvalue()
+        == render.render(body, TENDED, genome, 0.0, False).getvalue()
+    )
 
 
 def test_a_plant_always_takes_the_gust_the_same_way():
@@ -233,16 +246,16 @@ def test_a_plant_always_takes_the_gust_the_same_way():
     other = genome_from_seed(SEED + 1)
     body, genome = _body(steps=300)
     twin = grow(germinate(SEED + 1), other, TENDED, 300, breadth=0.7, rhythm=0.5)
-    assert render.render(body, TENDED, genome, 0.0, True).getvalue() != \
-        render.render(twin, TENDED, other, 0.0, True).getvalue()
-    leans = {
-        seed % 2 == 0 for seed in (SEED, SEED + 1)
-    }
+    assert (
+        render.render(body, TENDED, genome, 0.0, True).getvalue()
+        != render.render(twin, TENDED, other, 0.0, True).getvalue()
+    )
+    leans = {seed % 2 == 0 for seed in (SEED, SEED + 1)}
     assert leans == {True, False}  # the two test plants lean opposite ways
 
 
 def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
-    """"Subtle" as a number. The measure Phase 17 used for the root system —
+    """\"Subtle" as a number. The measure Phase 17 used for the root system —
     share of the frame that changes — is the wrong instrument for a coherent
     shift of an object that is already there, so the bound is the displacement
     itself: at most a few pixels at the highest tip, falling away quadratically
@@ -253,7 +266,7 @@ def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
     assert top_lean < render._DROOP_MAX / render.SUPERSAMPLE / 10.0
     # Quadratic falloff: half way up the plant the lean is a quarter of that —
     # a single pixel, which is why the body reads as leaning rather than bending.
-    assert top_lean * 0.5 ** render._WIND_FALLOFF <= 1.0
+    assert top_lean * 0.5**render._WIND_FALLOFF <= 1.0
 
     still, blown = _pixels(False), _pixels(True)
     changed = [
@@ -273,9 +286,52 @@ def test_the_lean_is_a_few_pixels_at_the_top_and_nothing_at_the_foot():
     assert subjects[0].frame == subjects[1].frame
     plane = subjects[0].frame.water_y
     direct = [s.over(Image.new("RGB", still.size)) for s in subjects]
-    assert ImageChops.difference(*direct).getbbox()[3] < plane - 50
-    assert max(y for _, y in changed if y < plane) < plane - 50
+    # The foot itself is now inside the former fifty-row strip. Check
+    # its actual position and the full sway law before inspecting light.
+    bodies = anatomy.analyse(body, genome)
+    calm, gust = [anatomy.project(bodies, TENDED, w)[0] for w in (False, True)]
+    assert calm.at(0) == gust.at(0) and calm.y == gust.y
+    assert subjects[0].frame == scene.frame(calm.envelope) == scene.frame(gust.envelope)
+    foot = subjects[0].frame.point(calm.at(0))[1]
+    assert foot == 475 and plane == 518
+    for x, u, height in zip(calm.x, gust.x, calm.body.y, strict=True):
+        rise = max(0, height) / calm.body.skeleton.high
+        assert math.isclose(u - x, top_lean * rise**2, rel_tol=0, abs_tol=1e-12)
+
+    # The undiffused image must be identical from five rows above the
+    # attachment down, on both black and white (including transmission).
+    start = int(foot) - 5
+    for colour in ("black", "white"):
+        placed = [Image.new("RGB", still.size, colour) for _ in subjects]
+        for subject, room in zip(subjects, placed, strict=True):
+            subject.place(room)
+        assert ImageChops.difference(*placed).getbbox()[3] <= start
+    # Scattered light can reach the foot. Bound it separately on black
+    # and in the complete PNG. All forty rows next to the pool stay fixed.
+    for pair in (direct, (still, blown)):
+        delta = ImageChops.difference(*pair).crop((0, start, still.width, plane))
+        assert max(hi for _, hi in delta.getextrema()) <= 2
+        assert not delta.crop((0, delta.height - 40, delta.width, delta.height)).getbbox()
     assert any(y > plane for _, y in changed)
+
+
+def test_the_earlier_wind_clearance_on_the_seventeen_pixel_grid():
+    """Keep the original fifty-row checks at their original camera and waterline."""
+    body, genome = _body()
+    layer = anatomy.project(anatomy.analyse(body, genome), TENDED, False)[0]
+    frame = replace(scene.frame(layer.envelope), cell=17, top=2, water_y=508)
+    assert frame.point(layer.at(0))[1] == 427
+    with patch.object(scene, "frame", return_value=frame):
+        still, blown = _pixels(False), _pixels(True)
+        dye = render.bloom_dye(genome, TENDED)
+        subjects = [scene.capture(body, TENDED, genome, 0, w, dye) for w in (False, True)]
+    assert subjects[0].frame == subjects[1].frame == frame
+    plane = frame.water_y
+    direct = [s.over(Image.new("RGB", still.size)) for s in subjects]
+    assert ImageChops.difference(*direct).getbbox()[3] < plane - 50
+    delta = ImageChops.difference(still, blown)
+    assert delta.crop((0, 0, still.width, plane)).getbbox()[3] - 1 < plane - 50
+    assert delta.crop((0, plane + 1, still.width, still.height)).getbbox()
 
 
 def test_a_sprout_is_left_out_of_the_weather():
@@ -284,8 +340,10 @@ def test_a_sprout_is_left_out_of_the_weather():
     a body with no trunk to flare."""
     sprout = germinate(SEED)
     genome = genome_from_seed(SEED)
-    assert render.render(sprout, TENDED, genome, 0.0, True).getvalue() == \
-        render.render(sprout, TENDED, genome).getvalue()
+    assert (
+        render.render(sprout, TENDED, genome, 0.0, True).getvalue()
+        == render.render(sprout, TENDED, genome).getvalue()
+    )
 
 
 def test_the_cross_section_is_out_of_reach_of_the_wind():

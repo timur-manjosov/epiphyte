@@ -90,11 +90,12 @@ def test_one_actual_exposure_for_any_frame_order_and_an_exact_rest(steps, kind, 
 
 
 @pytest.mark.parametrize("overlap", [-1, 0, 1, 4])
-def test_project_once_but_keep_the_water_behind_overlapping_tissue(overlap):
+@pytest.mark.parametrize("cell,top,line", [(17, 2, 508), (19, 0, 518)])
+def test_project_once_but_keep_the_water_behind_overlapping_tissue(overlap, cell, top, line):
     """Make even the first row of the pool matter, with a translucent lower edge."""
-    frame = scene.Frame(17, 2, (240, 238), 172, 240, scene.WATER_Y)
+    frame = scene.Frame(cell, top, (240, 238), 172, 240, line)
     bottom = frame.water_y + overlap
-    box = (172, bottom - 68, 308, bottom)
+    box = (240 - 4 * cell, bottom - 4 * cell, 240 + 4 * cell, bottom)
     plate = composition.Plate((320, 160))
     plate.deposit(
         Image.new("RGBA", plate.surface.size, (74, 128, 87, 190)),

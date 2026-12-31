@@ -120,9 +120,7 @@ def test_self_reactions_do_not_dilute_or_inflate_genuine_warmth():
     the resulting reading not at all — they are excluded, not merely discounted."""
     message_authors = {1: 1}
     self_reaction_events = [(day * DAY, 1, 1) for day in range(60)]
-    genuine_events = [
-        (day * DAY, reactor, 1) for reactor in range(2, 8) for day in range(30)
-    ]
+    genuine_events = [(day * DAY, reactor, 1) for reactor in range(2, 8) for day in range(30)]
     mixed = sorted(self_reaction_events + genuine_events)
     now = mixed[-1][0]  # evaluated at the same instant either way
 

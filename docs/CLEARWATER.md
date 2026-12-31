@@ -67,6 +67,15 @@ succession clears all three presence tables, active rooms and fragments,
 voice windows and the departed year's live records. Water and reaction caps,
 replay protection, threads and day aggregates cross that boundary.
 
+The pulse cannot drop a contribution window from memory ahead of
+an earlier input waiting for its guild timeline. Under that timeline
+the UTC sweep reads the keys being retired in the same immediate
+transaction as their deletion. Publish those removals only on commit,
+including on cancellation while waiting for the writer. A failed
+sweep leaves both copies intact. Between sweeps the next quote applies
+the same 24-hour boundary as the storage check. A wall clock that
+later moves back cannot restore rows already removed.
+
 Only routing IDs (guild, channel, thread and living message) remain directly
 addressable. The Gateway adapter and short-lived interaction authorization need
 person IDs transiently. The library message cache is disabled. Neither activity
@@ -128,8 +137,17 @@ IDs, collisions, incomplete sets or incompatible schemas stop the migration.
 A transaction failure leaves the verified Firstlight intermediate. A repeated
 run on format 1 verifies and never hashes again or replaces an original.
 
-Only fresh empty files can be commissioned by the bot. A read-only activation
-check refuses old populated files before normal schema setup. Each authorized
+Only fresh empty files can be commissioned by the bot on an expressly
+new local boot. With `EPIPHYTE_REQUIRE_EXISTING=1` (image and Compose),
+check the key and existing format before login. Open installed writers
+without SQLite CREATE and authenticate on each such handle before setup.
+An independent expected count is still needed at release. The offline
+tool's `--expect-plants N` includes quarantine and applies before the
+action and to the final verdict. A separate stopped `--checkpoint`
+requires healthy verification before and after a complete WAL truncation.
+See the [new installation](../DEPLOY.md#fresh-installation) and
+[interrupted upgrade](../DEPLOY.md#interrupted-jobs-and-release-holds) procedures.
+A read-only activation check refuses old populated files before normal schema setup. Each authorized
 connection supplies `cw_writer(guild)`. SQLite triggers require it on insert,
 update and delete, reject guild moves and enforce 32-byte activity keys.
 An ordinary former writer fails, even where an old reader can open the file.
@@ -167,6 +185,12 @@ A new qualifying callback is needed to establish a room again. The durable
 window tracks only banked credits. Duplicate joins into the same known room
 have no effect. A repeated event lacks a universal Discord transaction ID.
 
+Test a fragment's age at settlement, using the accepted boundary.
+Between settlements the scheduler can discard expired fragments at
+the guild's last published wall time. Its own later timestamp cannot
+invalidate a partial credit before a waiting departure has settled.
+See [the expiry interleavings](../tests/test_lucent_expiry.py).
+
 For a fixed 24-hour window with n prior credits the next amount is
 `0.05 × 0.5ⁿ`. The mathematical sum after k credits is
 `0.1 × (1 − 2⁻ᵏ) ≤ 0.1`. Existing binary float rounding, underflow and
@@ -203,6 +227,14 @@ accessible signals only. Reception while disconnected is ignored. A queued
 input that crosses a session boundary is dropped. A post-resume event is
 dated at receipt, subject to the same duplicate fence. No reconstruction
 of a missed conversation or retrospective simulation.
+
+Lucent takes both coordinates of a boundary together at local receipt,
+before waiting for the guild timeline or doing UTC expiry. This includes
+audibility changes. A wait behind a committed step cannot lengthen a room
+visit or masquerade as a clock jump. A scheduled pulse carries the same
+observation-session check across those waits. UTC retention still runs
+while disconnected. A due hour already observed in a previous session
+can finish its commit. Its optional motion cannot cross into the new one.
 
 For guild g store `(W,E,S,K)`, the UTC high-water mark in seconds, observed
 seconds since commissioning, observed coordinate of the last moisture

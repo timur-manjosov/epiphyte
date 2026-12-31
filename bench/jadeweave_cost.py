@@ -54,7 +54,7 @@ import render
 import structure as s
 from aureole import atmosphere, scene
 from aureole import portrait as room_portrait
-from jadeweave import anatomy, composition, foliage, leaves, material, organs, portrait, roots, wood
+from jadeweave import anatomy, composition, foliage, lamina, leaves, material, organs, portrait, roots, wood
 
 Report = dict[str, Any]
 Clock = time.perf_counter
@@ -142,10 +142,12 @@ def scenario(tag: str) -> Case:
 
 
 def reset() -> None:
-    """Empty the current sky and both constant material tables, separate from RenderCache."""
+    """Empty all derived tables and sampling schedules, separate from RenderCache."""
     atmosphere._sky.cache_clear()
     material._sky.cache_clear()
     foliage._relief.cache_clear()
+    foliage._rows.cache_clear()
+    lamina._relief.cache_clear()
 
 
 def rss(pid: int) -> int:
@@ -309,17 +311,19 @@ def _stages(case: Case, mode: str, expected: bytes) -> dict[str, float]:
         ]
     else:
         boundaries += [
+            (room_portrait, "encode", "png"),
             (anatomy, "analyse", "analysis"),
             (anatomy, "project", "projection_and_setup"),
             (portrait, "arrange", "assembly_and_depth_sort"),
             (anatomy, "branches", "runs"),
             (wood, "sections", "branch_geometry"),
+            (leaves, "posture", "fan_posture"),
             (leaves, "blade", "leaf_geometry"),
             (portrait, "expose", "composition"),
             (scene, "focus", "composition"),
             (room_portrait, "paint", "composition"),
             (wood, "paint_arm", "wood"),
-            (foliage, "paint_leaf", "crown"),
+            (lamina, "paint_leaf", "crown"),
             (atmosphere, "room", "room"),
             (Image.Image, "resize", "resample"),
         ]

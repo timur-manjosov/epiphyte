@@ -273,8 +273,14 @@ def test_neither_function_has_anywhere_to_put_the_other_dimension():
     to interfere through, and a signature change is what would break it."""
     grow_params = set(inspect.signature(grow).parameters)
     assert grow_params == {
-        "structure", "genome", "moisture", "steps",
-        "breadth", "rhythm", "reaction_warmth", "thread_depth",
+        "structure",
+        "genome",
+        "moisture",
+        "steps",
+        "breadth",
+        "rhythm",
+        "reaction_warmth",
+        "thread_depth",
     }
     assert set(inspect.signature(root_spread).parameters) == {"voice_activity"}
 
@@ -288,9 +294,7 @@ def test_the_root_system_behaves_the_same_on_every_kind_of_body():
     genome = genome_from_seed(TENDED_SEED)
     base = germinate(TENDED_SEED)
     corners = {
-        (breadth, depth): grow(
-            base, genome, TENDED, 400, breadth=breadth, rhythm=0.5, thread_depth=depth
-        )
+        (breadth, depth): grow(base, genome, TENDED, 400, breadth=breadth, rhythm=0.5, thread_depth=depth)
         for breadth in (0.0, 1.0)
         for depth in (0.5, 1.0)
     }
@@ -351,7 +355,7 @@ def test_below_the_threshold_the_image_is_byte_identical_not_merely_similar():
 
 
 def test_a_saturated_root_system_is_visible_but_stays_at_the_plants_foot():
-    """"Subtle" as a number: at full saturation the root system moves a few
+    """\"Subtle" as a number: at full saturation the root system moves a few
     percent of the frame — enough to find when looking at the picture, far short
     of the visual event a bloom or a drought is — and every pixel of it sits in
     the lower part of the image, at the foot of the trunk and in the soil."""

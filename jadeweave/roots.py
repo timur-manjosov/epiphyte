@@ -15,6 +15,7 @@ from jadeweave.material import SAMPLE, mix
 from structure import NodeState
 
 _ALPHA = 247
+FULL = SIZE[1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +31,7 @@ class Fibre:
         return self.thickness * math.pow(1 - t, 1.59)
 
 
-def fibres(layer: Layer, spread: float) -> list[Fibre]:
+def fibres(layer: Layer, spread: float, limit: float = FULL) -> list[Fibre]:
     """Scale fixed individual curves within the room below the existing cap."""
     if spread <= 0 or layer.body.passenger or len(layer.x) < 2:
         return []
@@ -43,7 +44,15 @@ def fibres(layer: Layer, spread: float) -> list[Fibre]:
     # At full extension |lean| + curl + lateral offset < 1.6.
     # Reserve 14 pixels on each side and 17 below for tips and filtering.
     width = min(64, (min(x, SIZE[0] - x) - 14) / 1.6) * spread**0.79
-    depth = min(132, SIZE[1] - y - 17) * spread**0.86
+    if not math.isfinite(limit) or limit <= y:
+        raise ValueError("No room for aerial roots")
+    # Preserve the neutral plate's original envelope. When the pool is
+    # closer, draw in the fan half as quickly (in relative terms) as
+    # its reach. Both dimensions still follow the same spread curves.
+    maximum = min(132, SIZE[1] - y - 17)
+    room = min(maximum, limit - y)
+    width *= math.sqrt(room / maximum)
+    depth = room * spread**0.86
     heft = radius(layer, layer.body.ends[0]) * 0.49 * math.sqrt(spread)
     result = []
     # Paint the outer threads first. No additional biological nodes.
@@ -89,9 +98,9 @@ def fibres(layer: Layer, spread: float) -> list[Fibre]:
     return result
 
 
-def paint(image: Canvas, layer: Layer, spread: float, field: Field) -> None:
+def paint(image: Canvas, layer: Layer, spread: float, field: Field, limit: float = FULL) -> None:
     """Lay the whole root fan behind the body. Its cap can occult the light."""
-    paths = fibres(layer, spread)
+    paths = fibres(layer, spread, limit)
     if not paths:
         return
     power = field.root()

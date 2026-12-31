@@ -36,18 +36,21 @@ def support(plant: Structure, pause: Checkpoint = None) -> tuple[float, ...]:
     again. A material break cuts the union even in a mixed legacy span.
     """
     values = [1.0] * len(plant.nodes)
+    dead, tip = NodeState.DEAD, NodeState.TIP
+    tip_remaining = 1 - TIP_SHARE
+    headroom = 1 - REST
     for node in reversed(plant.nodes):
         i = node.id
         if pause and i and i % CHUNK == 0:
             pause()
-        if node.state is NodeState.DEAD:
+        if node.state is dead:
             values[i] = 0.0
             continue
-        remaining = 1 - TIP_SHARE if node.state is NodeState.TIP else values[i]
+        remaining = tip_remaining if node.state is tip else values[i]
         parent = node.parent_id
         if parent is not None:
             values[parent] *= remaining
-        values[i] = 1 - (1 - REST) * remaining
+        values[i] = 1 - headroom * remaining
     return tuple(values)
 
 

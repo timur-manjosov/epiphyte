@@ -79,20 +79,24 @@ sys.stdout.buffer.write(flow.paint(p,0.83,0.89,(),True))
         assert subprocess.check_output([sys.executable, "-c", script, salt], env=env) == image
 
 
-def test_portrait_domains_change_independently_and_preserve_ring_receipts(monkeypatch):
+def test_portrait_domains_change_independently_and_replace_only_the_revised_receipts(monkeypatch):
     seed = s.germinate(1)
     p = s.grow(seed, s.genome_from_seed(1), 1, 2)
-    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "aureole/1"
-    assert render.projection(seed, RINGS) == render.projection(p, RINGS) == "rings/1"
+    assert render.projection(seed) == "firstlight/2" and render.projection(p) == "aureole/2"
+    assert render.projection(seed, RINGS) == render.projection(p, RINGS) == "rings/2"
     assert flow.paint(seed, 0.81, 1, (), True) == firstlight.portrait(1, 0.81).getvalue()
     assert flow.paint(p, 0.81, 1, RINGS, True) == render.render_rings(RINGS, 1).getvalue()
     expected_seed = flow.digest((flow.VERSION, "firstlight/2", 1, 0.81))
     assert expected_seed != flow.digest((flow.VERSION, "firstlight/1", 1, 0.81))
-    expected_rings = flow.digest((flow.VERSION, "rings/1", 1, [astuple(r) for r in RINGS]))
+    expected_rings = flow.digest(
+        (flow.VERSION, "rings/2", flow.RINGS_RUNTIME, 1, [astuple(r) for r in RINGS])
+    )
+    assert expected_rings != flow.digest((flow.VERSION, "rings/1", 1, [astuple(r) for r in RINGS]))
     nord = flow.digest((flow.VERSION, "nord/1", flow._body(p).hex(), 0.81, s.root_spread(0.0), False))
     current = key(p)
     grown = flow.GROWN_RUNTIME, flow._body(p).hex(), 0.81, s.root_spread(0.0), False
-    assert current == flow.digest((flow.VERSION, "aureole/1", *grown, 0))
+    assert current == flow.digest((flow.VERSION, "aureole/2", *grown, 0))
+    assert current != flow.digest((flow.VERSION, "aureole/1", *grown, 0))
     assert jadeweave.VERSION == "lumenflow/1"
     assert current != flow.digest((flow.VERSION, jadeweave.VERSION, *grown))
     assert current != nord and current != flow.digest((flow.VERSION, "jadeweave/1", *grown))
@@ -158,7 +162,7 @@ def test_description_tracks_only_visible_organs_and_living_tips():
     assert s.has_seeded(p)
     full = presentation.alt_text(p, 0.72)
     assert all(word in full for word in ("folded", "flower", "seed head"))
-    assert "veins" in full and "glow" in full
+    assert "Fine veins shine" in full and "The plant bears flowers." in full
     assert not any(word in full for word in ("soil", "wind", "root"))
     dry = presentation.alt_text(p, 0)
     assert "leafless" in dry and "seed head" in dry and "flower" not in dry

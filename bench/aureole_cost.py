@@ -75,7 +75,7 @@ def profile(tag: str, n: int) -> Report:
 
     # Each painter binds the palette converter at import time.
     common = (
-        (foliage, "radiance", "leaf_radiance"),
+        (getattr(jadeweave, "lamina", foliage), "radiance", "leaf_radiance"),
         (wood, "radiance", "wood_radiance"),
         (Image.Image, "paste", "visible_paste"),
     )
@@ -265,7 +265,7 @@ def series(root: Path, tag: str, n: int) -> Report:
         assert a.row["inputs"] == b.row["inputs"]
         seed = tag in lumen.SEEDS
         assert (a.row["projection"], b.row["projection"]) == (
-            ("firstlight/2", "firstlight/2") if seed else ("lumenflow/1", "aureole/1")
+            ("firstlight/2", "firstlight/2") if seed else ("lumenflow/1", "aureole/2")
         )
         for proc in (a, b):
             proc.send("go")
@@ -335,15 +335,19 @@ def run() -> None:
                     "projection",
                     "optical_graph",
                     "marks_and_sort",
-                    "tile_pixels",
-                    "mesh_pixels",
-                    "affine_pixels",
+                    "blade_geometry",
+                    "sections",
+                    "membrane",
                     "leaf_radiance",
                     "wood_radiance",
-                    "visible_paste",
+                    "occlusion",
+                    "visibility_deposits",
                 ):
                     assert previous.get(stage) == now.get(stage), (tag, stage)
                 assert previous["occlusion"] == previous["visible_paste"] == now["coverage"]
+                assert previous["tile_pixels"] == previous["blended_pixels"]
+                assert now["blended_pixels"] <= now["tile_pixels"]
+                assert now["surface_paste"] == now["visible_paste"] >= now["visibility_deposits"]
             rows.append(dict(tag=tag, jobs=jobs, **group))
     print(
         json.dumps(

@@ -19,8 +19,9 @@ _SAMPLES = 384
 _RAYS = tuple((tau * i / _SAMPLES, cos(tau * i / _SAMPLES), sin(tau * i / _SAMPLES)) for i in range(_SAMPLES))
 _SAMPLE = 3
 _GAUGE = 176  # original Firstlight radius, in display pixels
-# All strokes end above row 473, leaving room for the glow on its quarter grid.
-_FOIL = (SIZE[0], 488)
+# cy <= 254.136, outer radius < 223.62. Leave room for both the
+# supersampled stroke and its two shoulders on the quarter grid.
+_FOIL = (SIZE[0], 504)
 _PAPER = _FOIL[0] + 96, _FOIL[1] + 96
 _GRAIN = Image.frombytes(
     "L", _PAPER, random.Random("aureole:1:filings").randbytes(_PAPER[0] * _PAPER[1])
@@ -112,7 +113,8 @@ def foil(frame: Frame, trait: Signature, seed: int) -> Image.Image:
     top = rng.randrange(_GRAIN.height - h + 1)
     grain = _GRAIN.crop((left, top, left + w, top + h))
     satin = mask.reduce(_SAMPLE).filter(ImageFilter.BoxBlur(0.11))
-    return ImageChops.multiply(satin, grain)
+    # Let the larger crown keep the highlights, especially in small views.
+    return ImageChops.multiply(satin, grain).point(lambda i: i * 0.88)
 
 
 def paint(room: Image.Image, frame: Frame, trait: Signature, seed: int) -> None:

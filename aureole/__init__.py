@@ -1,6 +1,6 @@
 """A shared room for Epiphyte's current grown portrait."""
 
-VERSION = "aureole/1"
+VERSION = "aureole/2"
 
 
 def check_phase(phase: int) -> None:

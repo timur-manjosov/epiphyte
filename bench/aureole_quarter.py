@@ -56,6 +56,11 @@ async def measure(folder: Path) -> dict[str, Any]:
     client._connection.user = SimpleNamespace(id=99)  # type: ignore[assignment]
 
     async def publish(n: int) -> dict[str, Any]:
+        # Enter a visible session at this civil instant. No observation
+        # time elapses within the sample, including across three repeats.
+        for guild in client._states:
+            client._pause(guild)
+            client._resume(guild)
         client._cache.stop()
         client._cache = cache = flow.RenderCache()
         old = endpoint.calls.copy()
@@ -97,6 +102,7 @@ async def measure(folder: Path) -> dict[str, Any]:
         try:
             for guild in client._states:
                 await client._connect(guild)
+            client._online = True
             initial = await publish(1)
             assert initial["misses"] == 16
             states = client._states.copy()

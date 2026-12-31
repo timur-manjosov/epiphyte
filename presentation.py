@@ -58,8 +58,10 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 import moisture
+import snapshot
 import structure
 import voice
 from jadeweave import leaves
@@ -240,8 +242,16 @@ SIGILS: tuple[str, ...] = ("❦", "❧", "❀", "❁", "❃", "❋", "✾", "✽
 #: counter. Beyond the tenth the plain number takes over — a line that long has
 #: earned the right to be stated flatly.
 _ORDINALS: tuple[str, ...] = (
-    "first", "second", "third", "fourth", "fifth",
-    "sixth", "seventh", "eighth", "ninth", "tenth",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
 )
 
 
@@ -376,11 +386,16 @@ def _age_days(step_count: int, seconds_per_step: float) -> int:
     return int(step_count * seconds_per_step // _DAY_SECONDS)
 
 
+def duration(count: int, unit: Literal["second", "hour", "day", "year", "observed step"]) -> str:
+    """Inflect whole units consistently across both panels and the help pages."""
+    return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
+
+
 def _age_phrase(days: int, dead: bool) -> str:
     """Say the plant's age, or — once it has died — the length of the life it had."""
     if dead:
-        return f"lived {days} days" if days else "lived less than a day"
-    return f"{days} days" if days else "first day"
+        return "lived " + duration(days, "day") if days else "lived less than a day"
+    return duration(days, "day") if days else "first day"
 
 
 def footer(state: voice.VoiceState, plant: structure.Structure, seconds_per_step: float) -> str:
@@ -432,7 +447,7 @@ def _stage_field(moisture_value: float) -> Field:
 def _age_field(plant: structure.Structure, seconds_per_step: float) -> Field:
     """Age in days rather than in growth steps: a duration a reader already owns."""
     days = _age_days(plant.step_count, seconds_per_step)
-    return Field("Age", f"{days} days" if days else "less than a day")
+    return Field("Age", duration(days, "day") if days else "less than a day")
 
 
 def _dead_wood_field(plant: structure.Structure) -> Field:
@@ -441,8 +456,7 @@ def _dead_wood_field(plant: structure.Structure) -> Field:
     Moisture says how bad the weather is; this says how much of the body is
     already gone for good, which is the part that will still be legible next month.
     """
-    dead = structure.NodeState.DEAD
-    lost = sum(1 for node in plant.nodes if node.state is dead)
+    lost = snapshot.lost(plant)
     return Field("Wood lost", f"{lost} of {len(plant.nodes)}")
 
 
@@ -471,11 +485,15 @@ def _flowerings_field(plant: structure.Structure) -> Field:
 
 
 def _epiphyte_field(plant: structure.Structure, seconds_per_step: float) -> Field:
-    """The passenger's own age — the host is not the only thing living here."""
+    """A guest's clock keeps ticking with its host even after the guest dies."""
     if plant.epiphyte is None:
         return Field("Epiphyte", "settling")
-    days = _age_days(plant.epiphyte.structure.step_count, seconds_per_step)
-    return Field("Epiphyte", f"{days} days old" if days else "newly settled")
+    guest = plant.epiphyte.structure
+    days = _age_days(guest.step_count, seconds_per_step)
+    if snapshot.is_dead(guest):
+        span = duration(days, "day") if days else "less than a day"
+        return Field("Epiphyte", f"Dead · {span} recorded since settlement")
+    return Field("Epiphyte", duration(days, "day") + " old" if days else "newly settled")
 
 
 def _rings_field(rings: tuple[structure.Ring, ...]) -> Field:
@@ -485,20 +503,17 @@ def _rings_field(rings: tuple[structure.Ring, ...]) -> Field:
     bible), which is exactly what an instrument is for: the words say what the
     wood means, this says how much of it there is.
     """
-    count = len(rings)
-    return Field("Rings", "1 year" if count == 1 else f"{count} years")
+    return Field("Rings", duration(len(rings), "year"))
 
 
 def _scar_rings_field(rings: tuple[structure.Ring, ...]) -> Field:
-    """Which of those years cost the plant wood — named, since a ring has a date.
-
-    The one instrument in this module that says something the picture cannot: a
-    grey band is legible as *a* bad year, but not as *which*. Reads the same
-    ``scarred`` flag :func:`structure.rings` sets from the Phase 7 dieback, so
-    this can never disagree with the picture beside it.
-    """
+    """Name recorded years with wood loss, respecting the 1,024-character field limit."""
     scarred = [ring.year for ring in rings if ring.scarred]
-    return Field("Scar rings", " · ".join(str(year) for year in scarred) if scarred else "none")
+    dates = " · ".join(map(str, scarred))
+    if len(dates) > 1024:
+        # No range implying continuous loss across a gap in the observations.
+        dates = f"{len(scarred)} years · first {scarred[0]} · latest {scarred[-1]}"
+    return Field("Scar rings", dates or "none")
 
 
 def _fields(
@@ -606,7 +621,7 @@ def compose(
     and that exception is deliberate rather than overlooked. The cross-section is
     not the plant's face but a reading of its record, and the record is unreadable
     without it: the plant is forbidden from naming its own years out loud (see the
-    persona bible), so a grey band is legible as *a* bad year and never as *which*.
+    persona bible), so a silver band signals wood loss without giving its date.
     The moisture riding along at the end of that row is Phase 19's own decision,
     made for the same reason it is being kept — the retrospective outranks the
     weather for one day a year, and the moisture reading is what stops that from
@@ -652,8 +667,7 @@ INSTRUMENT_TITLE = "Readings"
 #: than about the plant — it exists to keep a reader from mistaking a block of
 #: gauges for something the plant said.
 INSTRUMENT_NOTE = (
-    "Everything this plant's current state actually consists of. "
-    "Instruments beside it, not its own words."
+    "Everything this plant's current state actually consists of. Instruments beside it, not its own words."
 )
 
 #: The events whose rows the readings panel is assembled from, in the order their
@@ -667,11 +681,11 @@ INSTRUMENT_NOTE = (
 #: be passes, and the order below is the reading order of the finished panel.
 _INSTRUMENT_EVENTS: tuple[LifeEvent, ...] = (
     LifeEvent.FLOURISHING,  # moisture, stage, age, crown
-    LifeEvent.DIEBACK,      # + wood lost
-    LifeEvent.BLOOM,        # + flowerings
-    LifeEvent.EPIPHYTE,     # + the passenger's age
-    LifeEvent.REBIRTH,      # + the line behind it
-    LifeEvent.RINGS,        # + the finished years, and which of them scarred
+    LifeEvent.DIEBACK,  # + wood lost
+    LifeEvent.BLOOM,  # + flowerings
+    LifeEvent.EPIPHYTE,  # + the passenger's age
+    LifeEvent.REBIRTH,  # + the line behind it
+    LifeEvent.RINGS,  # + the finished years, and which of them scarred
 )
 
 
@@ -807,6 +821,35 @@ _ALT_CONDITION: dict[voice.Mood, str] = {
 }
 
 
+def annual_alt(rings: tuple[structure.Ring, ...]) -> str:
+    """Describe a non-empty historical record, allowing gaps in the calendar."""
+    if not rings:
+        raise ValueError("A cross-section needs at least one recorded year")
+    count = len(rings)
+    scars = sum(ring.scarred for ring in rings)
+    opening = "A cross-section of the trunk with a bright centre and a gold rim."
+    if count == 1:
+        band = (
+            "One silver growth ring marks a recorded year of wood loss to drought."
+            if scars
+            else "One jade growth ring represents a recorded year."
+        )
+        return f"{opening} {band} A darker shade indicates higher average vitality."
+    bands = f"Its {count} growth rings represent recorded years, the oldest nearest the centre."
+    if not scars:
+        marks = "All the rings are jade."
+    elif scars == 1:
+        marks = "One silver ring marks wood lost to drought."
+    else:
+        marks = f"{scars} silver rings mark years of wood loss to drought."
+    if 0 < scars < count:
+        marks += " The other ring is jade." if count - scars == 1 else " The other rings are jade."
+    marks += " Higher average vitality gives a wider ring and a darker shade of its colour."
+    if count > 40:
+        marks += " Very narrow bands may blend together."
+    return f"{opening} {bands} {marks}"
+
+
 def alt_text(
     plant: structure.Structure,
     moisture_value: float,
@@ -831,17 +874,14 @@ def alt_text(
         At most :data:`ALT_TEXT_LIMIT` characters.
     """
     if rings:
-        scarred = sum(1 for ring in rings if ring.scarred)
-        count = "one growth ring" if len(rings) == 1 else f"{len(rings)} growth rings"
-        text = f"A cross-section of the plant's trunk showing {count}, one for each finished year"
-        if scarred:
-            text += ", " + ("one of them" if scarred == 1 else f"{scarred} of them") + " grey from drought"
-        return (text + ".")[:ALT_TEXT_LIMIT]
+        return annual_alt(rings)
 
     if structure.is_germ(plant):
         dry = moisture.stage(moisture_value) in (moisture.Stage.WITHERED, moisture.Stage.DRY)
-        light = "Its dry shell reveals fine golden threads." if dry else (
-            "Its translucent folds look fresh and green around a warm inner light."
+        light = (
+            "Its dry shell reveals fine golden threads."
+            if dry
+            else ("Its translucent folds look fresh and green around a warm inner light.")
         )
         return f"A closed jade seed floats in gold rings above dark water. {light}"[:ALT_TEXT_LIMIT]
 
@@ -857,8 +897,7 @@ def alt_text(
         "Fine gold rings frame it above dark water that reflects its shape.",
     ]
     if state.mood is not voice.Mood.DEAD:
-        dead = structure.NodeState.DEAD
-        if any(node.state is dead for node in plant.nodes):
+        if snapshot.has_scars(plant):
             sentences.append("Silvery dead wood marks the stems.")
         if not plant.active_tips:
             sentences.append("The living stem has no growing tips.")
@@ -869,9 +908,9 @@ def alt_text(
     if state.blooming:
         flowers = sum(leaves.flower(plant, moisture_value, i) for i in plant.active_tips)
         if flowers:
-            sentences.append(
-                "A flower glows at its centre." if flowers == 1 else "The flowers have glowing centres."
-            )
+            # A selected cup may lie behind a fan. Only the optional optical
+            # exposure establishes whether its light survives occlusion.
+            sentences.append("The plant bears one flower." if flowers == 1 else "The plant bears flowers.")
     if state.seeded:
         heads = sum(leaves.fruit(plant, i) for i in plant.active_tips)
         if heads:
@@ -884,7 +923,7 @@ def alt_text(
         # size only below the structural class in which a host can settle one.
         smaller = len(guest.nodes) < min(len(plant.nodes), structure.EPIPHYTE_MIN_NODES)
         subject = "A second, smaller plant" if smaller else "A second plant"
-        if structure.is_dead(guest):
+        if snapshot.is_dead(guest):
             sentences.append(f"{subject} on it is dead.")
         else:
             sentences.append(f"{subject} clings to it.")

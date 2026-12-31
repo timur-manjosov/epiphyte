@@ -2,10 +2,11 @@
 
 **A Discord bot that grows one living plant from your server's activity.**
 
-Human messages in visible channels water it. Observed quiet lets it wither. A long
-enough drought kills branches for good, and the scars stay. Epiphyte is not a
-utility bot; it is a small art project with an honest side effect — the plant
-shows, unflatteringly, how alive a server actually is.
+Human messages in visible channels water it. Observed quiet lets it wither.
+A long enough drought kills branches for good, and the scars stay.
+Years later, a new shoot can grow beside wood that turned silver during
+the plant's first dry spell. The portrait remembers only what the bot
+could observe.
 
 <p align="center">
   <img src="assets/reviews/aureole/life-1-2-aureole.png" alt="Light between the folds of a closed jade seed above dark water" width="31%">
@@ -13,7 +14,7 @@ shows, unflatteringly, how alive a server actually is.
   <img src="assets/reviews/aureole/life-1-7-aureole.png" alt="Four small flowers above an open crown reflected in the pool" width="31%">
 </p>
 
-All three pictures follow one simulated plant at steps 1, 2 and 402.
+These three Aureole 1.5 studies follow one simulated plant at steps 1, 2 and 402.
 **Firstlight** gives each seed a shape of its own. As water reaches it, light
 gathers behind the translucent folds. Even at full moisture it can stay closed.
 At the first extension, **Jadeweave** gives each stem and leaf its shape.
@@ -30,6 +31,10 @@ seconds, light can follow a [first shoot](assets/reviews/vesper/stem-resonance.g
 or [gather in open flowers](assets/reviews/vesper/cups-resonance.gif).
 The plant spends almost all its time still.
 [See both moments without motion](assets/reviews/vesper/treatments.jpg).
+
+**Lucent** brings the crown closer. At the turn of a recorded year,
+the plant can show you the grain of its wood. The silver in the cut
+belongs to the same losses you can see among its branches.
 
 The project's production deployment remains on hold through review
 of 1.7 Lucent. **Upgrading an existing database?** Follow the
@@ -138,8 +143,8 @@ Vitality and body are separate things, and that separation is the whole point.
 - **Leaves and posture follow the moment.** They flush on living tips when
   moisture is high, fall when it drops, and the plant droops when parched.
 - **Growth and death do not.** Each observed hour lets the bot advance the
-  plant one step, gated by moisture — so a full tree is the reward of *weeks* of
-  sustained activity, never one busy evening. What grows, stays.
+  plant one step. Moisture governs growth. A full crown takes weeks to
+  form. What grows, stays.
 - **A prolonged drought kills wood.** Branches die back from the tips inward and
   are never removed or revived. The recovery is real; so is the scar.
 
@@ -147,21 +152,21 @@ Vitality and body are separate things, and that separation is the whole point.
 A living stem can lose every growing tip. It stays bare even in wet conditions.
 
 Kept genuinely healthy for weeks, the plant banks that health and eventually
-comes into **bloom**, in a colour its own genome chose. Flowering then spends
-the very reserve that bought it, so the bloom fades on its own and the next one
-must be earned again — a season, not a switch. A bloom held long enough **sets
+comes into **bloom**, in a colour its own genome chose. Flowering spends
+that reserve. The bloom fades as the reserve runs down. It takes time
+to build up again. A bloom held long enough **sets
 seed**, and those pale heads stay on the body long after the colour is gone.
 
 [Compare flowering plants and seed heads as moisture changes](assets/reviews/aureole/matrix-2.jpg).
 
 The rarest state is the one the project is named after. A tree grown very old
 and very large, that has flowered several times over, can take on **an epiphyte
-of its own**: a second, far smaller plant that settles on one of its old limbs
-and grows there, with its own seed and a dwarfed genome. It cannot be hurried.
+of its own**. The second plant settles on an old limb and grows there
+from its own seed. Its smaller parts can form a crown of their own.
 
 [See the little blue-green plant and where it attaches](assets/reviews/aureole/large-details.jpg).
 
-And when neglect is total, the inner wood dies too. The plant dies, lingers a
+If drought reaches the inner wood, the plant can die. It lingers a
 while as a bare, pale skeleton, then a new seed takes its place — a mutation
 of the one before, recognisably related and unmistakably its own individual. A
 plant that lived long enough to set seed hands on a richer line.
@@ -205,16 +210,17 @@ Nobody debugging a channel binding should have to decode poetry.
 ## The message in the channel is the plant, and nothing else
 
 The living message carries a **full-size picture, the plant's own words, and a
-colour read off its condition.** No moisture percentage, no stage, no age, no
-node count. That message is the one surface nobody opted into — it sits in a
-channel people are using for something else and updates as needed — and a
-number beside a picture is the one thing guaranteed to be read instead of it.
+colour read off its condition.** The footer gives the plant's sigil,
+generation and age or lifespan. A seed head or a settled guest can
+leave a mark there too. On an ordinary day, the moisture percentage,
+stage and counts of growing tips and lost wood stay in the private
+readings. The annual section has one short row of its own. It gives
+the number of rings, years with wood loss and the current moisture.
 
 The colour is still a readout, and still its own per event: leaf green when
 steady, sky blue when flourishing, gold at first thirst, brown in drought, red
 while a drought is actively costing wood, grey at death — and the plant's *own*
-flower colour while it is in bloom. Beneath it, one quiet constant: a
-seed-derived sigil, generation, and age in days.
+flower colour while it is in bloom.
 
 Like everything else here, it is derived, not chosen. There is no theme to pick.
 
@@ -224,8 +230,8 @@ Every instrument that used to sit beside the picture still exists — all of it
 moved behind a button on `/plant`, which is private to whoever ran it. Press
 **Readings** and the same message turns over: the plant steps back to a
 thumbnail, and every measurement the plant currently has appears at once —
-moisture, stage, age, growing tips, wood lost, and, where the plant has actually
-earned them, its flowerings, its passenger, the line behind it, and its finished
+moisture, stage, age, growing tips, wood lost, and, where recorded,
+its flowerings, its passenger, the line behind it, and its finished
 years. Press **The plant** and it turns back.
 
 Both faces are built from a single reading of the state, so the numbers always
@@ -238,7 +244,8 @@ and the channel message never has a button at all.
 
 Four details in the portrait have no effect on growth.
 
-**A brief opening.** When motion is enabled, a generation has at most two
+**A brief opening.** Public motion is off by default. If the maintainer
+enables it after a separate review, a generation has at most two
 opportunities to change the light in its existing message. One comes at
 the first shoot. The other comes when flowering is first recorded, and
 only if there is light from a flower to show. A missed moment stays missed.
@@ -255,29 +262,29 @@ The next ordinary view picks it up. If the bot is offline from March
 to July, it can return to a new light without adding those months to
 the plant's age. [See the same branches under all four skies](assets/reviews/aureole/phases.jpg).
 
-**Once a year, the rings.** For the first 24 recorded steps of a new UTC year, the plant
-stops showing itself and shows a cross-section of its own trunk: one ring per
-finished year, read from the centre outward. A year lived well is a wide dark
-band; a quiet stretch is thin and pale; a year a drought cost it wood is a grey
-scar ring — the same drought that left the pale branches on the ordinary
-picture, seen from the other angle. The year in progress is never drawn, because
-a ring is finished wood. This is not a seventh dimension; it is the same history
-the plant already lived, read backward for a time. A new generation starts its
-rings over, since no trunk can contain a year in which it did not exist.
+**Once a year, the rings.** During the first 24 recorded steps of a new
+UTC year, you may see a section through the trunk. Read it from the centre
+out. Each band belongs to an earlier year with at least 720 observed
+hours. If there are none, the ordinary portrait stays in place. A wetter
+year gets a larger share of the wood. Its colour runs deeper too, so a
+series of dry years stays pale even when it fills the whole cut. Silver
+marks a year that cost the plant wood. The little spot at the centre and
+the gold at the edge do not count as years. Many thin bands can merge
+to the eye. The written count still includes them all. A successor starts
+its own record.
 
-**A little wind.** While somebody in the server is typing, the crown leans a few
-pixels — a minute and a half after the last keystroke it stands still again. It
-is the smallest thing in the project and deliberately the least significant: it
-measures nothing, stores nothing, and is gone from memory on restart. Two people
-typing stir exactly as much air as one. Nothing is redrawn for it either — it
-only appears in a picture that was already being drawn, so it is something you
-catch rather than something you are shown. It is weather over the plant, not
-part of it.
+**A little wind.** For a minute and a half after the last eligible typing
+signal from Discord, the crown can lean a few pixels. The bot remembers
+only the time of that signal in the server. A disconnect or restart
+clears it. Two people typing stir exactly as much air as one. The wind
+triggers no redraw of its own. You can catch it in a portrait that was
+due anyway.
 
 ## Quickstart
 
-You need Python 3.11+, a Discord bot token and a private key file. From an empty server this takes
-well under ten minutes.
+Use CPython 3.11, the pinned dependencies, a Discord bot token and a
+private key file. For a service installation follow the
+[operator guide](DEPLOY.md), including the release holds.
 
 ### 1. Create the bot and get a token
 
@@ -302,29 +309,62 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot%20ap
 
 ### 3. Install and run
 
-These steps assume a fresh directory. For an existing file, stop its writer
-and complete [Firstlight and Clearwater commissioning](DEPLOY.md#firstlight-upgrade) first.
+These Bash steps assume an authorized, genuinely new local installation.
+For an existing installation, including a missing database or mount,
+stop its writer and follow [the inventory and commissioning steps](DEPLOY.md)
+first. Do not initialize a replacement.
 
 ```bash
 git clone https://github.com/timur-manjosov/epiphyte.git
 cd epiphyte
 
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.lock
-
-# Fresh installation only. Preserve and back up this private file separately.
+set +x
+set -e
 umask 077
-mkdir -p secrets
-python -c 'from pathlib import Path; import secrets; Path("secrets/epiphyte.key").open("xb").write(secrets.token_bytes(32))'
-export EPIPHYTE_KEY_FILE="$PWD/secrets/epiphyte.key"
-export EPIPHYTE_TOKEN="your-bot-token"
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.lock
 
-python bot.py
+# One time only. Existing directories or files are a reason to stop.
+mkdir -m 700 "$HOME/.epiphyte-local" data
+export EPIPHYTE_KEY_FILE="$HOME/.epiphyte-local/epiphyte.key"
+python - <<'PY'
+import os, secrets
+from contextlib import closing
+from pathlib import Path
+import identity, storage
+with Path(os.environ["EPIPHYTE_KEY_FILE"]).open("xb") as file:
+    file.write(secrets.token_bytes(32))
+path = Path("data/epiphyte.db")
+path.touch(mode=0o600, exist_ok=False)
+with closing(storage.Storage(str(path))) as store:
+    if store.start(identity.read_key()) != ({}, {}):
+        raise SystemExit("Unexpected population")
+PY
+python clearwater.py data/epiphyte.db --verify --expect-plants 0
 ```
 
-On first run the bot creates a SQLite file (`epiphyte.db`) in the working
-directory, so each server's plant survives restarts.
+Back up the matching key separately in encrypted storage. Require the
+empty, verified installation before the first authorized login. For
+normal starts from the project directory with the same virtual environment
+active, use the following block only.
+
+```bash
+set +x
+export EPIPHYTE_KEY_FILE="$HOME/.epiphyte-local/epiphyte.key"
+export EPIPHYTE_REQUIRE_EXISTING=1
+unset EPIPHYTE_VESPER_GIF
+(
+    cd data || exit 1
+    read -rs -p 'Bot token: ' EPIPHYTE_TOKEN || exit 1
+    printf '\n'
+    export EPIPHYTE_TOKEN
+    exec python ../bot.py
+)
+```
+
+The bot opens `epiphyte.db` in its working directory. Preserve that
+directory, including SQLite sidecars, and use [online backups](DEPLOY.md#backups).
 
 ### 4. Use it
 
@@ -346,6 +386,9 @@ Keep the key and token outside version control. The key must be 32 random binary
 |---|---|---|
 | `EPIPHYTE_TOKEN` | yes | The Discord bot token. |
 | `EPIPHYTE_KEY_FILE` | file required | Path to the private key. Defaults to `/run/secrets/epiphyte_key` in Compose. |
+| `EPIPHYTE_KEY_SOURCE` | Compose host | Absolute path of the original key on the host. The compatibility default is `./secrets/epiphyte.key`, excluded from builds. |
+| `EPIPHYTE_REQUIRE_EXISTING` | installed writer | `1` requires an existing authenticated Clearwater database. The image and Compose set this. Unset or `0` permits a new local database. |
+| `EPIPHYTE_HEALTH_LOG` | no | `1` enables [local five-minute service maxima](DEPLOY.md#operator-watch). Off by default. |
 | `EPIPHYTE_GUILD_ID` | no | Clear old guild-only command copies on this server. Registration is global. |
 | `EPIPHYTE_VESPER_GIF` | no | Motion is off by default. Only `1` at startup enables attempts after client approval. This applies to the whole process. |
 
@@ -387,6 +430,12 @@ seed and the SQLite contracts in `storage.py` and `history.py`.
 [how to reproduce it](docs/AUREOLE.md#reproduction).
 The suite covers real temporary databases, decoded
 pixels, offline Discord interactions and process restarts.
+
+For a quick offline comparison, see the [botanical laboratory](docs/LAB.md).
+With the locked environment active and no application settings, run
+`python -I -B scripts/lucent_lab.py smoke ../quick` from a Git checkout.
+Use a new output directory. Longer profiles cover genetics, complete
+synthetic lives, pressure and migration separately.
 
 ```bash
 pip install -r requirements-dev.txt

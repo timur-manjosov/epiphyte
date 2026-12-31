@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import io
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from PIL import GifImagePlugin, Image, ImageChops
 
@@ -64,13 +64,18 @@ def _moving(exposure: motion.Exposure) -> Image.Image:
     return ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
 
 
-def _indexed(exposure: motion.Exposure) -> Iterator[Image.Image]:
+def _indexed(
+    exposure: motion.Exposure, check: Callable[[], None] = vesper.no_deadline
+) -> Iterator[Image.Image]:
     steps = len(DURATIONS) - 1
     samples = {i: exposure.frame(i / steps) for i in _SAMPLES}
+    check()
     palette = _palette(samples)
+    check()
     # Error diffusion on the resting portrait once. Repeating it would
     # propagate changes downstream into entirely stationary water and sky.
     sky = samples[0].quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+    check()
     moving = _moving(exposure)
     box = moving.getbbox()
     if box is None:
@@ -89,6 +94,7 @@ def _indexed(exposure: motion.Exposure) -> Iterator[Image.Image]:
         exposure.edge.crop(box),
     )
     for i in range(steps + 1):
+        check()
         rgb = samples.pop(i).crop(box) if i in samples else region.frame(i / steps)
         view = ImageChops.add(rgb, threshold, offset=-128)
         indexed = view.quantize(palette=palette, dither=Image.Dither.NONE)
@@ -139,12 +145,16 @@ def _changes(indexed: Iterator[Image.Image]) -> tuple[list[Image.Image], list[in
     return frames, times
 
 
-def encode(exposure: motion.Exposure) -> bytes | None:
+def encode(exposure: motion.Exposure, check: Callable[[], None] = vesper.no_deadline) -> bytes | None:
     """Quantize one sequence. Pillow retains a second bounded list during save."""
-    frames, times = _changes(_indexed(exposure))
+    check()
+    frames, times = _changes(_indexed(exposure, check))
     if len(frames) < 12:
         return None
+    # A native encoder call cannot be preempted safely. Check both edges.
+    check()
     data = _write(frames, times)
+    check()
     if len(data) > MAX_BYTES:
         return None
     with Image.open(io.BytesIO(data), formats=["GIF"]) as gif:
@@ -155,8 +165,14 @@ def encode(exposure: motion.Exposure) -> bytes | None:
 
 
 def animate(
-    plant: Structure, moisture: float, voice: float, wind: bool, phase: int, kind: str
+    plant: Structure,
+    moisture: float,
+    voice: float,
+    wind: bool,
+    phase: int,
+    kind: str,
+    check: Callable[[], None] = vesper.no_deadline,
 ) -> bytes | None:
     """Prepare and encode one eligible portrait. No retries or alternate formats."""
-    exposure = motion.prepare(plant, moisture, voice, wind, phase, kind)
-    return encode(exposure) if exposure else None
+    exposure = motion.prepare(plant, moisture, voice, wind, phase, kind, check)
+    return encode(exposure, check) if exposure else None

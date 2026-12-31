@@ -9,7 +9,9 @@ from dataclasses import astuple, fields
 from pathlib import Path
 
 import aureole_diagnostics as audit
+import lumenflow_diagnostics as legacy
 from aureole_book import GAP, HEAD, PAD, Book, sheet
+from aureole_witness import deposits
 from jadeweave_review import GOLD, IVORY, JADE, MOISTURE, MUTED, Case, Frame, label, resize
 from jadeweave_study import SEEDS, start
 from PIL import Image
@@ -22,6 +24,7 @@ from jadeweave import SIZE
 _PARENTS = (44, 1, 0, 36, 39, 35, 2, 38, 12)
 _TRAITS = tuple(field.name for field in fields(halo.Signature))
 _GENES = tuple(field.name for field in fields(s.Genome))
+# Fixed 1.5 comparison jig for the foil alone. No body or water is painted.
 _STANDARD = scene.Frame(17, 2, (240, 240), 176, 240, 508)
 
 
@@ -164,8 +167,9 @@ def _match(book: Book, germ: bool) -> None:
     old, new = book.frames[-2:]
     for field in ("body_digest", "moisture", "voice", "spread", "wind"):
         assert old[field] == new[field], field
+    assert old["patches"] == new["patches"]
     for field in ("patches", "tiles_sha256", "visible_sha256"):
-        assert old[field] == new[field] and bool(new[field]) != germ, (old["file"], field)
+        assert bool(old[field]) == bool(new[field]) != germ, (old["file"], field)
     for field in ("png_sha256", "rgb_sha256", "fingerprint", "renderer"):
         assert (old[field] == new[field]) == germ, (old["file"], field)
 
@@ -180,8 +184,27 @@ def pair(
         neutral = None
     else:
         right, trace = book.observe(key + "-aureole", case, voice=voice, keep=keep)
-        neutral, errors = trace.neutral(left.image)
-        book.neutral.append(dict(file=book.frames[-1]["file"], reference=book.frames[-2]["file"], **errors))
+        # With different membranes the two editions no longer share tiles.
+        # Check each ordered sequence against its own unseparated rendering.
+        plant = case.life.plant
+        with deposits() as earlier:
+            original = legacy.replay(plant, case.amount, voice)
+        with Image.open(original) as old:
+            assert old.convert("RGB") == left.image.convert("RGB")
+        with deposits() as current:
+            direct = audit.unseparated(plant, case.amount, voice, False)
+        for info, row in zip((earlier, current), book.frames[-2:], strict=True):
+            for name in ("patches", "tiles_sha256", "visible_sha256"):
+                assert info[name] == row[name], (row["file"], name)
+        neutral, errors = trace.neutral(direct)
+        book.neutral.append(
+            dict(
+                file=book.frames[-1]["file"],
+                reference=book.frames[-2]["file"],
+                unseparated_sha256=audit.digest(direct),
+                **errors,
+            )
+        )
     _match(book, s.is_germ(case.life.plant))
     return left, right, neutral
 
@@ -215,7 +238,7 @@ def growth(book: Book) -> None:
             n = len(plant.nodes)
             note = f"Step {t:,}    /    {n:,} {'node' if n == 1 else 'nodes'}"
             frames.append(Frame(old.image, "1.4    " + name, note))
-            frames.append(Frame(new.image, "1.5    " + name, note))
+            frames.append(Frame(new.image, "1.7    " + name, note))
             if j in (1, 2):
                 copies = [new] + [book.frame(f"{key}-q{q}", case, phase=q) for q in range(1, 4)]
                 for field in ("png_sha256", "fingerprint"):

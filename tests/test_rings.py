@@ -74,8 +74,14 @@ def test_no_ring_function_can_reach_growth():
     it is a record of. The same proof-by-signature the voice-activity phase used,
     which is what makes this a picture rather than a signal."""
     assert set(inspect.signature(grow).parameters) == {
-        "structure", "genome", "moisture", "steps",
-        "breadth", "rhythm", "reaction_warmth", "thread_depth",
+        "structure",
+        "genome",
+        "moisture",
+        "steps",
+        "breadth",
+        "rhythm",
+        "reaction_warmth",
+        "thread_depth",
     }
     assert set(inspect.signature(rings).parameters) == {"records", "current_year"}
     assert set(inspect.signature(ring_layout).parameters) == {"rings"}
@@ -160,9 +166,7 @@ def test_the_wood_a_scar_ring_counts_is_the_dieback_phase_7_performs():
     parched = grow(healthy, genome, 0.0, 40)
     lost = dead_node_count(parched) - dead_node_count(healthy)
     assert lost > 0
-    assert lost == sum(
-        1 for node in parched.nodes if node.state is structure.NodeState.DEAD
-    )
+    assert lost == sum(1 for node in parched.nodes if node.state is structure.NodeState.DEAD)
     (ring,) = rings([_year(2026, 0.0, wood_lost=lost)], 2027)
     assert ring.scarred
 
@@ -472,24 +476,24 @@ def test_an_intense_year_renders_darker_than_a_quiet_one():
     """Dense, dark late wood for a year of sustained health; pale, open wood for
     a quiet stretch. Sampled inside each of two equal bands, so the reading is
     the colour rather than the width."""
-    quiet_first = render.render_rings(
-        rings([_year(2026, 0.05), _year(2027, 0.95)], 2028), seed=11
-    )
+    quiet_first = render.render_rings(rings([_year(2026, 0.05), _year(2027, 0.95)], 2028), seed=11)
     image = Image.open(quiet_first).convert("RGB")
     quiet = _band_color(image, 0.15)
     lush = _band_color(image, 0.85)
     assert _luminance(lush) < _luminance(quiet), f"{lush} should be darker than {quiet}"
 
 
-def test_a_drought_year_is_drawn_in_the_same_grey_as_the_branches_it_killed():
+def test_archived_drought_year_is_drawn_in_the_same_grey_as_the_branches_it_killed():
     """One event, one colour: a scar ring is ``render.DEAD_WOOD``, exactly what
     the dead branches of that same drought are drawn in on the ordinary
     picture."""
-    image = Image.open(
-        render.render_rings(rings([_year(2026, 0.02, wood_lost=40)], 2027), seed=3)
-    ).convert("RGB")
+    record = rings([_year(2026, 0.02, wood_lost=40)], 2027)
+    image = Image.open(render.render_rings_legacy(record, seed=3)).convert("RGB")
     assert render.RING_SCAR is render.DEAD_WOOD
     assert _band_color(image, 0.5) == render.DEAD_WOOD
+    with Image.open(render.render_rings(record, seed=3)) as current:
+        red, green, blue = _band_color(current, 0.5)
+        assert red < green < blue
 
 
 def test_every_year_on_record_actually_appears_in_the_wood():

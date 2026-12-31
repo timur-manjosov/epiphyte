@@ -93,7 +93,10 @@ def test_worst_case_shutdown_ends_within_budget_with_the_database_closed_first(
     db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _CHILD.format(root=str(ROOT), db=db, render_in_flight=render_in_flight)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     for line in child.stdout:
@@ -185,7 +188,10 @@ def test_an_external_reader_cannot_hold_the_shutdown_past_its_budget(tmp_path, h
     db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _READER_CHILD.format(root=str(ROOT), db=db, hold_seconds=hold_seconds)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     for line in child.stdout:
@@ -257,7 +263,10 @@ def test_a_second_sigint_while_waiting_for_a_worker_cannot_hold_the_exit(tmp_pat
     db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _RENDER_CHILD.format(root=str(ROOT), db=db)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     for line in child.stdout:

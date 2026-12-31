@@ -275,6 +275,9 @@ def profile(
     def draw() -> bytes:
         return render.render(case.p, case.water, g, voice, False).getvalue()
 
+    # Each child uses its own renderer. Lucent projects the membranes
+    # directly, earlier checkouts use the two intrinsic panels.
+    membranes = getattr(jadeweave, "lamina", foliage)
     boundaries: list[tuple[Any, str, str]] = [
         (light, "field", "optical_graph"),
         (anatomy, "analyse", "anatomy"),
@@ -286,9 +289,9 @@ def profile(
         (wood, "paint_arm", "wood_and_silver"),
         (wood, "paint_base", "wood_and_silver"),
         (wood, "_vessel", "vessels"),
-        (foliage, "paint_leaf", "membrane"),
-        (foliage, "_threads", "shared_veins"),
-        (foliage, "_transmit", "vein_sources"),
+        (membranes, "paint_leaf", "membrane"),
+        (membranes, "_threads", "shared_veins"),
+        (membranes, "_transmit", "vein_sources"),
         (Image.Image, "transform", "leaf_mesh_and_affine"),
         (roots, "fibres", "root_geometry"),
         (roots, "paint", "root_surface_and_source"),
@@ -303,21 +306,45 @@ def profile(
         (flow, "fingerprint", "identity"),
         *extra,
     ]
+    if hasattr(jadeweave, "lamina"):
+        from aureole import portrait as room_portrait
+
+        boundaries.append((room_portrait, "encode", "png"))
+    if hasattr(leaves, "posture"):
+        boundaries.append((leaves, "posture", "fan_posture"))
     total: defaultdict[str, float] = defaultdict(float)
     stack = ["setup"]
     calls: Counter[str] = Counter()
-    visible = 0
+    visible = surface = 0
+    strip: tuple[int, tuple[int, int]] | None = None
+    first = False
 
     def timed(fn: Callable[..., Any], name: str) -> Callable[..., Any]:
         def measured(*args: Any, **kwargs: Any) -> Any:
-            nonlocal visible
-            # The optional finer measurement subtracts only a paste onto
-            # this canvas's visible source. Do not retain the canvas.
-            if name == "visible_paste" and (stack[-1] != "occlusion" or id(args[0]) != visible):
-                return fn(*args, **kwargs)
+            nonlocal visible, surface, strip, first
+            # One deposit may split into several disjoint mask pairs.
+            # Count both sides but subtract only the visible source's
+            # paste. Do not retain either image.
+            if name == "visible_paste":
+                if stack[-1] != "occlusion" or id(args[0]) not in (surface, visible):
+                    return fn(*args, **kwargs)
+                mask, origin = args[3], args[2][:2]
+                if id(args[0]) == surface:
+                    assert strip is None
+                    strip = id(mask), origin
+                    calls["surface_paste"] += 1
+                    calls["blended_pixels"] += mask.width * mask.height
+                    return fn(*args, **kwargs)
+                assert strip == (id(mask), origin)
+                strip = None
+                if first:
+                    calls["visibility_deposits"] += 1
+                    first = False
             calls[name] += 1
             if name == "occlusion":
                 visible = id(args[0].visible)
+                surface = id(args[0].surface)
+                first = True
                 patch = args[1]
                 calls["tile_pixels"] += patch.width * patch.height
             if name == "leaf_mesh_and_affine":
@@ -333,6 +360,8 @@ def profile(
                 dt = Clock() - start
                 total[stack.pop()] += dt
                 total[stack[-1]] -= dt
+                if name == "occlusion":
+                    assert strip is None
 
         return measured
 

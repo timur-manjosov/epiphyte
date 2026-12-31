@@ -101,7 +101,6 @@ so that guilds it had already marked "done" still get swept by this one. See
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -109,6 +108,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import backup
+import body_json
 import history
 import ledger
 import moisture as hydration
@@ -226,12 +226,14 @@ def decode_structure(text: str) -> structure.Structure:
     return body
 
 
-def check_activation(path: str, key: bytes) -> None:
-    """Refuse an old live file before normal schema setup can change it."""
+def check_activation(path: str, key: bytes, *, require_existing: bool = False) -> None:
+    """Refuse an old live file, or a missing installation on an automatic restart."""
     if not Path(path).is_file():
+        if require_existing:
+            raise history.HistoryError("Expected the existing Clearwater database")
         return
     with closing(sqlite3.connect(backup.read_only_uri(path), uri=True)) as db:
-        if ledger.exists(db):
+        if require_existing or ledger.exists(db):
             ledger.authenticate(db, key)
         elif db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
             raise history.HistoryError("Offline baseline and Clearwater migration required")
@@ -240,19 +242,37 @@ def check_activation(path: str, key: bytes) -> None:
 class Storage:
     """Thin wrapper around a SQLite connection holding the guild states."""
 
-    def __init__(self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False) -> None:
-        # bot.py dispatches every write through asyncio.to_thread, off the event
-        # loop's own thread, serialized by its own lock — check_same_thread=False
-        # lets that worker thread touch the connection at all.
+    def __init__(
+        self, path: str = DEFAULT_DB_PATH, *, readonly: bool = False, existing_key: bytes | None = None
+    ) -> None:
+        # The bot serializes each connection with its own lock, dispatching
+        # writes off the event loop to a worker that may vary between calls.
         self._blocked: set[int] = set()
-        self._verified: dict[int, tuple[structure.Structure, bytes]] = {}
+        self._verified: dict[int, body_json.Record] = {}
         self.key: bytes | None = None
-        self._connection = sqlite3.connect(
-            backup.read_only_uri(path) if readonly else path, uri=readonly, check_same_thread=False
-        )
-        self._connection.row_factory = sqlite3.Row
+        # A previous read-only check cannot protect a later open on a
+        # displaced mount. Open without CREATE and authenticate on this
+        # handle before enabling WAL or preparing any schema.
+        target = path
         if readonly:
-            return
+            target = backup.read_only_uri(path)
+        elif existing_key is not None:
+            target = Path(path).resolve().as_uri() + "?mode=rw"
+        self._connection = sqlite3.connect(
+            target, uri=readonly or existing_key is not None, check_same_thread=False
+        )
+        try:
+            self._connection.row_factory = sqlite3.Row
+            if existing_key is not None:
+                ledger.authenticate(self._connection, existing_key)
+            if not readonly:
+                self._prepare()
+        except BaseException:
+            # The caller does not have a Storage to close yet.
+            self._connection.close()
+            raise
+
+    def _prepare(self) -> None:
         # WAL: readers and a writer no longer block each other, and an ordinary
         # commit appends to the log instead of always syncing the whole file —
         # the standard choice for a long-running process with frequent writes.
@@ -385,11 +405,15 @@ class Storage:
         self._connection.create_function("cw_writer", 1, lambda guild: int(guild not in self._blocked))
 
     def fork(self, path: str) -> Storage:
-        # A commissioned connection shares the startup verdict, never a SQLite handle.
-        child = Storage(path)
-        if self.key:
-            child._authorize(self.key, self._blocked)
-            child._verified = self._verified
+        """Share the startup verdict with a new, independently owned connection."""
+        child = Storage(path, existing_key=self.key)
+        try:
+            if self.key:
+                child._authorize(self.key, self._blocked)
+                child._verified = self._verified
+        except BaseException:
+            child.close()
+            raise
         return child
 
     def commission(self, key: bytes, *, fresh_only: bool = False) -> None:
@@ -463,7 +487,7 @@ class Storage:
         if active and not history.check_origin(db, guild, body):
             raise history.HistoryError("Missing origin")
         if active:
-            self._verified[guild] = body, hashlib.sha256(row["structure"].encode()).digest()
+            self._verified[guild] = body_json.Record.loaded(body, row["structure"])
         return state
 
     def load_all_states(self) -> tuple[dict[int, GuildState], dict[int, str]]:
@@ -512,11 +536,12 @@ class Storage:
             if row[0] not in self._blocked
         ]
 
-    def expire(self, guild: int, now: float) -> None:
+    def expire(self, guild: int, now: float) -> list[tuple[str, bytes]]:
+        """Return the removed window keys only after successful UTC maintenance."""
         self._guard(guild)
         with self._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            ledger.prune(db, guild, now)
+            return ledger.prune(db, guild, now)
 
     def contribute(
         self,
@@ -696,8 +721,10 @@ class Storage:
             "SELECT structure,last_update,dead_ticks,moisture FROM plant_state WHERE guild_id=?",
             (state.guild_id,),
         ).fetchone()
-        if row is not None and decode_structure(row[0]) != body:
-            raise history.HistoryError("A changed body requires a tick or succession")
+        if row is not None:
+            verified = self._verified.get(state.guild_id)
+            if (not verified or verified.read(body, row[0]) is None) and decode_structure(row[0]) != body:
+                raise history.HistoryError("A changed body requires a tick or succession")
         with db:
             db.execute("BEGIN IMMEDIATE")
             if row is not None:
@@ -756,10 +783,8 @@ class Storage:
         if row is None:
             raise history.HistoryError("Missing plant")
         verified = self._verified.get(guild)
-        if verified and verified[0] is previous and hashlib.sha256(row[0].encode()).digest() == verified[1]:
-            prior = verified[0]
-        else:
-            prior = decode_structure(row[0])
+        source = verified.read(previous, row[0]) if verified else None
+        prior = source.record.body if source else decode_structure(row[0])
         if after == prior:
             return None
         if (
@@ -773,7 +798,7 @@ class Storage:
             raise history.HistoryError("Stale or nonconsecutive tick")
         structure.validate_step(prior, after)
         previous = prior
-        encoded = json.dumps(structure.serialize(after), allow_nan=False)
+        encoded, proposed = body_json.encode(after, source)
         events = history.transitions(previous, after, wood_lost)
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -792,7 +817,8 @@ class Storage:
                 history.record(db, guild, after, at, kind, wood_lost if kind == "tissue_loss" else None)
 
         if self.key:
-            self._verified[guild] = after, hashlib.sha256(encoded.encode()).digest()
+            # Never publish an offset into a rolled-back document.
+            self._verified[guild] = proposed
         for kind in events:
             if kind in ("first_growth", "flowering"):
                 # Optional evidence, after COMMIT. Failure must not prevent
@@ -902,8 +928,10 @@ class Storage:
         if self.key:
             raise history.HistoryError("Use an atomic input or tick")
         validate_state(state)
-        if self._connection.execute("SELECT 1 FROM plant_state WHERE guild_id=? AND last_update>?",
-                                    (state.guild_id,state.last_update)).fetchone():
+        if self._connection.execute(
+            "SELECT 1 FROM plant_state WHERE guild_id=? AND last_update>?",
+            (state.guild_id, state.last_update),
+        ).fetchone():
             raise history.HistoryError("Stale watering")
         self._connection.execute(
             "UPDATE plant_state SET moisture = :moisture, last_update = :last_update "
@@ -1026,9 +1054,7 @@ class Storage:
         successor's germination (unlike the tables :meth:`rebirth` wipes) — see the
         module docstring.
         """
-        rows = self._connection.execute(
-            "SELECT guild_id, day_bucket, count FROM daily_activity"
-        ).fetchall()
+        rows = self._connection.execute("SELECT guild_id, day_bucket, count FROM daily_activity").fetchall()
         result: dict[int, dict[int, int]] = {}
         for row in rows:
             if row["guild_id"] in self._blocked:
@@ -1078,8 +1104,7 @@ class Storage:
         into what :func:`structure.thread_qualifies` needs.
         """
         rows = self._connection.execute(
-            "SELECT guild_id, thread_id, author_id, message_count, first_seen, last_seen "
-            "FROM thread_activity"
+            "SELECT guild_id, thread_id, author_id, message_count, first_seen, last_seen FROM thread_activity"
         ).fetchall()
         result: dict[int, dict[int, dict[Person, tuple[int, float, float]]]] = {}
         for row in rows:
@@ -1141,9 +1166,7 @@ class Storage:
             )
         return result
 
-    def record_year_tick(
-        self, guild_id: int, year: int, moisture: float, wood_lost: int
-    ) -> None:
+    def record_year_tick(self, guild_id: int, year: int, moisture: float, wood_lost: int) -> None:
         """Fold one metabolic tick into its calendar year's running record.
 
         Written as an accumulating upsert rather than a read-modify-write, so

@@ -132,6 +132,7 @@ def _make_interaction(
     interaction.response.is_done = MagicMock(return_value=False)
     interaction.followup.send = AsyncMock(return_value=MagicMock())
     interaction.original_response = AsyncMock(return_value=MagicMock())
+    interaction.edit_original_response = AsyncMock()
     interaction.extras = {}
     return interaction
 
@@ -294,9 +295,7 @@ def test_plant_command_shows_unreachable_note_when_channel_is_gone(monkeypatch) 
     """/plant shows the "channel is gone" wording when it no longer resolves at all."""
     client = bot.EpiphyteClient()
     guild_id = 1
-    client._states[guild_id] = _make_state(
-        guild_id=guild_id, message_id=500, channel_unreachable_since=999.0
-    )
+    client._states[guild_id] = _make_state(guild_id=guild_id, message_id=500, channel_unreachable_since=999.0)
     client._text_channel = AsyncMock(return_value=None)
     monkeypatch.setattr(bot, "client", client)
     monkeypatch.setattr(render, "render", lambda *args, **kwargs: io.BytesIO(b"fake-png"))
@@ -314,9 +313,7 @@ def test_plant_command_shows_permission_note_when_channel_resolves(monkeypatch) 
     """/plant shows the permission wording when the channel resolves but can't be posted to."""
     client = bot.EpiphyteClient()
     guild_id = 1
-    client._states[guild_id] = _make_state(
-        guild_id=guild_id, message_id=500, channel_unreachable_since=999.0
-    )
+    client._states[guild_id] = _make_state(guild_id=guild_id, message_id=500, channel_unreachable_since=999.0)
     client._text_channel = AsyncMock(return_value=_make_channel(channel_id=100))
     monkeypatch.setattr(bot, "client", client)
     monkeypatch.setattr(render, "render", lambda *args, **kwargs: io.BytesIO(b"fake-png"))
@@ -334,9 +331,7 @@ def test_plant_command_omits_note_when_channel_reachable(monkeypatch) -> None:
     """/plant sends no extra content when the bound channel is fine."""
     client = bot.EpiphyteClient()
     guild_id = 1
-    client._states[guild_id] = _make_state(
-        guild_id=guild_id, message_id=500, channel_unreachable_since=None
-    )
+    client._states[guild_id] = _make_state(guild_id=guild_id, message_id=500, channel_unreachable_since=None)
     monkeypatch.setattr(bot, "client", client)
     monkeypatch.setattr(render, "render", lambda *args, **kwargs: io.BytesIO(b"fake-png"))
 
@@ -390,7 +385,9 @@ def test_confirm_button_germinates_exactly_once() -> None:
         assert call_args[1] == 321
         fake_client.refresh_channel_message.assert_awaited_once_with(99)
         fake_client.state.assert_called_once_with(99)
-        content = interaction.response.edit_message.await_args.kwargs["content"]
+        interaction.response.defer.assert_awaited_once_with()
+        interaction.edit_original_response.assert_awaited_once()
+        content = interaction.edit_original_response.await_args.kwargs["content"]
         greeting, operational = content.split("\n\n", 1)
         assert greeting == voice.germination_greeting(planted.structure.seed)
         assert operational.startswith("It lives in ")
@@ -489,11 +486,15 @@ def test_second_confirmation_dialog_does_not_reset_the_plant(monkeypatch) -> Non
     assert state_after_second.channel_id == channel_a.id
 
     # The first dialog reports the normal success message.
-    first_kwargs = interaction_a.response.edit_message.await_args.kwargs
+    interaction_a.response.defer.assert_awaited_once_with()
+    interaction_a.edit_original_response.assert_awaited_once()
+    first_kwargs = interaction_a.edit_original_response.await_args.kwargs
     assert channel_a.mention in first_kwargs["content"]
 
     # The second dialog is told plainly that it no longer applies.
-    second_kwargs = interaction_b.response.edit_message.await_args.kwargs
+    interaction_b.response.defer.assert_awaited_once_with()
+    interaction_b.edit_original_response.assert_awaited_once()
+    second_kwargs = interaction_b.edit_original_response.await_args.kwargs
     assert "already has a plant" in second_kwargs["content"]
     assert second_kwargs["view"] is None
 
@@ -581,9 +582,7 @@ def test_epiphyte_channel_rejects_rebind_without_manage_channels(monkeypatch) ->
     client._states[guild_id] = _make_state(guild_id=guild_id, channel_id=10, message_id=None)
     monkeypatch.setattr(bot, "client", client)
 
-    interaction = _make_interaction(
-        guild_id=guild_id, user_id=1, permissions=discord.Permissions.none()
-    )
+    interaction = _make_interaction(guild_id=guild_id, user_id=1, permissions=discord.Permissions.none())
     channel = _make_channel(channel_id=20)
 
     asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
@@ -603,9 +602,7 @@ def test_epiphyte_channel_rejects_first_binding_without_manage_channels(monkeypa
     monkeypatch.setattr(bot, "client", client)
 
     guild_id = 8
-    interaction = _make_interaction(
-        guild_id=guild_id, user_id=1, permissions=discord.Permissions.none()
-    )
+    interaction = _make_interaction(guild_id=guild_id, user_id=1, permissions=discord.Permissions.none())
     channel = _make_channel(channel_id=30)
 
     asyncio.run(bot.epiphyte_channel.callback(interaction, channel))  # pyright: ignore[reportCallIssue]
@@ -783,9 +780,7 @@ def test_muting_stops_the_clock_for_the_whole_room(monkeypatch) -> None:
     asyncio.run(client._settle_open_voice_sessions(3600.0))
     earned = _weights(client)
 
-    asyncio.run(
-        client.on_voice_state_update(_member(12), _voice_state(500), _voice_state(500, muted=True))
-    )
+    asyncio.run(client.on_voice_state_update(_member(12), _voice_state(500), _voice_state(500, muted=True)))
     asyncio.run(client._settle_open_voice_sessions(3600.0 + 6 * 60 * 60))
 
     assert _weights(client) == earned
@@ -915,8 +910,12 @@ def test_a_watering_that_lands_mid_tick_is_not_silently_dropped(monkeypatch) -> 
     guild_id = 1
     now0 = 1_000_000.0
     client._states[guild_id] = storage.GuildState(
-        guild_id=guild_id, structure=structure.germinate(seed=1),
-        moisture=0.5, last_update=now0, channel_id=100, message_id=None,
+        guild_id=guild_id,
+        structure=structure.germinate(seed=1),
+        moisture=0.5,
+        last_update=now0,
+        channel_id=100,
+        message_id=None,
     )
     monkeypatch.setattr(bot.time, "time", lambda: now0 + 10)
 
@@ -1284,8 +1283,9 @@ def test_help_states_how_long_the_wind_actually_lingers() -> None:
     assert structure.WIND_LINGER_SECONDS == 90, (
         "the wind linger changed; /help still calls it a minute and a half"
     )
-    assert "for a minute and a half after the last keystroke" in _help_text()
+    assert "for a minute and a half after the last typing signal I receive" in _help_text()
     assert structure.wind_is_stirring(seconds_since_typing=89) is True
+    assert structure.wind_is_stirring(seconds_since_typing=90) is True
     assert structure.wind_is_stirring(seconds_since_typing=91) is False
 
 
@@ -1447,9 +1447,7 @@ def test_thread_tracking_stays_bounded_under_a_creation_flood() -> None:
     now = 0.0
 
     for thread_id in range(bot.MAX_TRACKED_THREADS_PER_GUILD * 3):
-        asyncio.run(
-            client._record_thread_activity(guild_id, thread_id, thread_id, now, increment=False)
-        )
+        asyncio.run(client._record_thread_activity(guild_id, thread_id, thread_id, now, increment=False))
 
     assert len(client._thread_activity[guild_id]) == bot.MAX_TRACKED_THREADS_PER_GUILD
 
@@ -1464,9 +1462,7 @@ def test_an_already_tracked_thread_keeps_updating_once_the_guild_is_at_the_cap()
 
     asyncio.run(client._record_thread_activity(guild_id, 0, 42, now, increment=False))
     for thread_id in range(1, bot.MAX_TRACKED_THREADS_PER_GUILD + 50):
-        asyncio.run(
-            client._record_thread_activity(guild_id, thread_id, thread_id, now, increment=False)
-        )
+        asyncio.run(client._record_thread_activity(guild_id, thread_id, thread_id, now, increment=False))
 
     asyncio.run(client._record_thread_activity(guild_id, 0, 42, now + 1.0, increment=True))
 
@@ -1586,9 +1582,7 @@ def test_a_presence_write_racing_rebirth_lands_after_the_wipe_not_lost(tmp_path)
         for opened in client._guild_storages.values():
             opened.close()
 
-    assert 999 not in client._author_presence[guild_id], (
-        "the dying generation's own row must still be wiped"
-    )
+    assert 999 not in client._author_presence[guild_id], "the dying generation's own row must still be wiped"
     assert actor in client._author_presence[guild_id], (
         "a presence write racing the wipe must survive it, not be silently erased"
     )
@@ -1699,9 +1693,7 @@ def test_plant_cooldown_wait_time_never_rounds_down_to_zero() -> None:
     now = 1_400_000.0
     first = _cooldown_interaction(user_id=1, at=now)
     # Inside the window by only a hair: retry_after will be a small fraction.
-    almost_over = _cooldown_interaction(
-        user_id=1, at=now + bot.PLANT_COMMAND_COOLDOWN_SECONDS - 0.1
-    )
+    almost_over = _cooldown_interaction(user_id=1, at=now + bot.PLANT_COMMAND_COOLDOWN_SECONDS - 0.1)
     asyncio.run(bot.plant._check_can_run(first))
 
     with pytest.raises(discord.app_commands.CommandOnCooldown) as excinfo:
@@ -1739,7 +1731,7 @@ def test_unexpected_command_errors_are_logged_and_answered(monkeypatch) -> None:
     asyncio.run(bot.on_command_error(interaction, error))
 
     interaction.response.send_message.assert_awaited_once_with(bot.COMMAND_FAILED_MESSAGE, ephemeral=True)
-    (args, kwargs), = logged
+    ((args, kwargs),) = logged
     assert args[1:] == ("epiphyte-channel", 7)
     assert kwargs["exc_info"] is error
 

@@ -91,33 +91,36 @@ async def run(folder: Path) -> dict[str, Any]:
             guilds = list(client._states)
             for guild in guilds:
                 await client._connect(guild)
-            # No running observation boundaries yet. Decay, wind and voice
-            # are identical across each successive delivery request.
-            t = time.perf_counter()
-            await publish(guilds)
-            result.update(
-                initial_ms=ms(t), initial_calls=dict(endpoint.calls), initial_renders=client._cache.misses
-            )
-            assert len(endpoint.done) == 16 and endpoint.calls["uploads"] == 16
-            occupied = client._cache.size
-            client._cache = flow.RenderCache()
-            calls = endpoint.calls.copy()
-            unchanged = []
-            for _ in range(3):
+            # Activate every public route. Keep the first presentation
+            # instant fixed across cold, empty-cache and repeated requests.
+            # Only the civil clock is fixed. Cache and elapsed timers run.
+            client._online = True
+            frozen = SimpleNamespace(time=lambda: now, monotonic=bot.time.monotonic)
+            with patch.object(bot, "time", frozen):
+                for guild in guilds:
+                    client._resume(guild)
                 t = time.perf_counter()
                 await publish(guilds)
-                unchanged.append(ms(t))
-            assert calls == endpoint.calls and client._cache.misses == client._cache.hits == 0
-            result.update(
-                repeated_ms=unchanged,
-                saved=3 * len(guilds),
-                saved_grown=3 * 12,
-                repeats=dict(endpoint.calls - calls),
-                cache_before_clear=occupied,
-            )
-            client._online = True
-            for guild in guilds:
-                client._resume(guild)
+                result.update(
+                    initial_ms=ms(t), initial_calls=dict(endpoint.calls), initial_renders=client._cache.misses
+                )
+                assert len(endpoint.done) == 16 and endpoint.calls["uploads"] == 16
+                occupied = client._cache.size
+                client._cache = flow.RenderCache()
+                calls = endpoint.calls.copy()
+                unchanged = []
+                for _ in range(3):
+                    t = time.perf_counter()
+                    await publish(guilds)
+                    unchanged.append(ms(t))
+                assert calls == endpoint.calls and client._cache.misses == client._cache.hits == 0
+                result.update(
+                    repeated_ms=unchanged,
+                    saved=3 * len(guilds),
+                    saved_grown=3 * 12,
+                    repeats=dict(endpoint.calls - calls),
+                    cache_before_clear=occupied,
+                )
             bio, combined = [], []
             assert client._storage
             for _ in range(3):

@@ -52,7 +52,7 @@ def test_explicit_civil_quarter_floors_fractional_seconds_instead_of_rounding_in
 
 
 def test_projection_keys_are_complete_and_neither_archive_inherits_the_calendar(monkeypatch):
-    assert render.projection(P) == aureole.VERSION == "aureole/1"
+    assert render.projection(P) == aureole.VERSION == "aureole/2"
     assert flow.VERSION[0] == "clearwater/1"
     dormant = s.germinate(P.seed)
     args = P, 0.77, 0.82, (), True
@@ -61,7 +61,8 @@ def test_projection_keys_are_complete_and_neither_archive_inherits_the_calendar(
     old = flow.digest((flow.VERSION, "lumenflow/1", *grown))
     keys = [flow.fingerprint(*args, q) for q in range(4)]
     assert len(set(keys)) == 4 and old not in keys
-    assert keys == [flow.digest((flow.VERSION, "aureole/1", *grown, q)) for q in range(4)]
+    assert keys == [flow.digest((flow.VERSION, "aureole/2", *grown, q)) for q in range(4)]
+    assert set(keys).isdisjoint(flow.digest((flow.VERSION, "aureole/1", *grown, q)) for q in range(4))
     assert keys[0] == flow.fingerprint(*args)
     assert len({flow.paint(*args, q) for q in range(4)}) == 4
     for invalid in (-1, 4, 0.0, False, "1", float("inf"), None):
@@ -69,7 +70,8 @@ def test_projection_keys_are_complete_and_neither_archive_inherits_the_calendar(
             with pytest.raises(ValueError):
                 operation(*args, invalid)
     seed = flow.digest((flow.VERSION, "firstlight/2", P.seed, 0.77))
-    rings = flow.digest((flow.VERSION, "rings/1", P.seed, [astuple(r) for r in RINGS]))
+    rings = flow.digest((flow.VERSION, "rings/2", flow.RINGS_RUNTIME, P.seed, [astuple(r) for r in RINGS]))
+    assert rings != flow.digest((flow.VERSION, "rings/1", P.seed, [astuple(r) for r in RINGS]))
 
     def forbid(*args):
         raise AssertionError("Misdirected grown painter")
@@ -492,6 +494,9 @@ def test_private_render_can_finish_after_a_newer_public_and_private_quarter(monk
                 old.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
                 assert set(cache.pending) == {first}
                 clock.add(1)
+                # The public refresh needs a live session. Resume only
+                # after crossing the boundary, with no observed decay.
+                client._resume(1)
                 await asyncio.wait_for(
                     asyncio.gather(client.refresh_channel_message(1), bot.plant.callback(new)), 10
                 )

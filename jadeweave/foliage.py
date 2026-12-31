@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from functools import cache
+from functools import cache, lru_cache
 from itertools import pairwise
 
 from PIL import Image, ImageChops, ImageDraw
@@ -51,17 +51,26 @@ def _relief() -> tuple[Image.Image, Image.Image]:
         u = x / (2 * HALF - 1)
         columns.append((v, _falloff(u, 0.21, 0.20), _falloff(u, 0.64, 0.15), u * 7, u * 34, u * 138))
     values = bytearray()
+    sin = math.sin
     for y in range(ROWS):
         t = y / (ROWS - 1)
         glint = 69 * _falloff(t, 0.79, 0.17)
         ridge = 51 * _falloff(t, 0.54, 0.29)
         light = 92 * (t - 0.32)
         wave, coarse, fine = t * 11, t * 5, t * 13
-        for v, spot, crest, a, b, c in columns:
-            pearl = glint * spot + ridge * crest + 22 * math.sin(wave - a)
-            satin = 7 * math.sin(b + coarse) + 2.4 * math.sin(c - fine)
-            value = round((v + light + pearl + satin) * 0.945)
-            values.append(1 if value < 1 else 242 if value > 242 else value)
+        row = [
+            round(
+                (
+                    v
+                    + light
+                    + (glint * spot + ridge * crest + 22 * sin(wave - a))
+                    + (7 * sin(b + coarse) + 2.4 * sin(c - fine))
+                )
+                * 0.945
+            )
+            for v, spot, crest, a, b, c in columns
+        ]
+        values.extend([1 if v < 1 else 242 if v > 242 else v for v in row])
     tile = Image.frombytes("L", (2 * HALF, ROWS), bytes(values))
     return tile.crop((0, 0, HALF, ROWS)), tile.crop((HALF, 0, 2 * HALF, ROWS))
 
@@ -98,37 +107,48 @@ def membranes(hue: float, water: float, passenger: bool) -> list[bytes]:
     return [pigment(colours, alpha, 0.52 + grade * 0.096) for grade in range(6)]
 
 
+@lru_cache(maxsize=128)
+def _rows(n: int) -> tuple[int, ...]:
+    # Only the existing integer sampling schedule is shared. No profile,
+    # folded cross section, colour or optical field is keyed by length.
+    count = max(7, round(1.26 * math.sqrt(n)))
+    return tuple(dict.fromkeys(round(n * (1 - math.cos(math.pi * i / count)) / 2) for i in range(count + 1)))
+
+
 def _tile(blade: Blade) -> tuple[Image.Image, list[Point], list[Point]]:
     # Fit the outline, seam and lighting to the same nonuniform grid.
     # Spend more strips near the two cusps. A strip is one inverse bilinear
     # patch of each half of the lamina, bounded in that half's coordinates.
     n = max(3, round(blade.length * SAMPLE))
-    count = max(7, round(1.26 * math.sqrt(n)))
     xs: list[tuple[int, float, float, float]] = []
-    for i in range(count + 1):
-        row = round(n * (1 - math.cos(math.pi * i / count)) / 2)
-        if xs and xs[-1][0] == row:
-            continue
+    extent = 0.0
+    for row in _rows(n):
         drift, width, rib = blade.section(row / n)
-        xs.append((row, n * (drift - width), n * (drift + width * rib), n * (drift + width)))
-    half = math.ceil(max(max(-v[1], v[3]) for v in xs)) + 4
+        x, z = n * (drift - width), n * (drift + width)
+        xs.append((row, x, n * (drift + width * rib), z))
+        extent = max(extent, -x, z)
+    half = math.ceil(extent) + 4
     size = 2 * half, n + 4
     panels = []
     # Small blades can point-sample the intrinsic satin texture.
     # Both their relief and the rim still turn with bilinear filtering.
     method = Image.Resampling.NEAREST if n < 160 else Image.Resampling.BILINEAR
+    relief = _relief()
+    scale = blade.face * HALF
+    offset = 0 if blade.face > 0 else HALF
     for side in (1, 2):
         mesh = []
-        for a, b in pairwise(xs):
-            # Invert the horizontal span at both ends of this strip.
-            # A half-pixel floor handles exactly coincident endpoints.
-            x0, x1, y0, y1 = a[side], b[side], a[0], b[0]
-            m0 = blade.face * HALF / max(0.5, a[side + 1] - x0)
-            m1 = blade.face * HALF / max(0.5, b[side + 1] - x1)
-            offset = 0 if blade.face > 0 else HALF
-            left = math.floor(min(x0, x1)) - 1
-            right = math.ceil(max(a[side + 1], b[side + 1])) + 1
-            lo, hi = y0 * ROWS / n, y1 * ROWS / n
+        # The lower edge of a strip is also the next upper edge. Each
+        # inverse slope needs one division, including at the closed cusp.
+        y0, lo = 0, 0.0
+        x0, end0 = xs[0][side], xs[0][side + 1]
+        m0 = scale / max(0.5, end0 - x0)
+        for b in xs[1:]:
+            x1, end1, y1 = b[side], b[side + 1], b[0]
+            m1 = scale / max(0.5, end1 - x1)
+            left = math.floor(x0 if x0 < x1 else x1) - 1
+            right = math.ceil(end0 if end0 > end1 else end1) + 1
+            hi = y1 * ROWS / n
             quad = (
                 (left - x0) * m0 + offset,
                 lo,
@@ -140,7 +160,8 @@ def _tile(blade: Blade) -> tuple[Image.Image, list[Point], list[Point]]:
                 lo,
             )
             mesh.append(((half + left, 2 + y0, half + right, 2 + y1), quad))
-        source = _relief()[side - 1 if blade.face > 0 else 2 - side]
+            x0, end0, y0, lo, m0 = x1, end1, y1, hi, m1
+        source = relief[side - 1 if blade.face > 0 else 2 - side]
         panels.append(source.transform(size, Image.Transform.MESH, mesh, method))
     tile = ImageChops.lighter(*panels)
     draw = ImageDraw.Draw(tile)

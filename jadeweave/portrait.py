@@ -6,7 +6,9 @@ import io
 import math
 import time
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from PIL import Image
 
@@ -16,6 +18,8 @@ from jadeweave.anatomy import Arm, Layer
 from jadeweave.leaves import Blade
 from jadeweave.material import Colour
 from structure import Genome, Structure
+
+LeafPainter = Callable[[composition.Canvas, Blade, list[bytes], composition.Ink, int], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,10 +61,12 @@ def arrange(layers: list[Layer], water: float, pause: anatomy.Checkpoint = None)
                 anchor = arm.depth
         if plant.epiphyte:
             anchor += 0.26
+        count = leaves.count(body.genome, water) if plant.active_tips else 0
         for node in plant.active_tips:
             depth = depths[node]
-            for k in range(leaves.count(body.genome, water)):
-                blade = leaves.blade(layer, node, k, water, depth)
+            pose = leaves.posture(layer, node) if count else None
+            for k in range(count):
+                blade = leaves.blade(layer, node, k, water, depth, pose)
                 marks.append(Mark(layer, node, k, blade.depth + 0.18, blade))
             if not body.passenger:
                 top = Crown(leaves.flower(plant, water, node), leaves.fruit(plant, node))
@@ -84,10 +90,15 @@ def expose(
     water: float,
     spread: float,
     bloom: Colour,
+    leaf: LeafPainter | None = None,
+    bough: wood.Profile | None = None,
+    root_limit: float = roots.FULL,
 ) -> None:
-    """Deposit material and source pairs, using the same stable painter key."""
+    """Keep 1.4's neutral exposure replayable with its own intrinsic sampler."""
+    paint = foliage.paint_leaf if leaf is None else leaf
+    limb = wood.paint_arm if bough is None else partial(wood.paint_arm, medium=bough)
     inks = [composition.pigments(light.field(layer.body, water, share_worker)) for layer in layers]
-    roots.paint(image, layers[0], spread, inks[0].field)
+    roots.paint(image, layers[0], spread, inks[0].field, root_limit)
     bark = [wood.pigments(water, layer.body.passenger) for layer in layers]
     dyes: dict[bool, list[bytes]] = {}
     for mark in marks:
@@ -96,11 +107,11 @@ def expose(
         ink = inks[role]
         shape = mark.shape
         if isinstance(shape, Arm):
-            wood.paint_arm(image, shape, bark[role], spread, ink)
+            limb(image, shape, bark[role], spread, ink)
         elif isinstance(shape, Blade):
             if role not in dyes:
                 dyes[role] = foliage.membranes(layer.body.genome.bloom_hue, water, role)
-            foliage.paint_leaf(image, shape, dyes[role], ink, mark.node)
+            paint(image, shape, dyes[role], ink, mark.node)
         elif isinstance(shape, Crown):
             if shape.flower:
                 organs.blossom(image, layer, mark.node, bloom, ink.field.blossom(mark.node))

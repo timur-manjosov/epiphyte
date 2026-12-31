@@ -4,6 +4,7 @@ import random
 from dataclasses import replace
 from itertools import pairwise
 
+import pytest
 from PIL import Image, ImageChops
 
 import render
@@ -185,10 +186,13 @@ def test_a_mineral_occluder_extinguishes_both_reflected_lighting_terms():
     assert before.light.getbbox() and not after.light.getbbox()
 
 
-def test_silver_canopy_survives_foreshortening_without_a_second_focal_point():
+@pytest.mark.parametrize("legacy", [True, False])
+def test_silver_canopy_survives_foreshortening_without_a_second_focal_point(legacy):
     # Project flat white tissue over the full height. Read the actual gain,
     # including grazing facets, at the root tips, trunk and far crown.
     frame = scene.frame(anatomy.Envelope(420, 400, (240, 450)))
+    if legacy:
+        frame = replace(frame, top=2, cell=17, water_y=508)
     plate = composition.Plate((960, 1200))
     plate.deposit(Image.new("RGBA", (90, 1160), "white"), (440, 16))
     mirror = water.reflect(scene.focus(plate, frame), 42)
@@ -196,10 +200,14 @@ def test_silver_canopy_survives_foreshortening_without_a_second_focal_point():
     profile = [mirror.material.getpixel((240, j)) for j in range(mirror.material.height)]
     assert all(r <= g <= b < 0.4 * 255 for r, g, b in profile)
     assert profile[-1] == (0, 0, 0)
-    roots, trunk, crown, end = [
-        sum(b for _, _, b in profile[a:z]) / ((z - a) * 255)
-        for a, z in ((4, 9), (20, 33), (59, 67), (81, 87))
-    ]
+
+    # Read the same fractions of both the old and current reflection bands.
+    def mean(a, z):
+        i, j = round(a * len(profile) / 92), round(z * len(profile) / 92)
+        assert 0 < i < j < len(profile)
+        return sum(b for _, _, b in profile[i:j]) / ((j - i) * 255)
+
+    roots, trunk, crown, end = [mean(a, z) for a, z in ((4, 9), (20, 33), (59, 67), (81, 87))]
     assert 0 < end < roots < trunk
     assert 0.22 < crown < trunk
 
@@ -210,7 +218,7 @@ def test_static_sheen_and_room_are_unchanged_under_overlapping_paints():
     from aureole import atmosphere
 
     fixed = water._SHEEN.copy()
-    attenuation = water._attenuation(92)
+    attenuation = water._attenuation(SIZE[1] - scene.WATER_Y)
     assert attenuation == water._GAINS
     frame = scene.frame(anatomy.Envelope(420, 400, (63, 485)))
 
@@ -232,7 +240,7 @@ def test_displaced_rows_clip_both_edges_without_sampling_adjacent_rows():
     from PIL import ImageFilter
 
     stream = random.Random(36)
-    for height in (92, 110, 124):
+    for height in (82, 92, 110, 124):
         size = SIZE[0], height
         data = Image.frombytes("RGB", size, stream.randbytes(3 * size[0] * height))
         drift = [i % 13 - 6 for i in range(height)]

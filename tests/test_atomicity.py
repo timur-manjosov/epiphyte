@@ -53,8 +53,12 @@ def _counts(path: str, guild_id: int) -> dict[str, int]:
                 f"SELECT count(*) FROM {table} WHERE guild_id = ?", (guild_id,)
             ).fetchone()[0]
             for table in (
-                "author_presence", "reactor_presence", "voice_presence", "yearly_ring",
-                "daily_activity", "thread_activity",
+                "author_presence",
+                "reactor_presence",
+                "voice_presence",
+                "yearly_ring",
+                "daily_activity",
+                "thread_activity",
             )
         }
     finally:
@@ -77,8 +81,10 @@ def _successor(store: storage.Storage) -> storage.GuildState:
     dead = structure.grow(state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 500)
     assert structure.is_dead(dead)
     with store._connection as db:
-        db.execute("UPDATE plant_state SET structure=?, step_count=? WHERE guild_id=1001",
-                   (json.dumps(structure.serialize(dead)), dead.step_count))
+        db.execute(
+            "UPDATE plant_state SET structure=?, step_count=? WHERE guild_id=1001",
+            (json.dumps(structure.serialize(dead)), dead.step_count),
+        )
     return dataclasses.replace(state, structure=structure.germinate_successor(dead), dead_ticks=0)
 
 
@@ -103,9 +109,14 @@ def test_a_rebirth_wipes_exactly_the_plants_own_records(tmp_path) -> None:
     store.rebirth(successor)
     store.close()
     after = _counts(path, 1001)
-    assert {table: after[table] for table in ("author_presence", "reactor_presence",
-                                              "voice_presence", "yearly_ring")} == {
-        "author_presence": 0, "reactor_presence": 0, "voice_presence": 0, "yearly_ring": 0,
+    assert {
+        table: after[table]
+        for table in ("author_presence", "reactor_presence", "voice_presence", "yearly_ring")
+    } == {
+        "author_presence": 0,
+        "reactor_presence": 0,
+        "voice_presence": 0,
+        "yearly_ring": 0,
     }
     assert after["daily_activity"] == before["daily_activity"] > 0
     assert after["thread_activity"] == before["thread_activity"] > 0
@@ -116,8 +127,10 @@ def test_a_tick_that_fails_midway_counts_no_year_tick(tmp_path) -> None:
     path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
     state = store.load_all()[1001]
-    state = dataclasses.replace(state, structure=structure.grow(
-        state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1))
+    state = dataclasses.replace(
+        state,
+        structure=structure.grow(state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1),
+    )
     before_years = store.load_all_yearly_rings()[1001]
     store._connection = _FailOn(store._connection, "INSERT INTO plant_state")  # type: ignore[assignment]
     with pytest.raises(sqlite3.OperationalError):
@@ -131,15 +144,19 @@ def test_a_tick_stores_body_and_year_together(tmp_path) -> None:
     path = _captured("current_01ac108.sql", tmp_path)
     store = storage.Storage(path)
     state = store.load_all()[1001]
-    grown = dataclasses.replace(state, structure=structure.grow(
-        state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1))
+    grown = dataclasses.replace(
+        state,
+        structure=structure.grow(state.structure, structure.genome_from_seed(state.structure.seed), 0.0, 1),
+    )
     store.save_tick(grown, 2026, 0.0, 3)
     assert store.load_all()[1001] == grown
     record = store.load_all_yearly_rings()[1001][2026]
     assert (record.ticks, record.wood_lost) == (2, 5)
     assert record.moisture_sum == pytest.approx(0.61)
-    wet = dataclasses.replace(grown, structure=structure.grow(
-        grown.structure, structure.genome_from_seed(grown.structure.seed), 0.5, 1))
+    wet = dataclasses.replace(
+        grown,
+        structure=structure.grow(grown.structure, structure.genome_from_seed(grown.structure.seed), 0.5, 1),
+    )
     store.save_tick(wet, 2026, 0.5, 0)
     assert store.load_all_yearly_rings()[1001][2026].moisture_sum == pytest.approx(0.61 + 0.5)
     store.close()

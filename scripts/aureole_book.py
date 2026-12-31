@@ -28,7 +28,7 @@ def sheet(title: str, note: str, width: int, height: int) -> Image.Image:
     pen = ImageDraw.Draw(page)
     pen.line((PAD + 254, 40, PAD + width, 40), "#2c4856", 2)
     pen.line((PAD + 254, 40, PAD + 329, 40), GOLD, 2)
-    label(page, PAD, 32, "E P I P H Y T E     /     AUREOLE    1.5", 16, GOLD, 237)
+    label(page, PAD, 32, "E P I P H Y T E     /     LUCENT    1.7", 16, GOLD, 237)
     label(page, PAD, 67, title, 36, IVORY, width)
     label(page, PAD, 111, note, 19, MUTED, width)
     return page
@@ -89,7 +89,9 @@ class Book(jade.Gallery):
             png = exposure.png if exposure else flow.paint(p, m, voice, (), wind, phase)
         else:
             assert method in VARIANTS and not s.is_germ(p) and phase == 0
-            version, stamp = f"study/{method}-1", b""
+            # These alternative rooms also receive Lucent's new leaf plate.
+            # Neither one is a display mode or has a delivery receipt.
+            version, stamp = f"study/{method}-2", b""
             with study(method):
                 png = flow.paint(p, m, voice, (), wind, phase)
         assert before == flow._body(p)

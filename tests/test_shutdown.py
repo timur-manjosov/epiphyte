@@ -192,7 +192,10 @@ def test_sigterm_shuts_down_cleanly_and_keeps_every_write(tmp_path) -> None:
     db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _SIGTERM_CHILD.format(root=str(ROOT), db=db)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     assert child.stdout.readline().strip() == "READY"
@@ -246,7 +249,8 @@ def test_sigkill_mid_write_leaves_the_last_committed_tick(tmp_path) -> None:
     base.close()
     child = subprocess.Popen(
         [sys.executable, "-c", _SIGKILL_CHILD.format(root=str(ROOT), db=db)],
-        stdout=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
     assert child.stdout is not None
     last = 0
@@ -312,7 +316,10 @@ def test_sigterm_during_startup_exits_cleanly(tmp_path) -> None:
     db = _commissioned("current_01ac108.sql", tmp_path)
     child = subprocess.Popen(
         [sys.executable, "-c", _STARTUP_CHILD.format(root=str(ROOT), db=db)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     for line in child.stdout:
@@ -421,7 +428,10 @@ def _run_failure(tmp_path: Path, failure: str, when: str) -> tuple[int, str]:
                 root=str(ROOT), failure=failure, when=when, unopenable=str(tmp_path / "no" / "such" / "x.db")
             ),
         ],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=tmp_path,
     )
     assert child.stdout is not None
     lines: list[str] = []

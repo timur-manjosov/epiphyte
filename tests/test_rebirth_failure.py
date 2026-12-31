@@ -185,9 +185,7 @@ def test_a_failed_tick_write_does_not_count_the_tick_in_memory(tmp_path) -> None
         store.close()
 
 
-def _water_during_write(
-    client: bot.EpiphyteClient, watered_at: float, fail: bool
-) -> None:
+def _water_during_write(client: bot.EpiphyteClient, watered_at: float, fail: bool) -> None:
     """Run the dead plant's rebirth tick, landing a message while its write is in
     progress; the write itself succeeds or, with ``fail``, raises afterwards."""
     guild_storage = client._guild_storage(DEAD)
