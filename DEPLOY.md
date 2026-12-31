@@ -823,13 +823,20 @@ and fixtures. They omit the host, other containers, much of the page
 cache and real platform traffic. They are neither minimum RAM nor
 guaranteed maxima.
 
-| Workload in an independent interpreter | Peak RSS, rounded up |
-| --- | ---: |
-| 16 / 64 / 256 routes, mostly closed seeds, restarts, repairs, motion off and on | 127 / 181 / 291 MiB |
-| 16 mixed plants over 12 observed hours | 179 MiB |
-| Repeated readers with one large host and two PNG jobs | 222 MiB |
-| Prior migration plus subsequent synthetic service and restore | 481 MiB |
-| Multiple private load cases including two large resident bodies, a writing step, two paints and optional GIF | 611 MiB |
+| Workload in an independent interpreter | Earlier trial, MiB | Final pair, larger peak, MiB |
+| --- | ---: | ---: |
+| 16 / 64 / 256 routes, mostly closed seeds, restarts, repairs, motion off and on | 127 / 181 / 291 | 137 / 205 / 309 |
+| 16 mixed plants over 12 observed hours | 179 | 222 |
+| Repeated readers with one large host and two PNG jobs | 222 | 227 |
+| Cumulative migration, synthetic service and restore | 481 | 511 |
+| Multiple private load cases including two large resident bodies, a writing step, two paints and optional GIF | 611 | 631 |
+
+These are high-water marks rounded up to whole MiB. The last column
+uses the larger of two offline profile runs at `9094660` with different
+execution settings. For migration this is the parent process, excluding
+independently launched checks and interrupted children. For long-running
+retention, also check settled readings after each block and after closing
+the client. An unchanged peak can conceal a rising floor.
 
 The last row is a sequence of different cases in one interpreter.
 The animation shares one of the two painter slots. Two GIFs never run
