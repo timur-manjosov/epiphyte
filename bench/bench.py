@@ -20,8 +20,10 @@ Measured:
 * ``loop_lag`` — how late a 1 ms ticker on the event loop wakes up while a
   render of the one-year body runs in the default executor, p50/p95/max.
 * ``tick`` — one metabolic tick over the production distribution: wall time,
-  database write statements, commits (each one a WAL sync), Discord calls.
-* ``message`` — database write statements and commits per watered message.
+  database calls (excluding SELECT and PRAGMA), successful commits and
+  Discord calls. Count executemany as one call and include explicit BEGIN.
+  These are application counters. They cannot measure physical WAL syncs.
+* ``message`` — the same database counters per watered message.
 * ``startup`` — ``load_all*`` time and resident memory (``VmRSS``) in a fresh
   subprocess holding the production distribution.
 """
@@ -37,6 +39,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -114,13 +118,19 @@ def by_size() -> list[dict[str, Any]]:
 
 
 class _CountingStorage(storage.Storage):
-    """A :class:`storage.Storage` that counts every committed statement."""
+    """Keep the original SQL call convention and count completed transactions."""
 
     statements = 0
     commits = 0
 
-    def __init__(self, path: str = storage.DEFAULT_DB_PATH) -> None:
-        super().__init__(path)
+    def __init__(
+        self,
+        path: str = storage.DEFAULT_DB_PATH,
+        *,
+        readonly: bool = False,
+        existing_key: bytes | None = None,
+    ) -> None:
+        super().__init__(path, readonly=readonly, existing_key=existing_key)
         raw = self._connection
 
         class _Proxy:
@@ -132,12 +142,17 @@ class _CountingStorage(storage.Storage):
                 return self
 
             def __exit__(self, *exc: Any) -> Any:
-                _CountingStorage.commits += 1
-                return raw.__exit__(*exc)
+                committing = raw.in_transaction and exc[0] is None
+                result = raw.__exit__(*exc)
+                if committing:
+                    _CountingStorage.commits += 1
+                return result
 
             def commit(self) -> None:
-                _CountingStorage.commits += 1
+                committing = raw.in_transaction
                 raw.commit()
+                if committing:
+                    _CountingStorage.commits += 1
 
             def execute(self, *args: Any) -> Any:
                 if not str(args[0]).lstrip().upper().startswith(("SELECT", "PRAGMA")):
@@ -151,11 +166,13 @@ class _CountingStorage(storage.Storage):
         self._connection = _Proxy()  # type: ignore[assignment]
 
 
-def _client_with(db_path: str, node_counts: tuple[int, ...]) -> tuple[bot.EpiphyteClient, MagicMock]:
+@contextmanager
+def _client_with(
+    db_path: str, node_counts: tuple[int, ...]
+) -> Iterator[tuple[bot.EpiphyteClient, MagicMock]]:
     """A client wired to a fresh database holding one plant per entry of ``node_counts``."""
     client = bot.EpiphyteClient()
     client._storage_path = db_path
-    client._storage = storage.Storage(db_path)
     channel = MagicMock()
     channel.get_partial_message.return_value.edit = AsyncMock()
     channel.get_partial_message.return_value.delete = AsyncMock()
@@ -163,16 +180,21 @@ def _client_with(db_path: str, node_counts: tuple[int, ...]) -> tuple[bot.Epiphy
     client._text_channel = AsyncMock(return_value=channel)  # type: ignore[method-assign]
     now = time.time()
     plants: dict[int, structure.Structure] = {}
-    for index, nodes in enumerate(node_counts, start=1):
-        plant = plants.setdefault(nodes, plant_of_size(nodes, SEED + nodes))
-        state = storage.GuildState(index, plant, 0.6, now, 100 + index, 200 + index)
-        client._states[index] = state
-        client._storage.save(state)
-    client._storage.capture_baseline(now)
-    client._storage.commission(identity.read_key())
-    client._storage.close()
+    with closing(storage.Storage(db_path)) as store:
+        for index, nodes in enumerate(node_counts, start=1):
+            plant = plants.setdefault(nodes, plant_of_size(nodes, SEED + nodes))
+            state = storage.GuildState(index, plant, 0.6, now, 100 + index, 200 + index)
+            store.save(state)
+        store.capture_baseline(now)
+        store.commission(identity.read_key())
     client._open_storage(db_path)
-    return client, channel
+    try:
+        yield client, channel
+    finally:
+        for guild_storage in client._guild_storages.values():
+            guild_storage.close()
+        if client._storage is not None:
+            client._storage.close()
 
 
 def _api_calls(channel: MagicMock) -> int:
@@ -183,8 +205,10 @@ def _api_calls(channel: MagicMock) -> int:
 
 def tick_and_message(workdir: str) -> dict[str, Any]:
     """One metabolic tick over the production distribution, and one watering."""
-    with patch.object(storage, "Storage", _CountingStorage):
-        client, channel = _client_with(os.path.join(workdir, "tick.db"), PRODUCTION_NODES)
+    with (
+        patch.object(storage, "Storage", _CountingStorage),
+        _client_with(os.path.join(workdir, "tick.db"), PRODUCTION_NODES) as (client, channel),
+    ):
         # Synthetic last minute before an observed tick. Exclude preparation and delivery.
         now = time.time()
         for guild, state in client._states.items():
@@ -216,18 +240,20 @@ def tick_and_message(workdir: str) -> dict[str, Any]:
         _CountingStorage.commits = 0
         asyncio.run(client.water_plant(5, 4242, time.time(), message=55))
         message = {"db_statements": _CountingStorage.statements, "db_commits": _CountingStorage.commits}
-        for guild_storage in client._guild_storages.values():
-            guild_storage.close()
-        if client._storage is not None:
-            client._storage.close()
     return {"tick": tick, "message": message}
 
 
 def plant_command(workdir: str, repeat: int = 15) -> dict[str, Any]:
     """Ack and completion latency of ``/plant`` for the largest production body."""
-    client, _ = _client_with(os.path.join(workdir, "plant.db"), (max(PRODUCTION_NODES),))
-    client.living_message_needs_reanchor = lambda state: False  # type: ignore[method-assign]
-    bot.client = client
+    with (
+        _client_with(os.path.join(workdir, "plant.db"), (max(PRODUCTION_NODES),)) as (client, _),
+        patch.object(client, "living_message_needs_reanchor", return_value=False),
+        patch.object(bot, "client", client),
+    ):
+        return _measure_private_snapshots(repeat)
+
+
+def _measure_private_snapshots(repeat: int) -> dict[str, Any]:
     # The callback bypasses the command tree, and with it the per-user cooldown.
     command = bot.plant.callback
     acks: list[float] = []
@@ -251,10 +277,13 @@ def plant_command(workdir: str, repeat: int = 15) -> dict[str, Any]:
         start = time.perf_counter()
         asyncio.run(command(interaction))  # type: ignore[call-arg]
         end = time.perf_counter()
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        interaction.followup.send.assert_awaited_once()
+        reply = interaction.followup.send.await_args.kwargs
+        assert reply["ephemeral"] and reply["file"].fp.read(8) == b"\x89PNG\r\n\x1a\n"
+        assert marks["ack"] <= marks["followup"] <= end
         acks.append(marks["ack"] - start)
         dones.append(end - start)
-    assert client._storage is not None
-    client._storage.close()
     return {"nodes": max(PRODUCTION_NODES), "ack": _percentiles(acks), "done": _percentiles(dones)}
 
 
@@ -308,9 +337,8 @@ print(elapsed, before, rss_kb())
 def startup(workdir: str) -> dict[str, Any]:
     """Load time and resident memory of a fresh process opening the production distribution."""
     db = os.path.join(workdir, "startup.db")
-    client, _ = _client_with(db, PRODUCTION_NODES)
-    if client._storage is not None:
-        client._storage.close()
+    with _client_with(db, PRODUCTION_NODES):
+        pass  # The child must reopen the commissioned file on its own.
     out = subprocess.run(
         [sys.executable, "-c", _STARTUP_CHILD.format(root=str(ROOT), db=db)],
         check=True,
