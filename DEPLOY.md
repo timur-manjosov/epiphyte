@@ -913,8 +913,14 @@ startup. The example corresponds to 4000000000 NanoCPUs and 2147483648
 bytes. On cgroup v2 check `cpu.max` (quota divided by period),
 `memory.max`, `memory.current`, `memory.peak` where available and
 `memory.events` in the actual service cgroup and parent constraints.
-Confirm controller delegation on rootless hosts. A configured value
-alone is insufficient. Offline `docker run` tools do not inherit service
+Confirm controller delegation on rootless hosts. Check the engine with
+`docker info --format '{{.CgroupDriver}} {{.CgroupVersion}} {{.CPUCfsQuota}} {{.MemoryLimit}}'`.
+In the offline restart trial Docker stored both requested limits,
+but the engine reported `none 2 false false`. The process saw the
+shared 16 GiB parent and its four-CPU quota. This did not test a
+2 GiB service limit. If enforcement is missing or the process sees
+an unexpected group, resolve it and repeat the sizing trial before
+relying on a cap. Offline `docker run` tools do not inherit service
 limits. Budget and test those separately.
 
 ## Writer release
