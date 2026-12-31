@@ -2,10 +2,11 @@
 
 **A Discord bot that grows one living plant from your server's activity.**
 
-Human messages in visible channels water it. Observed quiet lets it wither. A long
-enough drought kills branches for good, and the scars stay. Epiphyte is not a
-utility bot; it is a small art project with an honest side effect — the plant
-shows, unflatteringly, how alive a server actually is.
+Human messages in visible channels water it. Observed quiet lets it wither.
+A long enough drought kills branches for good, and the scars stay.
+Years later, a new shoot can grow beside wood that turned silver during
+the plant's first dry spell. The portrait remembers only what the bot
+could observe.
 
 <p align="center">
   <img src="assets/reviews/aureole/life-1-2-aureole.png" alt="Light between the folds of a closed jade seed above dark water" width="31%">
@@ -142,8 +143,8 @@ Vitality and body are separate things, and that separation is the whole point.
 - **Leaves and posture follow the moment.** They flush on living tips when
   moisture is high, fall when it drops, and the plant droops when parched.
 - **Growth and death do not.** Each observed hour lets the bot advance the
-  plant one step, gated by moisture — so a full tree is the reward of *weeks* of
-  sustained activity, never one busy evening. What grows, stays.
+  plant one step. Moisture governs growth. A full crown takes weeks to
+  form. What grows, stays.
 - **A prolonged drought kills wood.** Branches die back from the tips inward and
   are never removed or revived. The recovery is real; so is the scar.
 
@@ -151,21 +152,21 @@ Vitality and body are separate things, and that separation is the whole point.
 A living stem can lose every growing tip. It stays bare even in wet conditions.
 
 Kept genuinely healthy for weeks, the plant banks that health and eventually
-comes into **bloom**, in a colour its own genome chose. Flowering then spends
-the very reserve that bought it, so the bloom fades on its own and the next one
-must be earned again — a season, not a switch. A bloom held long enough **sets
+comes into **bloom**, in a colour its own genome chose. Flowering spends
+that reserve. The bloom fades as the reserve runs down. It takes time
+to build up again. A bloom held long enough **sets
 seed**, and those pale heads stay on the body long after the colour is gone.
 
 [Compare flowering plants and seed heads as moisture changes](assets/reviews/aureole/matrix-2.jpg).
 
 The rarest state is the one the project is named after. A tree grown very old
 and very large, that has flowered several times over, can take on **an epiphyte
-of its own**: a second, far smaller plant that settles on one of its old limbs
-and grows there, with its own seed and a dwarfed genome. It cannot be hurried.
+of its own**. The second plant settles on an old limb and grows there
+from its own seed. Its smaller parts can form a crown of their own.
 
 [See the little blue-green plant and where it attaches](assets/reviews/aureole/large-details.jpg).
 
-And when neglect is total, the inner wood dies too. The plant dies, lingers a
+If drought reaches the inner wood, the plant can die. It lingers a
 while as a bare, pale skeleton, then a new seed takes its place — a mutation
 of the one before, recognisably related and unmistakably its own individual. A
 plant that lived long enough to set seed hands on a richer line.
@@ -209,16 +210,17 @@ Nobody debugging a channel binding should have to decode poetry.
 ## The message in the channel is the plant, and nothing else
 
 The living message carries a **full-size picture, the plant's own words, and a
-colour read off its condition.** No moisture percentage, no stage, no age, no
-node count. That message is the one surface nobody opted into — it sits in a
-channel people are using for something else and updates as needed — and a
-number beside a picture is the one thing guaranteed to be read instead of it.
+colour read off its condition.** The footer gives the plant's sigil,
+generation and age or lifespan. A seed head or a settled guest can
+leave a mark there too. On an ordinary day, the moisture percentage,
+stage and counts of growing tips and lost wood stay in the private
+readings. The annual section has one short row of its own. It gives
+the number of rings, years with wood loss and the current moisture.
 
 The colour is still a readout, and still its own per event: leaf green when
 steady, sky blue when flourishing, gold at first thirst, brown in drought, red
 while a drought is actively costing wood, grey at death — and the plant's *own*
-flower colour while it is in bloom. Beneath it, one quiet constant: a
-seed-derived sigil, generation, and age in days.
+flower colour while it is in bloom.
 
 Like everything else here, it is derived, not chosen. There is no theme to pick.
 
@@ -228,8 +230,8 @@ Every instrument that used to sit beside the picture still exists — all of it
 moved behind a button on `/plant`, which is private to whoever ran it. Press
 **Readings** and the same message turns over: the plant steps back to a
 thumbnail, and every measurement the plant currently has appears at once —
-moisture, stage, age, growing tips, wood lost, and, where the plant has actually
-earned them, its flowerings, its passenger, the line behind it, and its finished
+moisture, stage, age, growing tips, wood lost, and, where recorded,
+its flowerings, its passenger, the line behind it, and its finished
 years. Press **The plant** and it turns back.
 
 Both faces are built from a single reading of the state, so the numbers always
@@ -242,7 +244,8 @@ and the channel message never has a button at all.
 
 Four details in the portrait have no effect on growth.
 
-**A brief opening.** When motion is enabled, a generation has at most two
+**A brief opening.** Public motion is off by default. If the maintainer
+enables it after a separate review, a generation has at most two
 opportunities to change the light in its existing message. One comes at
 the first shoot. The other comes when flowering is first recorded, and
 only if there is light from a flower to show. A missed moment stays missed.
