@@ -851,6 +851,17 @@ Maintenance has its own costs, including the backup reader, WAL,
 checkpoint and independent reopen. A free Python object need not
 immediately lower RSS.
 
+Check file descriptor headroom as well. In both population passes
+the settled local client had 17 / 65 / 257 SQLite connections and
+41 / 137 / 521 open descriptors with 16 / 64 / 256 routes respectively.
+Each stop left zero database handles and six process descriptors.
+These are samples with a local transport. Allow for actual network
+sockets, logs, transient readers, journals and backup files. Check the
+soft and hard `Max open files` entries in `/proc/<pid>/limits` for the
+service process and count `/proc/<pid>/fd` entries during rehearsal
+without collecting their targets. A limit at or below the observed
+need, or too little room for bursts, requires a new sizing decision.
+
 Use **four available CPU equivalents and 2 GiB available to the service**
 as a starting rehearsal envelope for a population no heavier than the
 measured mixes. This is roughly three times the largest example peak.
