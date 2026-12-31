@@ -1,8 +1,10 @@
 """Direct, reflected and airborne light share the same structural reserve."""
 
+import io
 import math
 from dataclasses import replace
 from itertools import pairwise
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -107,3 +109,47 @@ def test_foil_clearance_and_crop_phase_at_both_extremes_of_the_wet_fit():
             result = blank.copy()
             reflected.paint(result)
             assert ImageChops.difference(blank, result).getbbox()[1] >= frame.water_y
+
+
+def test_review_reconstructs_the_complete_scatter_kernel_at_the_waterline(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import aureole_diagnostics as audit
+
+    p = s.grow(s.germinate(1), s.genome_from_seed(1), 1.0, 36, 0.8, 0.5, 0.5, 0.5)
+    sample = audit.expose(p, 1.0, 1.0, False, 0)
+    field = sample.subject.diffuse
+    line = sample.subject.frame.water_y
+    assert field.getbbox()[3] > line
+    # The first reflected row sees a triangle centred half a sample above
+    # water. Verify its weights independently on the full-resolution field.
+    h = sample.light.height
+    scale = line / h
+    centre = line - 0.5 * scale
+    taps = [(y, 1 - abs(y + 0.5 - centre) / scale) for y in range(field.height)]
+    taps = [(y, w) for y, w in taps if w > 0]
+    assert min(y for y, _ in taps) < line <= max(y for y, _ in taps)
+    total = sum(w for _, w in taps)
+    intervals = [(y, round(2**22 * w / total)) for y, w in taps]
+    row = bytes(
+        (sum(field.getpixel((x, y))[c] * w for y, w in intervals) + 2**21) >> 22
+        for x in range(field.width)
+        for c in range(3)
+    )
+    spill = Image.frombytes("RGB", (field.width, 1), row).point(lambda i: round(i * 0.4))
+    bounds = (0, 0, field.width, 1)
+    whole = sample.plate.transfer()
+    f = sample.subject.frame
+    direct = water._project(whole.lit, f.box, f).crop(bounds)
+    material = water._project(whole.material, f.box, f).crop(bounds)
+    assert ImageChops.subtract(ImageChops.screen(direct, spill), material) == sample.light.crop(bounds)
+    # Physically clipping there renormalises the edge taps and can even
+    # change the final reflected light after attenuation and displacement.
+    cropped = field.crop((0, 0, field.width, line))
+    wrong = water.mirror(sample.subject, p.seed).reflect(cropped)
+    assert wrong.material == sample.mirror.material and wrong.light != sample.mirror.light
+    with Image.open(io.BytesIO(sample.png)) as portrait:
+        sample.verify(portrait, p.seed, 0)
+        changed = sample.light.copy()
+        changed.putpixel((0, 0), (1, 0, 0))
+        with pytest.raises(ValueError, match="source"):
+            replace(sample, light=changed).verify(portrait, p.seed, 0)
