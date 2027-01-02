@@ -57,16 +57,75 @@ remote main and local base agreed before this step. The earlier label
 described the time of handoff. The six merges and this commission
 resolve the earlier hold on starting Lucent.
 
-**Aureveil 1.7 Lucent · READY FOR REVIEW**.
-`feat/aureveil-1-7-lucent` starts at that exact Vesper merge.
-This is Ascension step seven, the end of Upgrade I. Review and merge
-remain human decisions. No tag or deployment. The existing installation
-still predates Firstlight. No production data was used.
+**Aureveil 1.7 Lucent · MERGED**.
+[PR #19](https://github.com/timur-manjosov/epiphyte/pull/19) merged as
+`c9a8c8ccd773604abbdadf7d284844830866b565`. The first parent is the
+Vesper merge above. The second parent is the reviewed Lucent head
+`4106a587da26b3c5645ff01847a0a02ad2c4a455`. Both the merge and that
+head have tree `f3831626d1fe987e08e6aab3853f8d9b6f05e9a9`.
 
 [Engineering record](LUCENT.md) · [Study files](../assets/reviews/lucent) ·
 [Botanical laboratory](LAB.md) · [Stopped upgrade](../DEPLOY.md#firstlight-upgrade) ·
 [Host sizing](../DEPLOY.md#host-budget) · [Static acceptance](../DEPLOY.md#static-acceptance) ·
 [Motion review](../DEPLOY.md#motion-review)
+
+## Lucent delivery reconciliation
+
+`fix/lucent-delivery-reconciliation` starts at that exact Lucent merge
+on `main`. The hotfix awaits independent review and
+[controlled live acceptance](../DEPLOY.md#static-acceptance).
+No migration, release, host change or follow-on roadmap work.
+
+The original attachment count check rejected a portrait represented
+only by the embed. A pending edit also bypassed the read of the known
+message. Reconcile that ID first. Preserve a matching file on a panel
+repair. Only one plausible bot post among the latest 50 messages can
+resolve an uncertain create. A candidate still needs verification.
+
+Keep the ordinary multipart acknowledgement and receipt fast path.
+For an embedded original, check the bot, channel, ID, panel, exact image
+description and SHA-256 of the entire channel-bound PNG. The CDN read
+also checks MIME and supplies it when absent. An interrupted edit has
+no trusted content receipt, so compare the bytes even for a visible
+attachment. Only an absent embedded description on a write can prompt
+one extra message read. If both observations lack it, identical bytes
+remain unconfirmed. Verify the actual response shapes, alt text and
+file retention on Discord before release. Public motion remains off.
+
+Offline checks with Python 3.11.18, discord.py 2.7.1, aiohttp 3.14.3
+and Pillow 12.3.0 on Linux x86-64 passed. The two
+`python -m pytest -q` inventories have all 2,402 prior cases and
+47 new cases on the branch. All 2,449 passed with no skips and one
+inherited audioop warning. Also passed `python -m mypy`, `ruff check .`,
+`ruff format --check .`, token-free `import bot` and `git diff --check`.
+Regenerated all 1,452 Lucent gallery files byte for byte, including
+the 86 original Firstlight files. Three separate offline processes
+reproduced pending edits, confirmed them without uploads after the
+upgrade and verified them again after restart. Clearwater and all
+protected rows outside delivery agreed throughout.
+
+| Workload | Main (ms) | Fix (ms) | Target (ms) | Fix verdict |
+| --- | ---: | ---: | ---: | --- |
+| Dense cold p95, 48 draws | 533.32 | 524.33 | ≤ 300 | Missed |
+| 16 guilds, 12 advances, median | 2779.83 | 2867.16 | < 2400 | Missed |
+| Scheduled ACK p95, 128 requests | 8.74 | 4.50 | < 10 | Met |
+| Event loop p95, 1 ms probe | 6.76 | 8.03 | ≤ 15 | Met |
+| 16 guilds, six full hours, due pulse median | 2423.91 | 3170.55 | < 2400 | Missed |
+
+The leading revision alternated across four pairs of 12 dense
+draws, four pairs of three static mixed advances and four pairs of
+four Lucent `double` bursts with eight readers. Two further pairs
+used three hours of 60 simulated pulses each. The unchanged passes saved
+48/48 uploads in every service block. Loop samples numbered 8,388
+and 8,538, with maxima of 124.78 and 74.89 ms. Shared Cloud timings
+with local transport cannot settle host capacity or CDN latency.
+The full-hour run was slower on the branch. Even the unchanged
+biological phase took longer. A separate cache-primed control forced
+16 regular file replacements per batch by changing synthetic alt text.
+Medians were 111.86 and 114.92 ms over 72 batches per revision.
+This does not explain the whole service gap. Keep missed budgets open.
+
+The remaining Lucent sections record the original release review.
 
 ## Lucent changes
 

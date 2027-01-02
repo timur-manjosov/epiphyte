@@ -970,7 +970,8 @@ verify_installation "$DATA" epiphyte.db
 Expect the confirmation and the previously agreed healthy counts.
 Only the live service needs outbound DNS, TLS to Discord REST and
 secure Gateway WebSocket connectivity. Allow the required Discord
-endpoints, including attachment upload endpoints if applicable. No
+endpoints, including HTTPS reads of original portraits from
+`cdn.discordapp.com` for delivery verification. No
 published port, inbound service, voice connection or secondary bot.
 Use a reliable UTC clock. Keep all other writers disabled.
 
@@ -1032,6 +1033,22 @@ open.
   embed, description, no mention, no duplicate and correct alt text.
   Confirm the actual attachment is retained on an embed-only change.
   Check the unchanged case and cold reconciliation after reconnect.
+- [ ] Before releasing the delivery fix, use an isolated test guild.
+  Compare the bot's POST, PATCH and subsequent GET separately. Record
+  only redacted verdicts. Never retain signed URLs, tokens or payloads.
+  Check both a single attachment and an empty attachment list with one
+  embedded PNG. Compare the full file digest and actual alt text. Confirm
+  screen-reader access and file retention after an embed-only edit.
+- [ ] Check existing `editing` rows through normal Ready reconciliation.
+  With readable history, expect a read of the known post. Matching media
+  and panel should yield `sent` on that ID without another upload.
+  A panel repair should omit the files. A changed picture or description
+  can require a replacement on that post. Verify a second restart and
+  unchanged refresh. Keep public motion off.
+  If both responses omit the embedded description, expect
+  `_MissingPortraitDescription` and backoff for identical bytes.
+  Hold acceptance and review the accessible delivery format. Never
+  rewrite a receipt or rebind a channel to make the check pass.
 - [ ] Confirm `/plant` is promptly deferred, ephemeral, static and
   biologically passive. Check face, readings, return, timeout,
   accessibility and caller-only controls. If re-anchoring is required

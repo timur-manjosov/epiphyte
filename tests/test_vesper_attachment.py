@@ -120,6 +120,7 @@ def test_discord_transport_cannot_retry_a_gif_or_start_it_after_a_rate_limit_wai
 def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path, monkeypatch, stale, deleted):
     """Only the service is synthetic. Parse the actual bytes, then let discord.py parse the reply."""
     sent = []
+    latest = {}
 
     @asynccontextmanager
     async def request(method, url, *, data, **kwargs):
@@ -173,6 +174,7 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
             content="",
             author=dict(id="99", username="test", discriminator="0", avatar=None, bot=True),
         )
+        latest.update(payload)
         yield SimpleNamespace(
             status=200,
             headers={"content-type": "application/json"},
@@ -202,9 +204,15 @@ def test_real_partial_edit_and_multipart_body_through_a_local_response(tmp_path,
             assert client.state(1).message_id == (56 if deleted else 55)
             if stale:
                 assert client._storage.receipts()[1].status == "editing"
+                # The recovery GET must return the actual stale post, including
+                # the new ID after deletion, not the pre-deletion GIF fixture.
+                dest.channel.fetch_message.return_value = discord.Message(
+                    state=client._connection, channel=channel, data=latest
+                )
                 clock.add(900)
                 client._retry_due()
                 await drained(client)
+                dest.channel.fetch_message.assert_awaited_once_with(56 if deleted else 55)
             assert [name for name, _ in sent] == ["plant.gif", "plant.png"] + ["plant.png"] * stale
             assert client._storage.receipts()[1].content == sent[-1][1]
             assert not client._openings and not client._retries

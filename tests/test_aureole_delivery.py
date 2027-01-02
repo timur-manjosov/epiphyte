@@ -191,7 +191,11 @@ def endpoint(client, plant, water):
         id=55,
         embeds=[bot.build_plant_embed(water, plant)],
         author=author,
-        attachments=[SimpleNamespace(filename=bot.PLANT_IMAGE_FILENAME, description=description)],
+        attachments=[
+            SimpleNamespace(
+                filename=bot.PLANT_IMAGE_FILENAME, description=description, content_type="image/png"
+            )
+        ],
     )
     client._connection.user = author
     return ch
@@ -256,6 +260,7 @@ def test_lumenflow_receipt_then_restart_quarter_and_a_long_gap_draw_no_intermedi
                 await client.refresh_channel_message(1)
                 confirmed = client._receipts[1]
                 assert confirmed.status == "sent"
+                assert not client._retries
                 assert confirmed.image == flow.fingerprint(P, 0.75, 0.0, (), False, phase)
                 if redraw:
                     (attachment,) = edit.await_args.kwargs["attachments"]
