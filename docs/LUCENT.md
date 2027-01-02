@@ -6467,6 +6467,10 @@ The service cannot infer a remote byte-for-byte match from a URL.
 The stored hash describes what was sent. The platform and its
 clients are still an independent acceptance step.
 
+This records the original Lucent gate. The
+[delivery hotfix](STATUS.md#lucent-delivery-reconciliation) also checks
+embedded originals when the response has no separate attachment.
+
 ### Upgrade with existing attachments
 
 This is a display change on a commissioned site. For the Nord

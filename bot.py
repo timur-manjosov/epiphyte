@@ -92,6 +92,7 @@ import logging
 import math
 import os
 import random
+import re
 import secrets
 import signal
 import sqlite3
@@ -456,21 +457,22 @@ def _plant_file(png: bytes, description: str) -> discord.File:
     return discord.File(io.BytesIO(png), filename=PLANT_IMAGE_FILENAME, description=description)
 
 
-def _attached(message: discord.Message, filename: str, mime: str, alt: bytes | None) -> bool:
-    """Check the one attachment, including the media type when Discord supplies it."""
+def _attached(message: discord.Message, filename: str, mime: str | None, alt: bytes | None) -> bool:
+    """Check the exact attachment metadata. A missing type needs separate PNG evidence."""
     if len(message.attachments) != 1:
         return False
     item = message.attachments[0]
     return (
         item.filename == filename
-        and getattr(item, "content_type", None) in (None, mime)
+        and getattr(item, "content_type", None) == mime
+        and isinstance(getattr(item, "description", None), str)
         and flow.digest(item.description) == alt
     )
 
 
 def _matches_panel(reply: discord.Message, expected: discord.Embed) -> bool:
-    """Compare the public words and the reference to the one checked attachment."""
-    if len(reply.embeds) != 1:
+    """Check the public words and reference. The media also needs its own proof."""
+    if len(getattr(reply, "embeds", ())) != 1:
         return False
     panel = reply.embeds[0]
     if (
@@ -483,6 +485,14 @@ def _matches_panel(reply: discord.Message, expected: discord.Embed) -> bool:
     ):
         return False
     url = panel.image.url
+    if not reply.attachments:
+        return (
+            expected.image.url == "attachment://plant.png"
+            and hasattr(reply, "channel")
+            and _local_png(url, reply.channel.id)
+        )
+    if len(reply.attachments) != 1:
+        return False
     if url == expected.image.url:
         return True
     # Discord can expand the URI to a signed CDN link. Only the query
@@ -495,7 +505,10 @@ def _matches_panel(reply: discord.Message, expected: discord.Embed) -> bool:
 
 
 def _own_message(
-    reply: discord.Message | None, author: discord.ClientUser | None, expected: int | None = None
+    reply: discord.Message | None,
+    author: discord.ClientUser | None,
+    channel: int,
+    expected: int | None = None,
 ) -> bool:
     """Only accept an identified post by this bot, at the requested ID for edits."""
     return (
@@ -504,6 +517,8 @@ def _own_message(
         and (expected is None or reply.id == expected)
         and author is not None
         and reply.author.id == author.id
+        and getattr(reply, "webhook_id", None) is None
+        and (not hasattr(reply, "channel") or reply.channel.id == channel)
     )
 
 
@@ -521,6 +536,65 @@ def _confirmed_portrait(
         and (data is None or reply.attachments[0].size == len(data))
         and _matches_panel(reply, embed)
     )
+
+
+# Only an original Discord upload can be read. Never follow a proxy, a
+# transformed image, a different channel or an arbitrary embed URL.
+_PNG_URL = re.compile(
+    r"https://cdn\.discordapp\.com/attachments/([1-9][0-9]{0,18})/([1-9][0-9]{0,18})/plant\.png"
+    r"(?:\?ex=[0-9a-f]{8}&is=[0-9a-f]{8}&hm=[0-9a-f]{64}&?)?"
+)
+# A 480 x 600 RGBA canvas is 1,152,000 bytes before PNG framing.
+_PNG_LIMIT = 2 * 1024 * 1024
+
+
+class _MissingPortraitDescription(OSError):
+    """Distinguish a missing accessibility proof without logging any payload."""
+
+
+def _local_png(url: str | None, channel: int, attachment: int | None = None) -> bool:
+    match = _PNG_URL.fullmatch(url) if isinstance(url, str) else None
+    return (
+        match is not None
+        and int(match[1]) == channel
+        and identity.snowflake(int(match[2]))
+        and (attachment is None or int(match[2]) == attachment)
+    )
+
+
+async def _read_png(url: str, channel: int, attachment: int | None) -> bytearray:
+    """One bounded, credential-free read. Never propagate a signed URL in an error."""
+    if not _local_png(url, channel, attachment):
+        raise OSError("Untrusted portrait reference")
+    try:
+        async with (
+            aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=4, sock_connect=2),
+                cookie_jar=aiohttp.DummyCookieJar(),
+                auto_decompress=False,
+                trust_env=False,
+            ) as session,
+            session.get(url, allow_redirects=False, headers={"Accept-Encoding": "identity"}) as response,
+        ):
+            length = response.content_length
+            if (
+                response.status != 200
+                or response.content_type != "image/png"
+                or "Content-Range" in response.headers
+                or "Content-Encoding" in response.headers
+                or (length is not None and not 0 < length <= _PNG_LIMIT)
+            ):
+                raise OSError
+            data = bytearray()
+            async for part in response.content.iter_chunked(64 * 1024):
+                if len(data) + len(part) > _PNG_LIMIT:
+                    raise OSError
+                data.extend(part)
+            if not data or (length is not None and len(data) != length):
+                raise OSError
+            return data
+    except (aiohttp.ClientError, OSError, ValueError):
+        raise OSError("Incomplete portrait verification") from None
 
 
 def _can_attach(channel: discord.TextChannel) -> bool:
@@ -2864,7 +2938,7 @@ class EpiphyteClient(discord.Client):
                 channel = await self.fetch_channel(channel_id)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 return None
-        return channel if isinstance(channel, discord.TextChannel) else None
+        return channel if isinstance(channel, discord.TextChannel) and channel.id == channel_id else None
 
     async def _read_portrait(self, read: Callable[[], _Reading]) -> _Reading:
         """Bound private reads until the worker finishes, even if the viewer leaves."""
@@ -3186,7 +3260,7 @@ class EpiphyteClient(discord.Client):
             ack = time.monotonic()
             receipt = clip.receipt(time.time())
             if (
-                not _own_message(reply, self.user, m.message)
+                not _own_message(reply, self.user, m.channel, m.message)
                 or not _confirmed_portrait(
                     reply, clip.embed, media.FILENAME, media.MIME, receipt.alt, clip.data
                 )
@@ -3377,17 +3451,119 @@ class EpiphyteClient(discord.Client):
                         # A failed reanchor also consumed the return timer.
                         self._request(guild)
 
-    async def _find_post(self, channel: discord.TextChannel) -> int | None:
+    async def _find_post(self, channel: discord.TextChannel, target: int) -> discord.Message | None:
+        """Recover at most one plausible destination. History alone never proves delivery."""
         if self.user is None:
             return None
-        found = [
-            m.id
-            async for m in channel.history(limit=50)
-            if m.author.id == self.user.id
-            and len(m.attachments) == 1
-            and m.attachments[0].filename == PLANT_IMAGE_FILENAME
-        ]
-        return found[0] if len(found) == 1 else None
+        found = None
+        async for message in channel.history(limit=50):
+            if not _own_message(message, self.user, target):
+                continue
+            if message.attachments:
+                if len(message.attachments) != 1 or message.attachments[0].filename != PLANT_IMAGE_FILENAME:
+                    continue
+            elif len(message.embeds) != 1 or not _local_png(message.embeds[0].image.url, target):
+                continue
+            if found is not None:
+                return None
+            found = message
+        return found
+
+    async def _png_digest(self, data: bytes | bytearray) -> bytes:
+        return await _limited_read(self._public_reads, lambda: hashlib.sha256(data).digest())
+
+    async def _png_matches(
+        self,
+        reply: discord.Message,
+        channel: int,
+        receipt: ledger.Receipt,
+        *,
+        recover: bool = False,
+        size: int | None = None,
+    ) -> bool:
+        """Separate a proven mismatch from a read that cannot establish delivery."""
+        panels: list[discord.Embed] = getattr(reply, "embeds", [])
+        image = panels[0].image if len(panels) == 1 else None
+        # The pinned EmbedMediaProxy retains optional REST keys outside its type stub.
+        description = getattr(image, "description", None)
+        mime = getattr(image, "content_type", None)
+        if mime not in (None, "image/png") or (
+            description is not None
+            and (not isinstance(description, str) or flow.digest(description) != receipt.alt)
+        ):
+            return False
+        attachment = None
+        if reply.attachments:
+            item = reply.attachments[0]
+            kind = getattr(item, "content_type", None)
+            if (
+                kind not in (None, "image/png")
+                or not _attached(reply, PLANT_IMAGE_FILENAME, kind, receipt.alt)
+                or (size is not None and getattr(item, "size", None) != size)
+            ):
+                return False
+            if not recover and (kind or mime):
+                return True
+            # An interrupted edit has no receipt linking these bytes to this drawing.
+            url = getattr(item, "url", None)
+            attachment = getattr(item, "id", None)
+            if attachment is None or not _local_png(url, channel, attachment):
+                if kind is None and not recover:
+                    raise OSError("Missing portrait type")
+                return False
+        else:
+            if image is None:
+                return False
+            url = image.url
+            if (
+                not _local_png(url, channel)
+                or image.width not in (None, render.WIDTH)
+                or image.height not in (None, render.HEIGHT)
+            ):
+                return False
+            if description is None and not recover:
+                raise _MissingPortraitDescription
+        assert url is not None
+        data = await _read_png(url, channel, attachment)
+        if await self._png_digest(data) != receipt.content:
+            return False
+        # A newer drawing can still replace stale bytes. Never keep uploading
+        # the same file to compensate for an omitted accessibility field.
+        if not reply.attachments and description is None:
+            raise _MissingPortraitDescription
+        return True
+
+    async def _confirm_png(
+        self,
+        channel: discord.TextChannel,
+        target: int,
+        reply: discord.Message,
+        embed: discord.Embed,
+        receipt: ledger.Receipt,
+        png: bytes | None,
+    ) -> None:
+        """A missing image description may be exposed by one fresh read of the same post."""
+        size = len(png) if png is not None else None
+        if not _matches_panel(reply, embed):
+            raise OSError("Unconfirmed portrait panel")
+        try:
+            if await self._png_matches(reply, target, receipt, size=size):
+                return
+        except _MissingPortraitDescription:
+            try:
+                fresh = await channel.fetch_message(reply.id)
+            except discord.HTTPException:
+                # A verification error must never act like a failed PATCH or a deleted post.
+                raise _MissingPortraitDescription from None
+            if (
+                _own_message(fresh, self.user, target, reply.id)
+                and _matches_panel(fresh, embed)
+                and await self._png_matches(
+                    fresh, target, receipt, recover=bool(fresh.attachments), size=size
+                )
+            ):
+                return
+        raise OSError("Unconfirmed portrait media")
 
     def _superseded(self, state: storage.GuildState, epoch: object | None, verify: bool) -> bool:
         """Check after preparation and again after persisting intent.
@@ -3431,21 +3607,25 @@ class EpiphyteClient(discord.Client):
     ) -> None:
         epoch = self._epochs.get(guild)
         state = self._states[guild]
+        target = state.channel_id
+        assert target is not None
         previous = self._receipts.get(guild, ledger.Receipt("missing"))
+        checked = None
         if previous.status == "creating":
             try:
-                found = await self._find_post(channel)
+                checked = await self._find_post(channel, target)
             except discord.HTTPException:
                 # A failed history lookup says nothing about the previous POST.
                 self._backoff(guild)
                 return
-            if found is None:
+            if checked is None:
                 self._backoff(guild)
                 _log.warning("Check the uncertain post in guild %s before rebinding.", guild)
                 return
-            state = replace(state, message_id=found)
+            state = replace(state, message_id=checked.id)
             previous = ledger.Receipt("editing")
             await self._route(state, previous)
+            reanchor = False
         if self._shut_down or self._epochs.get(guild) is not epoch:
             return
         if state.message_id and self._removed.pop(guild, None) == state.message_id:
@@ -3457,23 +3637,21 @@ class EpiphyteClient(discord.Client):
         if not state.message_id and self._states[guild].message_id:
             previous = ledger.Receipt("missing")
             await self._route(state, previous)
+            checked = None
         now = time.time()
-        checked: discord.Message | None = None
         force_edit = False
+        due = verify or not 0 <= now - (previous.confirmed or 0) < flow.VERIFY_INTERVAL
         if (
             state.message_id
-            and previous.status == "sent"
-            and (verify or not 0 <= now - (previous.confirmed or 0) < flow.VERIFY_INTERVAL)
+            and checked is None
+            and (previous.status == "editing" or (previous.status == "sent" and due))
         ):
             try:
-                actual = await channel.fetch_message(state.message_id)
-                if not _own_message(actual, self.user, state.message_id):
-                    await self._failed(state, unreachable=True)
-                    return
-                if not _attached(actual, PLANT_IMAGE_FILENAME, "image/png", previous.alt):
-                    previous = ledger.Receipt("editing")
-                else:
-                    checked = actual
+                checked = await channel.fetch_message(state.message_id)
+                if not _own_message(checked, self.user, target, state.message_id):
+                    # Keep requiring a read on retries. Never edit a disputed destination.
+                    await self._route(state, ledger.Receipt("editing"))
+                    raise OSError("Unconfirmed portrait destination")
             except discord.NotFound:
                 state = replace(state, message_id=None)
                 previous = ledger.Receipt("missing")
@@ -3487,8 +3665,6 @@ class EpiphyteClient(discord.Client):
         now = time.time()
         drawing = self._drawing(state, now)
         image, embed, description = await _limited_read(self._public_reads, lambda: _describe(drawing))
-        if checked is not None and not _matches_panel(checked, embed):
-            force_edit = True
         alt = flow.digest(description)
         panel = _panel(embed, PLANT_IMAGE_FILENAME)
         confirmed = previous.status == "sent" and state.message_id is not None
@@ -3496,14 +3672,39 @@ class EpiphyteClient(discord.Client):
         png = None
         if not confirmed or image != previous.image or alt != previous.alt:
             png = await self._render_bytes(*drawing, key=image)
-            content = hashlib.sha256(png).digest()
-        if self._superseded(state, epoch, verify):
-            return
+            content = await self._png_digest(png)
         same = confirmed and content == previous.content and alt == previous.alt
         receipt = ledger.Receipt("sent", image, content, panel, alt, now)
-        if state.message_id is not None and (force_edit or not same or panel != previous.panel):
+        if checked is not None:
+            force_edit = not _matches_panel(checked, embed)
+            if same or not confirmed:
+                try:
+                    same = await self._png_matches(
+                        checked, target, receipt, recover=not confirmed, size=len(png) if png else None
+                    )
+                except OSError:
+                    if confirmed:
+                        await self._route(state, ledger.Receipt("editing"))
+                    raise
+                if not same and png is None:
+                    png = await self._render_bytes(*drawing, key=image)
+                    receipt = replace(receipt, content=await self._png_digest(png))
+        else:
+            force_edit = force_edit or panel != previous.panel
+        if self._superseded(state, epoch, verify):
+            return
+        if same and not force_edit:
+            self._retries.pop(guild, None)
+            if checked is None:
+                if image != previous.image:
+                    await self._route(state, replace(previous, image=image))
+                return
+        elif state.message_id is not None:
             await self._route(state, ledger.Receipt("editing"))
             if self._superseded(state, epoch, verify):
+                # No PATCH was attempted. Retain the last undisturbed evidence.
+                if confirmed and checked is None and not force_edit:
+                    await self._route(state, previous)
                 return
             try:
                 partial = channel.get_partial_message(state.message_id)
@@ -3515,23 +3716,16 @@ class EpiphyteClient(discord.Client):
                         embed=embed,
                         attachments=[_plant_file(png, description)],
                     )
-                if not _own_message(reply, self.user, state.message_id) or not _confirmed_portrait(
-                    reply, embed, PLANT_IMAGE_FILENAME, "image/png", alt, png
-                ):
-                    raise OSError("Unconfirmed portrait replacement")
+                if not _own_message(reply, self.user, target, state.message_id):
+                    raise OSError("Unconfirmed portrait destination")
+                await self._confirm_png(channel, target, reply, embed, receipt, png)
             except discord.NotFound:
                 state = replace(state, message_id=None)
                 await self._route(state, ledger.Receipt("missing"))
-        elif same and not force_edit:
-            self._retries.pop(guild, None)
-            if checked is not None or image != previous.image:
-                stamp = now if checked is not None else previous.confirmed
-                await self._route(state, replace(previous, image=image, confirmed=stamp))
-            return
         if state.message_id is None:
             if png is None:
                 png = await self._render_bytes(*drawing, key=image)
-                receipt = replace(receipt, content=hashlib.sha256(png).digest())
+                receipt = replace(receipt, content=await self._png_digest(png))
             if not await self._begin_post(state, epoch, verify):
                 return
             message = await channel.send(
@@ -3539,14 +3733,16 @@ class EpiphyteClient(discord.Client):
                 nonce=secrets.randbits(63),
                 file=_plant_file(png, description),
             )
-            if not _own_message(message, self.user):
+            if not _own_message(message, self.user, target):
                 # Leave the creating marker. Only history can resolve this POST.
                 raise OSError("Unconfirmed portrait destination")
             state = replace(state, message_id=message.id)
-            if not _confirmed_portrait(message, embed, PLANT_IMAGE_FILENAME, "image/png", alt, png):
-                # The destination is known. Repair it by editing this post.
+            try:
+                await self._confirm_png(channel, target, message, embed, receipt, png)
+            except (OSError, asyncio.CancelledError):
+                # The destination is known even if the CDN read never completed.
                 await self._route(state, ledger.Receipt("editing"))
-                raise OSError("Unconfirmed portrait creation")
+                raise
         if state.channel_id and state.channel_unreachable_since is not None:
             _log.info("Living message for guild %s is deliverable again.", guild)
         await self._route(
